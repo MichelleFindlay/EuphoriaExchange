@@ -15,6 +15,14 @@ const CONDITIONS = [
     'fair'     => 'Fair, visible wear',
 ];
 
+/** Short condition names for listing cards. */
+const CONDITIONS_SHORT = [
+    'new'      => 'New',
+    'like_new' => 'Like new',
+    'good'     => 'Good',
+    'fair'     => 'Fair',
+];
+
 /**
  * Category tree.
  *
@@ -106,6 +114,7 @@ function listing_detail_field_catalog(): array
                 'placeholder' => 'e.g. chest 48 cm, inseam 76 cm'],
         ],
         'shoes' => [
+            'brand' => ['label' => 'Brand', 'placeholder' => 'e.g. Dr. Martens'],
             'width' => ['label' => 'Width', 'placeholder' => 'e.g. narrow, regular, wide'],
             'fastening' => ['label' => 'Fastening', 'placeholder' => 'e.g. laces, zip, slip-on'],
             'heel_height' => ['label' => 'Heel height', 'placeholder' => 'e.g. flat, 5 cm'],
@@ -120,6 +129,7 @@ function listing_detail_field_catalog(): array
                 'placeholder' => 'Describe cleaning, use, wear, or anything else to know'],
         ],
         'beauty' => [
+            'brand' => ['label' => 'Brand', 'placeholder' => 'If known'],
             'shade' => ['label' => 'Shade or colour', 'placeholder' => 'e.g. warm brown'],
             'hair_length_cap_size' => ['label' => 'Hair length and cap size', 'placeholder' => 'e.g. shoulder length, average cap',
                 'subcategories' => ['wigs']],
@@ -132,6 +142,7 @@ function listing_detail_field_catalog(): array
                 'subcategories' => ['makeup', 'skincare']],
         ],
         'accessories' => [
+            'brand' => ['label' => 'Brand or maker', 'placeholder' => 'e.g. Loungefly'],
             'accessory_material' => ['label' => 'Material', 'placeholder' => 'e.g. leather, stainless steel'],
             'accessory_colour' => ['label' => 'Colour', 'placeholder' => 'e.g. silver'],
             'accessory_dimensions' => ['label' => 'Dimensions or strap/chain length', 'placeholder' => 'e.g. 25 cm wide, 90 cm strap'],
@@ -143,6 +154,7 @@ function listing_detail_field_catalog(): array
             'edition' => ['label' => 'Edition', 'placeholder' => 'e.g. first edition, 2022'],
         ],
         'home' => [
+            'brand' => ['label' => 'Brand or maker', 'placeholder' => 'If known'],
             'home_dimensions' => ['label' => 'Dimensions', 'placeholder' => 'e.g. 120 x 80 x 40 cm'],
             'collection_notes' => ['label' => 'Collection or transport notes', 'type' => 'textarea', 'max' => 400,
                 'placeholder' => 'e.g. needs a van, collection only'],
@@ -173,6 +185,8 @@ function listing_detail_field_catalog(): array
                 'subcategories' => ['instruments']],
             'included_accessories' => ['label' => 'Included accessories', 'placeholder' => 'e.g. charger, case, strap',
                 'subcategories' => ['phones', 'instruments']],
+            'brand' => ['label' => 'Brand', 'placeholder' => 'If known',
+                'subcategories' => ['craft', 'sports']],
             'craft_quantity_material' => ['label' => 'Material and quantity', 'placeholder' => 'e.g. wool, 4 balls',
                 'subcategories' => ['craft']],
             'sport_size_fit' => ['label' => 'Size or fit', 'placeholder' => 'e.g. 5-a-side, adult medium',
@@ -194,6 +208,25 @@ function listing_detail_fields(string $category, string $subcategory): array
         }
     }
     return $fields;
+}
+
+/**
+ * The make shown on listing cards: the brand, maker, model or author if the lister gave
+ * one, otherwise the subcategory (e.g. "Bags and purses").
+ */
+function listing_make(array $listing): string
+{
+    try {
+        $details = listing_detail_values($listing);
+    } catch (Throwable) {
+        $details = [];
+    }
+    foreach (['brand', 'brand_model', 'make_model', 'author'] as $key) {
+        if (trim($details[$key] ?? '') !== '') {
+            return trim($details[$key]);
+        }
+    }
+    return subcategory_name((string) ($listing['category'] ?? ''), (string) ($listing['subcategory'] ?? ''));
 }
 
 /** Decodes optional details stored with a listing. */

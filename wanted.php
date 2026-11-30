@@ -2,6 +2,9 @@
 declare(strict_types=1);
 require __DIR__ . '/bootstrap.php';
 require_member_if_locked();
+if (!wanted_enabled()) {
+    wanted_unavailable();
+}
 
 /*
  * The wanted board (?id= shows one post). See wanted_lib.php.

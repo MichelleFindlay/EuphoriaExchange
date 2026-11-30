@@ -11,6 +11,19 @@ verify_csrf();
 $uid = (int) $user['id'];
 $action = input($_POST, 'action', 30);
 $listingId = (int) ($_POST['listing_id'] ?? 0);
+// The heart button sends ajax=1 to toggle without reloading the page.
+$ajax = ($_POST['ajax'] ?? '') === '1';
+
+function favourite_json(bool $favourite, string $error = ''): never
+{
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    if ($error !== '') {
+        http_response_code(400);
+    }
+    echo json_encode($error !== '' ? ['error' => $error] : ['ok' => true, 'favourite' => $favourite]);
+    exit;
+}
 
 switch ($action) {
     case 'save_listing':
@@ -23,7 +36,10 @@ switch ($action) {
         $listing = $stmt->fetch();
         $ownerId = (int) ($listing['user_id'] ?? 0);
         if (!$ownerId || $ownerId === $uid || member_blocked_between($uid, $ownerId)) {
-            flash('error', 'That listing can’t be saved.');
+            if ($ajax) {
+                favourite_json(false, 'That listing can’t be added to your favourites.');
+            }
+            flash('error', 'That listing can’t be added to your favourites.');
             redirect('saved');
         }
         db()->prepare(
@@ -31,12 +47,18 @@ switch ($action) {
                 (user_id, listing_id, last_seen_price_pence, last_seen_status, last_seen_reserved)
              VALUES (?, ?, ?, ?, ?)'
         )->execute([$uid, $listingId, $listing['price_pence'], $listing['status'], $listing['reserved']]);
-        flash('success', 'Listing saved.');
+        if ($ajax) {
+            favourite_json(true);
+        }
+        flash('success', 'Added to your favourites.');
         redirect(safe_next(input($_POST, 'return', 500)));
 
     case 'remove_listing':
         db()->prepare('DELETE FROM saved_listings WHERE user_id = ? AND listing_id = ?')->execute([$uid, $listingId]);
-        flash('success', 'Saved listing removed.');
+        if ($ajax) {
+            favourite_json(false);
+        }
+        flash('success', 'Removed from your favourites.');
         $return = input($_POST, 'return', 500);
         redirect($return !== '' ? safe_next($return) : 'saved');
 

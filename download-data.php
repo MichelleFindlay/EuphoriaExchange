@@ -79,6 +79,17 @@ $messages = $rows(
      WHERE m.sender_id = ? OR m.recipient_id = ? ORDER BY m.created_at",
     [$uid, $uid, $uid, $uid]
 );
+$offers = $rows(
+    "SELECT o.created_at, IF(o.buyer_id = ?, 'you were buying', 'you were selling') AS your_side,
+            other.display_name AS other_member, l.title AS about_listing,
+            IF((o.made_by = 'buyer') = (o.buyer_id = ?), 'you', 'them') AS offered_by,
+            o.amount_pence, o.status, o.responded_at
+     FROM listing_offers o
+     JOIN users other ON other.id = IF(o.buyer_id = ?, o.seller_id, o.buyer_id)
+     LEFT JOIN listings l ON l.id = o.listing_id
+     WHERE o.buyer_id = ? OR o.seller_id = ? ORDER BY o.created_at",
+    [$uid, $uid, $uid, $uid, $uid]
+);
 $meetups = $rows(
     "SELECT p.created_at, IF(p.proposer_id = ?, 'you proposed', 'they proposed') AS who_proposed,
             other.display_name AS other_member, l.title AS about_listing, p.starts_at, p.location, p.meetup_name,
@@ -111,8 +122,8 @@ $savedSearches = array_map(function ($s) {
     $s['criteria'] = json_decode((string) $s['criteria'], true) ?? $s['criteria'];
     return $s;
 }, $rows('SELECT name, criteria, created_at, last_sent_at FROM saved_searches WHERE user_id = ? ORDER BY created_at', [$uid]));
-$savedListings = $rows('SELECT s.created_at AS saved_at, l.title FROM saved_listings s JOIN listings l ON l.id = s.listing_id
-                        WHERE s.user_id = ? ORDER BY s.created_at', [$uid]);
+$favourites = $rows('SELECT s.created_at AS favourited_at, l.title FROM saved_listings s JOIN listings l ON l.id = s.listing_id
+                     WHERE s.user_id = ? ORDER BY s.created_at', [$uid]);
 $following = $rows('SELECT u.display_name, f.created_at FROM member_follows f JOIN users u ON u.id = f.followed_id WHERE f.follower_id = ?', [$uid]);
 $blocked = $rows('SELECT u.display_name, b.created_at FROM member_blocks b JOIN users u ON u.id = b.blocked_id WHERE b.blocker_id = ?', [$uid]);
 $reports = $rows('SELECT reason, details, status, created_at, reviewed_at FROM member_reports WHERE reporter_id = ? ORDER BY created_at', [$uid]);
@@ -120,17 +131,18 @@ $notifications = $rows('SELECT type, title, body, created_at, read_at FROM notif
 
 $site = (string) config('site_name');
 $export = [
-    'about' => "Your data from {$site}, downloaded " . gmdate('Y-m-d H:i') . ' UTC. Times are in UTC.',
+    'about' => "Your data from {$site}, downloaded " . gmdate('Y-m-d H:i') . ' UTC. Times are in UTC. Amounts are in pence.',
     'account' => $account,
     'listings' => $listings,
     'wanted_posts' => $wanted,
     'wanted_offers_you_made' => $wantedOffers,
     'messages' => $messages,
+    'offers' => $offers,
     'meetup_plans' => $meetups,
     'event_rsvps' => $eventRsvps,
     'confirmed_charity_donations' => $charityDonations,
     'saved_searches' => $savedSearches,
-    'saved_listings' => $savedListings,
+    'favourites' => $favourites,
     'members_you_follow' => $following,
     'members_you_blocked' => $blocked,
     'reports_you_made' => $reports,
@@ -149,7 +161,7 @@ if (class_exists('ZipArchive')) {
         $zip->addFromString("{$base}/README.txt",
             "Your data from {$site}\r\n\r\n"
             . "data.json  - everything we hold about you: your account and preferences, listings, wanted posts,\r\n"
-            . "             messages, meet-up plans, saved searches and listings, people you follow or blocked,\r\n"
+            . "             messages, offers, meet-up plans, favourites and saved searches, people you follow or blocked,\r\n"
             . "             event RSVPs, confirmed donations, reports you made and notifications. Open it in any text editor.\r\n"
             . "photos/    - your listing photos and profile photo.\r\n\r\n"
             . "Other members are shown by display name only. Security details such as your password are never included.\r\n"

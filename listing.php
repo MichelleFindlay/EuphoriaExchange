@@ -63,6 +63,7 @@ render_header($l['title']);
             <?php else: ?>
                 <span aria-hidden="true"><?= e(mb_substr(category_name($l['category']), 0, 1)) ?></span>
             <?php endif; ?>
+            <?php if ($l['status'] === 'active'): ?><?= favourite_heart((int) $l['id'], (int) $l['owner_id']) ?><?php endif; ?>
         </div>
         <?php if (count($photos) > 1): ?>
             <div class="thumbs" role="list" aria-label="All photos">
@@ -142,7 +143,9 @@ render_header($l['title']);
                     </ul>
                 </dd>
             <?php endif; ?>
-            <dt><?= $meetups ? 'Or meet around' : 'Meet around' ?></dt><dd><?= e($l['area']) ?></dd>
+            <?php if (!empty($l['show_area']) && $l['area'] !== ''): ?>
+                <dt><?= $meetups ? 'Or meet around' : 'Meet around' ?></dt><dd><?= e($l['area']) ?></dd>
+            <?php endif; ?>
             <dt>Listed</dt><dd><?= e(nice_date($l['created_at'])) ?></dd>
         </dl>
 
@@ -195,8 +198,11 @@ render_header($l['title']);
                 <label for="body">Message <?= e($l['display_name']) ?> to arrange a meet-up</label>
                 <textarea id="body" name="body" rows="4" required maxlength="2000" placeholder="Hi! Is this still available? I could meet at…"></textarea>
                 <button type="submit" class="button">Send message</button>
+                <?php if ($l['kind'] === 'sell' && $l['price_pence']): ?>
+                    <a class="button ghost" href="messages?listing=<?= (int) $l['id'] ?>&amp;with=<?= (int) $l['owner_id'] ?>#offers">Make an offer</a>
+                <?php endif; ?>
             </form>
-            <p class="safety-note">Meet somewhere public and tell a friend where you're going. <a href="rules#safety">Safety tips</a></p>
+            <p class="safety-note">Meet somewhere public and tell a friend where you're going. Never pay in advance or with gift cards. <a href="rules#safety">Safety tips</a></p>
         <?php elseif ($l['status'] === 'active' && $l['reserved']): ?>
             <p class="safety-note">This item is reserved and isn't accepting new conversations right now.</p>
         <?php elseif ($waiting): ?>
@@ -207,15 +213,14 @@ render_header($l['title']);
 
         <?php if ($user && !$isOwner): ?>
             <div class="member-safety-actions">
-                <form method="post" action="saved-action" class="inline">
+                <form method="post" action="saved-action" class="inline heart-form">
                     <?= csrf_field() ?>
                     <input type="hidden" name="listing_id" value="<?= (int) $l['id'] ?>">
                     <input type="hidden" name="return" value="listing?id=<?= (int) $l['id'] ?>">
-                    <?php if ($isSaved): ?>
-                        <button class="button small ghost" name="action" value="remove_listing">Unsave listing</button>
-                    <?php else: ?>
-                        <button class="button small ghost" name="action" value="save_listing">Save listing</button>
-                    <?php endif; ?>
+                    <button class="button small ghost favourite-text<?= $isSaved ? ' is-on' : '' ?>" name="action"
+                            value="<?= $isSaved ? 'remove_listing' : 'save_listing' ?>"
+                            data-favourite-listing="<?= (int) $l['id'] ?>" aria-pressed="<?= $isSaved ? 'true' : 'false' ?>"
+                            data-label-on="&#9829; Favourited" data-label-off="&#9825; Favourite"><?= $isSaved ? '&#9829; Favourited' : '&#9825; Favourite' ?></button>
                 </form>
                 <a class="button small ghost" href="report?type=listing&amp;id=<?= (int) $l['id'] ?>">Report listing</a>
                 <a class="button small ghost" href="report?type=member&amp;id=<?= (int) $l['owner_id'] ?>">Report member</a>

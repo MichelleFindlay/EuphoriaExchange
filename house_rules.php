@@ -21,6 +21,7 @@ function safety_tips(): array
         'Tell a friend where you\'re going and who you\'re meeting.',
         'Keep chatting here on the site rather than handing out your phone number straight away.',
         'Check items before you hand over money or your swap. Cash or a bank transfer on the spot is simplest.',
+        'Never pay before you meet. Watch out for anyone asking for a deposit, gift cards, "PayPal friends and family", or a courier to collect. These are common scams, and the site will warn you about messages like this.',
         'You never have to explain why you\'re after something. If anyone makes you feel unsafe, walk away.',
         'Need to leave this site quickly? Use the red "Exit site" button on the right, or press Esc twice. It opens a weather page and replaces this one in your history, but earlier pages may still be there. Use a private or incognito window if someone else might check your browser.',
     ];
@@ -81,7 +82,7 @@ function validate_listing(array $in): array
 
     $title = input($in, 'title', 120);
     $description = input($in, 'description', 5000);
-    $size = input($in, 'size', 60);
+    $size = submitted_size($in, 'size'); // standard size from the dropdown, or the "Other…" text
     $area = input($in, 'area', 100);
     $kind = input($in, 'kind', 10);
     $condition = input($in, 'item_condition', 20);
@@ -111,8 +112,13 @@ function validate_listing(array $in): array
     if (mb_strlen($description) < 10) {
         $errors['description'] = 'Add a short description (at least 10 characters).';
     }
-    if ($area === '') {
-        $errors['area'] = 'Say roughly where you can meet, e.g. a town or neighbourhood.';
+    // Showing a "meet around" area is optional (off unless ticked). Not shown means not stored.
+    $showArea = !empty($in['show_area']);
+    if ($showArea && $area === '') {
+        $errors['area'] = 'Say roughly where you can meet, e.g. a town or neighbourhood, or untick the box.';
+    }
+    if (!$showArea) {
+        $area = '';
     }
 
     if ($rules['service']) {
@@ -172,6 +178,7 @@ function validate_listing(array $in): array
         'size'           => $size,
         'details'        => $detailValues,
         'area'           => $area,
+        'show_area'      => $showArea ? 1 : 0,
         'charity_id'     => $charityId,
         'charity_percent'=> $charityPercent,
     ];

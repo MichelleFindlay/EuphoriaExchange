@@ -4,7 +4,7 @@
 <FilesMatch "\.(sql|sqlite|db|log)$">
     Require all denied
 </FilesMatch>
-<FilesMatch "^(bootstrap|config|config\.example|categories|db|helpers|safety_lib|saved_search_lib|audit_lib|house_rules|layout|meetup_lib|charity_lib|pages_lib|notification_lib|mail_lib|push_lib|twofa_lib|webauthn_lib|qr_lib|demo_data|jobs_lib|discreet_lib|wanted_lib|trust_lib)\.php$">
+<FilesMatch "^(bootstrap|config|config\.example|categories|db|helpers|safety_lib|saved_search_lib|audit_lib|house_rules|layout|meetup_lib|charity_lib|pages_lib|notification_lib|mail_lib|push_lib|twofa_lib|webauthn_lib|qr_lib|demo_data|jobs_lib|discreet_lib|wanted_lib|trust_lib|size_lib|scam_lib|offer_lib|demo_lib|demo_seed)\.php$">
     Require all denied
 </FilesMatch>
 <FilesMatch "^(README\.md|LICENSE|\.git.*)$">

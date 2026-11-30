@@ -39,9 +39,13 @@ if ($listingId && $withId) {
             $error = 'Write a message first.';
         } elseif (($listing['status'] !== 'active' || $listing['reserved']) && $ownerId !== $me && !thread_exists($listingId, $me, $withId)) {
             $error = 'This listing is no longer available.';
+        } elseif (($problem = message_send_problem($user, $listingId, $withId, $body, !thread_exists($listingId, $me, $withId))) !== '') {
+            $error = $problem; // brand-new account limits (see scam_lib.php)
         } else {
-            db()->prepare('INSERT INTO messages (listing_id, sender_id, recipient_id, body) VALUES (?, ?, ?, ?)')
-                ->execute([$listingId, $me, $withId, $body]);
+            // Flag scam and safety risks, so the recipient sees a gentle warning under this message.
+            $riskFlags = implode(',', message_risks($body, !thread_exists($listingId, $me, $withId)));
+            db()->prepare('INSERT INTO messages (listing_id, sender_id, recipient_id, body, risk_flags) VALUES (?, ?, ?, ?, ?)')
+                ->execute([$listingId, $me, $withId, $body, $riskFlags]);
             send_message_notification($other, $user, $listing);
             redirect("messages?listing=$listingId&with=$withId#latest");
         }
@@ -132,6 +136,9 @@ if ($listingId && $withId) {
             <li class="bubble <?= $mine ? 'mine' : 'theirs' ?>" data-message-id="<?= (int) $m['id'] ?>" <?= $i === count($thread) - 1 ? 'id="latest"' : '' ?>>
                 <div class="bubble-body"><?= e($m['body']) ?></div>
                 <div class="bubble-meta"><?= $mine ? 'You' : e($other['display_name']) ?> · <?= e(nice_date($m['created_at'])) ?></div>
+                <?php if (!$mine && ($warning = message_risk_warning((string) ($m['risk_flags'] ?? ''))) !== ''): ?>
+                    <p class="message-warning" role="note"><span aria-hidden="true">&#9888;</span> <?= e($warning) ?></p>
+                <?php endif; ?>
                 <?php if (!$mine): ?><a class="message-report-link" href="report?type=message&amp;id=<?= (int) $m['id'] ?>">Report message</a><?php endif; ?>
             </li>
         <?php endforeach; ?>
@@ -158,6 +165,88 @@ if ($listingId && $withId) {
             . ':' . (int) in_array((int) $proposal['id'], $feedbackGiven, true) . ':' . (int) can_give_feedback($proposal, $me, $feedbackGiven),
         $meetupProposals
     )); ?>
+    <?php
+    // ---------- Offers (items for sale) ----------
+    $buyerId = $ownerId === $me ? $withId : $me;
+    $offers = thread_offers($listingId, $buyerId);
+    $agreed = accepted_offer($listingId, $buyerId);
+    $iAmBuyer = $buyerId === $me;
+    $offerReason = $iAmBuyer ? offer_unavailable_reason($listing, $me) : 'seller';
+    ?>
+    <?php if ($listing['kind'] === 'sell' || $offers): ?>
+    <section class="offer-panel" id="offers" data-offers-snapshot="<?= e(offers_snapshot($listingId, $buyerId)) ?>">
+        <h2>Offers</h2>
+        <?php if ($agreed): ?>
+            <p class="agreed-price"><strong>Agreed price: <?= e(money((int) $agreed['amount_pence'])) ?></strong>
+                <span class="meta">(asking <?= e(money((int) $listing['price_pence'])) ?>)</span></p>
+        <?php endif; ?>
+        <?php if ($offers): ?>
+            <ol class="offer-list">
+                <?php foreach ($offers as $o):
+                    $byMe = $o['made_by'] === ($iAmBuyer ? 'buyer' : 'seller');
+                    $who = $byMe ? 'You' : $other['display_name']; ?>
+                    <li class="offer offer-<?= e($o['status']) ?>">
+                        <p><strong><?= e($who) ?></strong> <?= $o['parent_id'] ? 'suggested' : 'offered' ?>
+                            <strong class="offer-amount"><?= e(money((int) $o['amount_pence'])) ?></strong>
+                            <span class="tag"><?= e(OFFER_STATUSES[$o['status']]) ?></span>
+                            <span class="meta"><?= e(nice_date($o['created_at'])) ?></span></p>
+                        <?php if ($o['status'] === 'pending' && !$blocked): ?>
+                            <?php if ($byMe): ?>
+                                <form method="post" action="offer-action" class="inline">
+                                    <?= csrf_field() ?>
+                                    <input type="hidden" name="listing_id" value="<?= (int) $listingId ?>">
+                                    <input type="hidden" name="with_id" value="<?= (int) $withId ?>">
+                                    <input type="hidden" name="offer_id" value="<?= (int) $o['id'] ?>">
+                                    <button class="button small ghost" name="action" value="withdraw">Withdraw</button>
+                                </form>
+                                <p class="meta">Waiting for <?= e($other['display_name']) ?> to reply. Offers expire after <?= OFFER_EXPIRY_HOURS ?> hours.</p>
+                            <?php else: ?>
+                                <div class="offer-actions">
+                                    <form method="post" action="offer-action" class="inline">
+                                        <?= csrf_field() ?>
+                                        <input type="hidden" name="listing_id" value="<?= (int) $listingId ?>">
+                                        <input type="hidden" name="with_id" value="<?= (int) $withId ?>">
+                                        <input type="hidden" name="offer_id" value="<?= (int) $o['id'] ?>">
+                                        <button class="button small" name="action" value="accept">Accept <?= e(money((int) $o['amount_pence'])) ?></button>
+                                        <button class="button small ghost" name="action" value="decline">Decline</button>
+                                    </form>
+                                    <form method="post" action="offer-action" class="offer-counter">
+                                        <?= csrf_field() ?>
+                                        <input type="hidden" name="listing_id" value="<?= (int) $listingId ?>">
+                                        <input type="hidden" name="with_id" value="<?= (int) $withId ?>">
+                                        <input type="hidden" name="offer_id" value="<?= (int) $o['id'] ?>">
+                                        <label class="sr-only" for="counter-<?= (int) $o['id'] ?>">Your price</label>
+                                        <span class="money-input"><span><?= e(config('currency')) ?></span>
+                                            <input id="counter-<?= (int) $o['id'] ?>" name="amount" inputmode="decimal" placeholder="Your price" required></span>
+                                        <button class="button small ghost" name="action" value="counter">Suggest this price</button>
+                                    </form>
+                                </div>
+                            <?php endif; ?>
+                        <?php endif; ?>
+                    </li>
+                <?php endforeach; ?>
+            </ol>
+        <?php endif; ?>
+        <?php if ($iAmBuyer && $offerReason === '' && !$blocked): ?>
+            <form method="post" action="offer-action" class="make-offer">
+                <?= csrf_field() ?>
+                <input type="hidden" name="listing_id" value="<?= (int) $listingId ?>">
+                <input type="hidden" name="with_id" value="<?= (int) $withId ?>">
+                <label for="offer-amount">Make an offer <span class="hint">asking price <?= e(money((int) $listing['price_pence'])) ?></span></label>
+                <div class="code-form">
+                    <span class="money-input"><span><?= e(config('currency')) ?></span>
+                        <input id="offer-amount" name="amount" inputmode="decimal" placeholder="e.g. 6" required></span>
+                    <button class="button" name="action" value="make">Send offer</button>
+                </div>
+                <p class="hint">The seller can accept, decline or suggest another price. If they accept, the item is reserved for you and you pay when you meet.</p>
+            </form>
+        <?php elseif (!$offers && !$iAmBuyer): ?>
+            <p class="meta">If <?= e($other['display_name']) ?> makes an offer, you can accept, decline or suggest another price here.</p>
+        <?php endif; ?>
+        <p class="hint offer-updated" id="offer-updated" role="status" hidden>The offers have changed. <a href="#offers" id="offer-refresh">Refresh to see them</a></p>
+    </section>
+    <?php endif; ?>
+
     <section class="meetup-proposal-panel" id="meetup-proposals"
              data-listing-id="<?= (int) $listingId ?>" data-with-id="<?= (int) $withId ?>"
              data-user-id="<?= $me ?>" data-csrf="<?= e(csrf_token()) ?>" data-blocked="<?= $blocked ? '1' : '0' ?>"
@@ -233,30 +322,46 @@ if ($listingId && $withId) {
         <?php if ($blocked): ?>
             <p class="safety-note">Meet-up proposals are unavailable because one of you has blocked the other.</p>
         <?php else: ?>
+            <?php
+            // A custom date, time and place is only offered if the seller said they're happy to meet
+            // somewhere other than an organised event (the listing's "meet around" option).
+            // The seller can always suggest one themselves.
+            $customAllowed = (int) $listing['user_id'] === $me || !empty($listing['show_area']);
+            ?>
+            <?php if (!$customAllowed && !$proposalMeetups): ?>
+                <p class="flash flash-info">The seller meets at organised events and places only, and there are none coming up just now.
+                    Ask them by message, or check <a href="meetups">events &amp; places</a>.</p>
+            <?php else: ?>
             <form method="post" action="meetup-proposal" class="meetup-proposal-form">
                 <?= csrf_field() ?>
                 <input type="hidden" name="listing_id" value="<?= (int) $listingId ?>">
                 <input type="hidden" name="with_id" value="<?= (int) $withId ?>">
+                <?php if (!$customAllowed): ?>
+                    <p class="hint">The seller meets at organised events and places only, so choose one of the site's events.</p>
+                <?php endif; ?>
                 <?php if ($proposalMeetups): ?>
-                    <label for="proposal-event">Choose an official site event <span class="hint">Recommended</span></label>
-                    <select id="proposal-event" name="meetup_id">
-                        <option value="0">Or suggest a different public place</option>
+                    <label for="proposal-event">Choose an official site event <span class="hint"><?= $customAllowed ? 'Recommended' : 'Required' ?></span></label>
+                    <select id="proposal-event" name="meetup_id" <?= $customAllowed ? '' : 'required' ?>>
+                        <?php if ($customAllowed): ?><option value="0">Or suggest a different public place</option><?php endif; ?>
                         <?php foreach ($proposalMeetups as $meetup): ?>
                             <option value="<?= (int) $meetup['id'] ?>">
                                 <?= e($meetup['name'] . ' · ' . $meetup['proposal_starts_at']->format('D j M Y, H:i') . ' · ' . $meetup['location']) ?>
                             </option>
                         <?php endforeach; ?>
                     </select>
-                    <p class="hint">Selecting an event uses its listed date, time and venue. Leave it unselected to suggest your own public place and time, or <a href="meetups">browse all site events</a>.</p>
+                    <p class="hint">Selecting an event uses its listed date, time and venue.<?= $customAllowed ? ' Leave it unselected to suggest your own public place and time, or' : ' You can also' ?> <a href="meetups">browse all site events</a>.</p>
                 <?php endif; ?>
+                <?php if ($customAllowed): ?>
                 <label for="proposal-time">Propose a date and time <span class="hint">Site local time<?= $proposalMeetups ? ' · custom place only' : '' ?></span></label>
                 <input id="proposal-time" name="starts_at" type="datetime-local" <?= $proposalMeetups ? '' : 'required' ?>>
                 <label for="proposal-location">Public meeting place<?= $proposalMeetups ? ' · custom place only' : '' ?></label>
                 <input id="proposal-location" name="location" maxlength="200" <?= $proposalMeetups ? '' : 'required' ?> placeholder="e.g. an official event or busy public venue">
+                <?php endif; ?>
                 <label for="proposal-note">Note <span class="hint">Optional</span></label>
                 <textarea id="proposal-note" name="note" rows="2" maxlength="500"></textarea>
                 <button class="button" name="action" value="propose">Propose meet-up</button>
             </form>
+            <?php endif; ?>
         <?php endif; ?>
         <p class="safety-note">Keep plans public, don’t share your home address, and tell someone you trust where you’re going. <a href="rules#safety">Safety tips</a></p>
     </section>

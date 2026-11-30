@@ -113,7 +113,7 @@ $due = db()->query(
 
 $savedChanges = db()->query(
     "SELECT s.user_id, s.listing_id, s.last_seen_price_pence, s.last_seen_status, s.last_seen_reserved,
-            l.title, l.area, l.price_pence, l.kind, l.status, l.reserved, l.updated_at,
+            l.title, l.area, l.show_area, l.price_pence, l.kind, l.status, l.reserved, l.updated_at,
             u.email, u.display_name, u.email_notify_search_digest, u.email_verified_at, u.search_digest_sent_at
      FROM saved_listings s
      JOIN listings l ON l.id = s.listing_id
@@ -175,6 +175,7 @@ foreach ($byUser as $userId => $group) {
             [
                 'cat' => '', 'sub' => '', 'kind' => '', 'condition' => '', 'size' => '',
                 'q' => '', 'area' => '', 'meetup' => 0, 'details' => [],
+                'brand' => '', 'colour' => '', 'material' => '', 'price_min' => 0, 'price_max' => 0,
             ],
             $decoded
         );
@@ -203,7 +204,7 @@ foreach ($byUser as $userId => $group) {
     if ($matches) {
         $lines = [];
         foreach ($matches as $listing) {
-            $line = '- ' . $listing['title'] . ' (' . $listing['area'] . ')';
+            $line = '- ' . $listing['title'] . (!empty($listing['show_area']) && $listing['area'] !== '' ? ' (' . $listing['area'] . ')' : '');
             if ($listing['price_pence'] !== null) {
                 $line .= ' — ' . money((int) $listing['price_pence']);
             } elseif ($listing['kind'] === 'free') {
@@ -241,19 +242,19 @@ foreach ($byUser as $userId => $group) {
                 ? $line . "\n  " . site_url('listing?id=' . (int) $change['listing_id'])
                 : $line . "\n  This listing is currently not visible.";
         }
-        $sections[] = "Changes to listings you saved:\n\n" . implode("\n\n", $lines);
+        $sections[] = "Changes to your favourites:\n\n" . implode("\n\n", $lines);
     }
 
     $site = (string) config('site_name');
     $body = "Hi {$member['display_name']},\n\n" . implode("\n\n", $sections)
-        . "\n\nManage your saved searches and listings or change email preferences:\n"
+        . "\n\nManage your favourites and saved searches, or change email preferences:\n"
         . site_url('saved') . "\n\n{$site}\n";
     if ($emailEligible) {
         send_email($member['email'], "Your weekly listing digest from {$site}", $body);
     }
     $pushBody = trim(($matches ? count($matches) . ' new listing match' . (count($matches) === 1 ? '' : 'es') : '')
         . ($matches && $changes ? ' and ' : '')
-        . ($changes ? count($changes) . ' update' . (count($changes) === 1 ? '' : 's') . ' to saved listings' : ''));
+        . ($changes ? count($changes) . ' update' . (count($changes) === 1 ? '' : 's') . ' to your favourites' : ''));
     create_notification((int) $userId, 'search_digest', 'Your weekly listing update', $pushBody, 'saved');
     $pushSent = $pushEligible && send_push_to_user((int) $userId, 'Your weekly listing update', $pushBody,
         'saved', 'weekly-listing-digest');

@@ -6,6 +6,7 @@ require __DIR__ . '/../categories.php';
 require __DIR__ . '/../safety_lib.php';
 require __DIR__ . '/../meetup_lib.php';
 require __DIR__ . '/../saved_search_lib.php';
+require __DIR__ . '/../size_lib.php';
 require __DIR__ . '/../push_lib.php';
 require __DIR__ . '/../notification_lib.php';
 
@@ -41,7 +42,7 @@ $assert(str_contains($sql, 'l.created_at > ?'), 'search digest only includes lis
 $assert(str_contains($sql, 'EXISTS (SELECT 1 FROM listing_meetups'), 'saved search includes its meetup filter');
 $assert(str_contains($sql, "JSON_EXTRACT(l.details, '$.brand')"), 'saved searches filter category-specific listing details');
 $assert($params === [
-    42, 42, 42, 'clothing', 'tops', 'sell', 'good', '%UK\\_14%', '%binder\\%\\_%',
+    42, 42, 42, 'clothing', 'tops', 'sell', 'good', '(^|[^[:alnum:].])UK_14([^[:alnum:].]|$)', '%binder\\%\\_%',
     '%binder\\%\\_%', '%binder\\%\\_%', '%binder\\%\\_%', '%binder\\%\\_%',
     '%South\\_\\\\West%', 17, '%Uniq\\%%',
     '2026-01-02 03:04:05',

@@ -15,8 +15,10 @@ function db(): PDO
         config('db_name')
     );
 
+    // In the demo, a connection that only uses the demo_ tables (see demo_lib.php).
+    $class = function_exists('demo_active') && demo_active() ? DemoPDO::class : PDO::class;
     try {
-        $pdo = new PDO($dsn, config('db_user'), config('db_pass'), [
+        $pdo = new $class($dsn, config('db_user'), config('db_pass'), [
             PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
             PDO::ATTR_EMULATE_PREPARES   => false,
@@ -30,11 +32,15 @@ function db(): PDO
     // Store and compare all timestamps in UTC.
     $pdo->exec("SET time_zone = '+00:00'");
     install_schema($pdo);
+    if ($pdo instanceof DemoPDO) {
+        demo_ensure_seeded($pdo);
+        $pdo->beginThrowawayTransaction(); // nothing done in the demo is kept
+    }
     return $pdo;
 }
 
 /** Bump this whenever schema.sql changes, so existing sites upgrade themselves. */
-const SCHEMA_VERSION = 23;
+const SCHEMA_VERSION = 25;
 
 /**
  * Creates the tables from schema.sql the first time the site runs, and
@@ -216,6 +222,16 @@ function install_schema(PDO $pdo): void
     }
     if ($pdo->query("SHOW COLUMNS FROM users LIKE 'email_notify_wanted'")->fetchColumn() === false) {
         $pdo->exec('ALTER TABLE users ADD COLUMN email_notify_wanted TINYINT(1) NOT NULL DEFAULT 1 AFTER email_notify_listing_availability');
+    }
+
+    // Upgrade: showing a listing's "meet around" area is now optional and off by default.
+    if ($pdo->query("SHOW COLUMNS FROM listings LIKE 'show_area'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE listings ADD COLUMN show_area TINYINT(1) NOT NULL DEFAULT 0 AFTER area');
+    }
+
+    // Upgrade: scam and safety warnings remembered on each message.
+    if ($pdo->query("SHOW COLUMNS FROM messages LIKE 'risk_flags'")->fetchColumn() === false) {
+        $pdo->exec("ALTER TABLE messages ADD COLUMN risk_flags VARCHAR(120) NOT NULL DEFAULT '' AFTER body");
     }
 
     $pdo->prepare('INSERT INTO settings (name, value) VALUES (?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value)')

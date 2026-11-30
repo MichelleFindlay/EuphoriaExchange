@@ -15,6 +15,22 @@ const WANTED_MAX_OPEN = 10;      // open wanted posts per member
 const WANTED_EXPIRE_DAYS = 60;   // posts close automatically after this (or after their "needed by" date)
 const WANTED_SCAN_MINUTES = 5;   // fallback scan interval when cron isn't running
 
+/** The Wanted section is off until an admin switches it on (admin → Settings). */
+function wanted_enabled(): bool
+{
+    return setting('wanted_enabled') === '1';
+}
+
+/** Shown on wanted pages while the section is switched off. */
+function wanted_unavailable(): never
+{
+    http_response_code(404);
+    render_header('Not available');
+    echo '<div class="empty"><h1>Wanted posts aren\'t available</h1><p>This part of the site is switched off. <a href="./">Back to browsing</a>.</p></div>';
+    render_footer();
+    exit;
+}
+
 const WANTED_STATUSES = ['open' => 'Open', 'found' => 'Found', 'closed' => 'Closed', 'removed' => 'Removed'];
 
 /** SQL that hides posts between members who have blocked each other. Returns [sql, params]. */
@@ -54,7 +70,7 @@ function validate_wanted(array $in): array
         'subcategory' => $sub,
         'title'       => input($in, 'title', 120),
         'description' => input($in, 'description', 2000),
-        'size'        => input($in, 'size', 60),
+        'size'        => submitted_size($in, 'size'),
         'area'        => input($in, 'area', 100),
         'needed_by'   => null,
     ];
@@ -106,6 +122,9 @@ function notify_wanted_poster(array $wanted, string $title, string $body, string
  */
 function offer_for_wanted(int $wantedId, int $listingId, array $user): string
 {
+    if (!wanted_enabled()) {
+        return 'Wanted posts are switched off.';
+    }
     $wanted = find_wanted($wantedId);
     $uid = (int) $user['id'];
     if (!$wanted || $wanted['status'] !== 'open' || $wanted['is_banned']) {
@@ -165,7 +184,7 @@ function wanted_match_scan(): int
          FROM wanted_posts w
          JOIN listings l ON l.category = w.category
               AND (w.subcategory = '' OR l.subcategory = w.subcategory)
-              AND (w.size = '' OR l.size LIKE CONCAT('%', w.size, '%') OR l.title LIKE CONCAT('%', w.size, '%'))
+              AND (w.size = '' OR l.size = w.size OR l.size LIKE CONCAT(w.size, ' %'))
               AND l.user_id <> w.user_id AND l.created_at >= w.created_at
          JOIN users lu ON lu.id = l.user_id AND lu.is_banned = 0
          LEFT JOIN wanted_matches m ON m.wanted_id = w.id AND m.listing_id = l.id
@@ -204,6 +223,12 @@ function wanted_match_scan(): int
 /** When cron isn't running, scan every few minutes during normal browsing instead. */
 function maybe_run_wanted_scan(): void
 {
+    if (function_exists('demo_active') && demo_active()) {
+        return; // nothing real to match in the demo
+    }
+    if (!wanted_enabled()) {
+        return;
+    }
     if (function_exists('cron_running') && cron_running()) {
         return;
     }

@@ -28,7 +28,7 @@ if ($existing) {
     $v = [
         'category' => input($_GET, 'cat', 100),
         'title' => '', 'description' => '', 'kind' => 'sell', 'price' => '', 'swap_for' => '',
-        'item_condition' => '', 'washed' => 0, 'size' => '', 'area' => $user['area'],
+        'item_condition' => '', 'washed' => 0, 'size' => '', 'area' => $user['area'], 'show_area' => 0,
         'details' => [], 'charity_id' => null, 'charity_percent' => null,
     ];
 }
@@ -95,7 +95,7 @@ if (is_post()) {
             $photo = $existing['photo']; // updated by save_listing_photos() below
             $stmt = db()->prepare(
                 'UPDATE listings SET category = ?, subcategory = ?, title = ?, description = ?, kind = ?,
-                    price_pence = ?, swap_for = ?, item_condition = ?, washed = ?, size = ?, details = ?, area = ?,
+                    price_pence = ?, swap_for = ?, item_condition = ?, washed = ?, size = ?, details = ?, area = ?, show_area = ?,
                     charity_id = ?, charity_percent = ?, charity_name = ?, photo = ?, status = ?,
                     review_note = ?, updated_at = CURRENT_TIMESTAMP,
                     availability_confirmed_at = UTC_TIMESTAMP(), availability_reminder_at = NULL
@@ -112,8 +112,8 @@ if (is_post()) {
         } else {
             $stmt = db()->prepare(
                 'INSERT INTO listings (category, subcategory, title, description, kind, price_pence, swap_for,
-                    item_condition, washed, size, details, area, charity_id, charity_percent, charity_name, photo, user_id, status)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                    item_condition, washed, size, details, area, show_area, charity_id, charity_percent, charity_name, photo, user_id, status)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
             );
             $stmt->execute([...array_values($data), null, $user['id'], $review ? 'pending' : 'active']);
             $listingId = (int) db()->lastInsertId();
@@ -131,7 +131,7 @@ if (is_post()) {
         set_listing_meetups($listingId, $chosenMeetups);
         // Listed in reply to a wanted post: offer it to that post straight away.
         $wantedId = (int) ($_POST['wanted_id'] ?? 0);
-        if (!$existing && $wantedId) {
+        if (!$existing && $wantedId && wanted_enabled()) {
             $problem = offer_for_wanted($wantedId, $listingId, $user);
             flash($problem === '' ? 'success' : 'info', $problem === ''
                 ? ($review ? 'It will be offered to the wanted post once it\'s approved.' : 'It\'s been offered to the wanted post, and they\'ve been told.')
@@ -193,10 +193,10 @@ render_header($existing ? 'Edit listing' : 'New listing');
         <div class="flash flash-error" role="alert"><?= e($errors['rules']) ?></div>
     <?php endif; ?>
 
-    <form method="post" enctype="multipart/form-data" id="listing-form"
+    <form method="post" enctype="multipart/form-data" data-size-types="<?= e(json_encode(CATEGORY_SIZE_TYPES)) ?>" id="listing-form"
           data-rules="<?= e(json_encode($rulesMap, JSON_THROW_ON_ERROR)) ?>" novalidate>
         <?= csrf_field() ?>
-        <?php $forWanted = !$existing ? find_wanted((int) ($_GET['wanted'] ?? $_POST['wanted_id'] ?? 0)) : null; ?>
+        <?php $forWanted = !$existing && wanted_enabled() ? find_wanted((int) ($_GET['wanted'] ?? $_POST['wanted_id'] ?? 0)) : null; ?>
         <?php if ($forWanted && $forWanted['status'] === 'open' && (int) $forWanted['user_id'] !== (int) $user['id']): ?>
             <input type="hidden" name="wanted_id" value="<?= (int) $forWanted['id'] ?>">
             <p class="flash flash-info">You're listing this for <?= e($forWanted['display_name']) ?>'s wanted post:
@@ -318,8 +318,8 @@ render_header($existing ? 'Edit listing' : 'New listing');
         </div>
 
         <div id="size-field">
-            <label for="size">Size <span class="hint">optional</span></label>
-            <input id="size" name="size" maxlength="60" value="<?= e($v['size']) ?>" placeholder="e.g. UK 14, M, 42 EU">
+            <label for="size">Size <span class="hint">optional. Pick the sizing system printed on the label</span></label>
+            <?= size_picker('size', (string) $v['size']) ?>
         </div>
 
         <fieldset id="category-details" <?= $selectedDetailFields ? '' : 'hidden' ?>>
@@ -366,9 +366,16 @@ render_header($existing ? 'Edit listing' : 'New listing');
             </fieldset>
         <?php endif; ?>
 
-        <label for="area">Where else can you meet? <span class="hint">a town or neighbourhood, not your address</span></label>
-        <input id="area" name="area" maxlength="100" value="<?= e($v['area']) ?>" required>
-        <?= field_error($errors, 'area') ?>
+        <label class="check">
+            <input type="checkbox" name="show_area" value="1" id="show_area" <?= !empty($v['show_area']) ? 'checked' : '' ?>>
+            <span><strong>I'm also happy to meet somewhere other than an organised event or place</strong><br>
+            <span class="hint">Off by default. If you leave it off, buyers can only suggest meeting at one of the site's organised events or places. If you tick it, they can also suggest their own public place and time, and your general area is shown on the listing.</span></span>
+        </label>
+        <div id="area-field">
+            <label for="area">Roughly where can you meet? <span class="hint">a town or neighbourhood, never your address</span></label>
+            <input id="area" name="area" maxlength="100" value="<?= e($v['area']) ?>">
+            <?= field_error($errors, 'area') ?>
+        </div>
 
         <?php $maxPhotos = (int) (config('max_photos') ?: 6); $currentPhotos = $existing ? listing_photos((int) $existing['id']) : []; ?>
         <label for="photos">Photos <span class="hint">optional, up to <?= $maxPhotos ?> JPEG/PNG/WebP/GIF, <?= round(config('max_upload_bytes') / 1048576) ?> MB each. JPEG/PNG/WebP stills are resized to 1600px and compressed; GIFs and animations are preserved<?= $existing ? '' : '. The first is the cover photo' ?></span></label>

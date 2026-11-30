@@ -14,6 +14,13 @@ function config(string $key): mixed
 {
     static $config = null;
     if ($config === null) {
+        // Tests (command line or PHP's built-in server only) can point at a separate
+        // test database with EUPHORIA_CONFIG=/path/to/test-config.php.
+        $testConfig = in_array(PHP_SAPI, ['cli', 'cli-server'], true) ? (string) getenv('EUPHORIA_CONFIG') : '';
+        if ($testConfig !== '' && is_file($testConfig)) {
+            $config = require $testConfig;
+            return $config[$key] ?? null;
+        }
         if (!is_file(__DIR__ . '/config.php')) {
             http_response_code(500);
             exit('Setup needed: copy config.example.php to config.php and add your database details.');
@@ -79,6 +86,7 @@ header('Referrer-Policy: same-origin');
 header('X-Robots-Tag: noindex, nofollow, noarchive, nosnippet, noimageindex, noai, noimageai');
 header("Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; form-action 'self'; frame-ancestors 'none'");
 
+require __DIR__ . '/demo_lib.php';
 require __DIR__ . '/categories.php';
 require __DIR__ . '/db.php';
 require __DIR__ . '/helpers.php';
@@ -99,4 +107,10 @@ require __DIR__ . '/jobs_lib.php';
 require __DIR__ . '/discreet_lib.php';
 require __DIR__ . '/wanted_lib.php';
 require __DIR__ . '/trust_lib.php';
+require __DIR__ . '/size_lib.php';
+require __DIR__ . '/scam_lib.php';
+require __DIR__ . '/offer_lib.php';
 require __DIR__ . '/layout.php';
+
+// In the demo, form submissions are refused (nothing can be changed).
+demo_refuse_changes();

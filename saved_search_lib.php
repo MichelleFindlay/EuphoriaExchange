@@ -48,6 +48,52 @@ function listing_detail_filter_query(array $filters): array
     return [$where, $params];
 }
 
+/** Detail fields searched by the general Brand, Colour and Material filters (any category). */
+const BRAND_DETAIL_KEYS = ['brand', 'brand_model', 'make_model', 'author'];
+const COLOUR_DETAIL_KEYS = ['colour', 'accessory_colour', 'shade'];
+const MATERIAL_DETAIL_KEYS = ['material', 'accessory_material', 'craft_quantity_material'];
+
+/**
+ * Brand, colour, material and price filters, shared by browsing and saved searches.
+ * $c holds 'brand', 'colour', 'material' (text) and 'price_min', 'price_max' (pence, 0 = none).
+ * Returns [where clauses, params].
+ */
+function browse_extra_filters(array $c): array
+{
+    $where = [];
+    $params = [];
+    foreach (['brand' => BRAND_DETAIL_KEYS, 'colour' => COLOUR_DETAIL_KEYS, 'material' => MATERIAL_DETAIL_KEYS] as $field => $keys) {
+        $value = trim((string) ($c[$field] ?? ''));
+        if ($value === '') {
+            continue;
+        }
+        $like = '%' . like_escape($value) . '%';
+        $where[] = '(' . implode(' OR ', array_map(
+            static fn (string $k): string => "JSON_UNQUOTE(JSON_EXTRACT(l.details, '$.{$k}')) LIKE ?",
+            $keys
+        )) . ')';
+        array_push($params, ...array_fill(0, count($keys), $like));
+    }
+    $min = (int) ($c['price_min'] ?? 0);
+    $max = (int) ($c['price_max'] ?? 0);
+    if ($min > 0) {
+        $where[] = "(l.kind = 'sell' AND l.price_pence >= ?)";
+        $params[] = $min;
+    }
+    if ($max > 0) {
+        // Free items count as £0, so they're included under any maximum.
+        $where[] = "(l.kind = 'free' OR (l.kind = 'sell' AND l.price_pence <= ?))";
+        $params[] = $max;
+    }
+    return [$where, $params];
+}
+
+/** A price filter box ("12", "12.50", "£12") as pence, or 0 if empty or invalid. */
+function price_filter_pence(string $value): int
+{
+    return $value === '' ? 0 : (parse_money($value) ?? 0);
+}
+
 function normalize_saved_search(array $source): array
 {
     $enabled = enabled_categories();
@@ -85,6 +131,11 @@ function normalize_saved_search(array $source): array
         'area' => input($source, 'area', 100),
         'meetup' => $meetupId,
         'details' => normalize_detail_search_filters($source['details'] ?? [], $category, $subcategory),
+        'brand' => input($source, 'brand', 60),
+        'colour' => input($source, 'colour', 60),
+        'material' => input($source, 'material', 60),
+        'price_min' => price_filter_pence(input($source, 'price_min', 12)),
+        'price_max' => price_filter_pence(input($source, 'price_max', 12)),
     ];
 }
 
@@ -110,6 +161,16 @@ function saved_search_name(array $criteria): string
     }
     if ($criteria['size'] !== '') {
         $parts[] = 'Size ' . $criteria['size'];
+    }
+    foreach (['brand' => 'Brand', 'colour' => 'Colour', 'material' => 'Material'] as $key => $label) {
+        if (($criteria[$key] ?? '') !== '') {
+            $parts[] = $label . ': ' . $criteria[$key];
+        }
+    }
+    if (!empty($criteria['price_min']) || !empty($criteria['price_max'])) {
+        $parts[] = !empty($criteria['price_max'])
+            ? (!empty($criteria['price_min']) ? money((int) $criteria['price_min']) . '–' . money((int) $criteria['price_max']) : 'Up to ' . money((int) $criteria['price_max']))
+            : 'From ' . money((int) $criteria['price_min']);
     }
     if ($criteria['meetup']) {
         $meetup = find_meetup((int) $criteria['meetup']);
@@ -157,8 +218,9 @@ function saved_search_query(array $criteria, int $userId, ?string $createdAfter 
         $params[] = $criteria['condition'];
     }
     if (($criteria['size'] ?? '') !== '') {
-        $where[] = 'l.size LIKE ?';
-        $params[] = '%' . like_escape($criteria['size']) . '%';
+        [$sizeSql, $sizeParam] = size_filter_clause($criteria['size']); // whole sizes only
+        $where[] = $sizeSql;
+        $params[] = $sizeParam;
     }
     if ($criteria['q'] !== '') {
         $where[] = '(l.title LIKE ? OR l.description LIKE ? OR l.size LIKE ? OR l.item_condition LIKE ? OR l.details LIKE ?)';
@@ -166,13 +228,16 @@ function saved_search_query(array $criteria, int $userId, ?string $createdAfter 
         array_push($params, $like, $like, $like, $like, $like);
     }
     if ($criteria['area'] !== '') {
-        $where[] = 'l.area LIKE ?';
+        $where[] = 'l.show_area = 1 AND l.area LIKE ?'; // hidden areas are never searchable
         $params[] = '%' . like_escape($criteria['area']) . '%';
     }
     if ($criteria['meetup']) {
         $where[] = 'EXISTS (SELECT 1 FROM listing_meetups lm WHERE lm.listing_id = l.id AND lm.meetup_id = ?)';
         $params[] = (int) $criteria['meetup'];
     }
+    [$extraWhere, $extraParams] = browse_extra_filters($criteria);
+    array_push($where, ...$extraWhere);
+    array_push($params, ...$extraParams);
     [$detailWhere, $detailParams] = listing_detail_filter_query($criteria['details'] ?? []);
     array_push($where, ...$detailWhere);
     array_push($params, ...$detailParams);
@@ -181,7 +246,7 @@ function saved_search_query(array $criteria, int $userId, ?string $createdAfter 
         $params[] = $createdAfter;
     }
     return [
-        'SELECT l.id, l.title, l.area, l.price_pence, l.kind, l.created_at
+        'SELECT l.id, l.title, l.area, l.show_area, l.price_pence, l.kind, l.created_at
          FROM listings l JOIN users u ON u.id = l.user_id
          WHERE ' . implode(' AND ', $where) . '
          ORDER BY l.created_at DESC, l.id DESC LIMIT 20',

@@ -117,6 +117,7 @@ CREATE TABLE IF NOT EXISTS listings (
     size           VARCHAR(60)  NOT NULL DEFAULT '',
     details        TEXT         NULL,
     area           VARCHAR(100) NOT NULL,
+    show_area      TINYINT(1)   NOT NULL DEFAULT 0,
     photo          VARCHAR(64)  NULL,
     charity_id     INT UNSIGNED NULL,
     charity_percent TINYINT UNSIGNED NULL,
@@ -157,6 +158,7 @@ CREATE TABLE IF NOT EXISTS messages (
     sender_id    INT UNSIGNED NOT NULL,
     recipient_id INT UNSIGNED NOT NULL,
     body         TEXT         NOT NULL,
+    risk_flags   VARCHAR(120) NOT NULL DEFAULT '',
     created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     read_at      DATETIME     NULL,
     KEY messages_recipient (recipient_id, read_at),
@@ -419,4 +421,23 @@ CREATE TABLE IF NOT EXISTS swap_feedback (
     CONSTRAINT swap_feedback_proposal_fk FOREIGN KEY (proposal_id) REFERENCES meetup_proposals (id) ON DELETE CASCADE,
     CONSTRAINT swap_feedback_from_fk FOREIGN KEY (from_user_id) REFERENCES users (id) ON DELETE CASCADE,
     CONSTRAINT swap_feedback_to_fk FOREIGN KEY (to_user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Price offers on items for sale. Each counter-offer is a new row answering the previous one.
+CREATE TABLE IF NOT EXISTS listing_offers (
+    id           INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    listing_id   INT UNSIGNED NOT NULL,
+    buyer_id     INT UNSIGNED NOT NULL,
+    seller_id    INT UNSIGNED NOT NULL,
+    made_by      ENUM('buyer','seller') NOT NULL,
+    amount_pence INT UNSIGNED NOT NULL,
+    status       ENUM('pending','accepted','declined','countered','withdrawn','expired') NOT NULL DEFAULT 'pending',
+    parent_id    INT UNSIGNED NULL,
+    created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    responded_at DATETIME     NULL,
+    KEY listing_offers_thread (listing_id, buyer_id, status),
+    KEY listing_offers_pending (status, created_at),
+    CONSTRAINT listing_offers_listing_fk FOREIGN KEY (listing_id) REFERENCES listings (id) ON DELETE CASCADE,
+    CONSTRAINT listing_offers_buyer_fk FOREIGN KEY (buyer_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT listing_offers_seller_fk FOREIGN KEY (seller_id) REFERENCES users (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

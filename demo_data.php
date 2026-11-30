@@ -55,10 +55,10 @@ function demo_listings(): array
         return [
             'id' => $id, 'member' => $member, 'category' => $cat, 'subcategory' => $sub, 'title' => $title,
             'kind' => $kind, 'price_pence' => $pence, 'swap_for' => $swapFor, 'item_condition' => $condition,
-            'size' => $size, 'area' => $area, 'created_at' => demo_ago($hoursAgo), 'description' => $description,
+            'size' => $size, 'area' => $area, 'show_area' => $area !== '' ? 1 : 0, 'created_at' => demo_ago($hoursAgo), 'description' => $description,
             'photo' => null,
             'charity_id' => null, 'charity_percent' => null, 'washed' => $washed ? 1 : 0,
-            'status' => 'active', 'meetups' => $meetups,
+            'status' => 'active', 'meetups' => $meetups, 'demo_favourites' => [0, 4, 8, 12, 3, 25, 0, 36, 2, 14, 1, 7][$id % 12],
             'demo_donation' => $donation ? ['percent' => $donation[0], 'charity' => ['name' => $donation[1]]] : null,
         ];
     };

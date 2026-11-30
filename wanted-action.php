@@ -7,6 +7,9 @@ require __DIR__ . '/bootstrap.php';
  * close, reopen or delete. Admins can remove posts.
  */
 $user = require_login();
+if (!wanted_enabled()) {
+    wanted_unavailable();
+}
 if (!is_post()) {
     redirect('wanted');
 }

@@ -6,7 +6,7 @@ $user = require_login();
 $uid = (int) $user['id'];
 
 $stmt = db()->prepare(
-    'SELECT l.id, l.title, l.category, l.subcategory, l.kind, l.price_pence, l.area, l.created_at, l.photo
+    'SELECT l.id, l.title, l.category, l.subcategory, l.kind, l.price_pence, l.area, l.show_area, l.created_at, l.photo
      FROM saved_listings s
      JOIN listings l ON l.id = s.listing_id
      JOIN users u ON u.id = l.user_id
@@ -33,25 +33,25 @@ $stmt = db()->prepare(
 $stmt->execute([$uid]);
 $blockedMembers = $stmt->fetchAll();
 
-render_header('Saved');
+render_header('Favourites');
 ?>
-<h1>Saved</h1>
+<h1>Favourites</h1>
 <section>
-    <h2>Saved listings</h2>
+    <h2>Your favourites</h2>
     <?php if (!$savedListings): ?>
-        <div class="empty"><p>No saved listings yet. Save an item from its listing page.</p></div>
+        <div class="empty"><p>No favourites yet. Tap the &#9825; heart on any listing to add it here.</p></div>
     <?php else: ?>
         <ul class="saved-list">
             <?php foreach ($savedListings as $listing): ?>
                 <li>
                     <a href="listing?id=<?= (int) $listing['id'] ?>"><?= e($listing['title']) ?></a>
-                    <span class="meta"><?= e($listing['area']) ?> · <?= e(nice_date($listing['created_at'])) ?></span>
+                    <span class="meta"><?= !empty($listing['show_area']) && $listing['area'] !== '' ? e($listing['area']) . ' · ' : '' ?><?= e(nice_date($listing['created_at'])) ?></span>
                     <form method="post" action="saved-action" class="inline">
                         <?= csrf_field() ?>
                         <input type="hidden" name="action" value="remove_listing">
                         <input type="hidden" name="listing_id" value="<?= (int) $listing['id'] ?>">
                         <input type="hidden" name="return" value="saved">
-                        <button class="button small ghost">Remove</button>
+                        <button class="button small ghost" aria-label="Remove <?= e($listing['title']) ?> from favourites">Remove from favourites</button>
                     </form>
                 </li>
             <?php endforeach; ?>

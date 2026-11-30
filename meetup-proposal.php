@@ -14,7 +14,7 @@ $withId = (int) ($_POST['with_id'] ?? 0);
 $action = input($_POST, 'action', 20);
 $back = 'messages?listing=' . $listingId . '&with=' . $withId . '#meetup-proposals';
 
-$stmt = db()->prepare('SELECT id, user_id, title FROM listings WHERE id = ?');
+$stmt = db()->prepare('SELECT id, user_id, title, show_area FROM listings WHERE id = ?');
 $stmt->execute([$listingId]);
 $listing = $stmt->fetch();
 $stmt = db()->prepare('SELECT id FROM users WHERE id = ?');
@@ -60,6 +60,11 @@ if ($action === 'propose') {
             redirect($back);
         }
     } else {
+        // Only if the seller is happy to meet somewhere other than an organised event (or is the one proposing).
+        if ((int) $listing['user_id'] !== $me && empty($listing['show_area'])) {
+            flash('error', 'The seller meets at organised events and places only. Please choose one of the site\'s events.');
+            redirect($back);
+        }
         $rawWhen = input($_POST, 'starts_at', 16);
         $date = DateTimeImmutable::createFromFormat('!Y-m-d\TH:i', $rawWhen, site_tz());
         $dateErrors = DateTimeImmutable::getLastErrors();

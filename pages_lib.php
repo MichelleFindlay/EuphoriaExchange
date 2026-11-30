@@ -123,7 +123,7 @@ We don't ask for or want details about your health, medical history or transitio
 - To let members message each other to arrange meet-ups.
 - To help organisers plan event attendance and to show the community's seller-confirmed donation impact.
 - To send email notifications about messages, account approval and listing status when you and the site administrator have enabled them.
-- To send weekly emails or push notifications about saved-search matches and changes to saved listings when those channels are enabled.
+- To send weekly emails or push notifications about saved-search matches and changes to your favourites when those channels are enabled.
 - To send browser or mobile push notifications about messages, account approval, listing status and availability when you subscribe a device.
 - To remind listers to confirm that their listings are still available, when they and the site administrator have enabled those reminders.
 - To keep the community safe: admins review new members; admins and assigned moderators review listings and reports and enforce the house rules.
@@ -162,7 +162,7 @@ We don't use tracking or advertising cookies.
 
 We keep your account and listings until you delete them. You can delete your account at any time from your Account page, which also deletes its listings, photos and messages. Login security records are deleted automatically after a short time.
 
-Reports are kept for community-safety review; deleting an account removes its identity from the report record where possible. Moderation history is retained for accountability but target references are no longer linked to deleted accounts or listings. Saved listings, searches, blocks, follows, profile photos, push subscriptions and meet-up proposals are deleted with your account. You can also remove a push subscription for an individual device from your Account page.
+Reports are kept for community-safety review; deleting an account removes its identity from the report record where possible. Moderation history is retained for accountability but target references are no longer linked to deleted accounts or listings. Favourites, saved searches, blocks, follows, profile photos, push subscriptions and meet-up proposals are deleted with your account. You can also remove a push subscription for an individual device from your Account page.
 
 ## Your rights
 

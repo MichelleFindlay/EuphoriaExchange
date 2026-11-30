@@ -52,7 +52,7 @@ if ($listingId || $withId) {
     )->execute([$listingId, $withId, $me, $after]);
 
     $stmt = db()->prepare(
-        'SELECT id, sender_id, body, created_at FROM messages
+        'SELECT id, sender_id, body, risk_flags, created_at FROM messages
          WHERE listing_id = ? AND id > ?
            AND ((sender_id = ? AND recipient_id = ?) OR (sender_id = ? AND recipient_id = ?))
          ORDER BY id LIMIT 100'
@@ -62,6 +62,7 @@ if ($listingId || $withId) {
         'id' => (int) $message['id'],
         'sender_id' => (int) $message['sender_id'],
         'body' => $message['body'],
+        'warning' => (int) $message['sender_id'] !== $me ? message_risk_warning((string) $message['risk_flags']) : '',
         'time' => nice_date($message['created_at']),
     ], $stmt->fetchAll());
 
@@ -91,6 +92,7 @@ if ($listingId || $withId) {
         ],
         'messages' => $messages,
         'proposals' => $proposals,
+        'offers_snapshot' => offers_snapshot($listingId, (int) $listing['user_id'] === $me ? $withId : $me),
         'unread_count' => unread_count($me),
     ]);
 }

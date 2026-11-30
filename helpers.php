@@ -75,6 +75,11 @@ function current_user(): ?array
     if ($user !== false) {
         return $user;
     }
+    // A demo login is only ever valid in demo mode: its id belongs to the demo tables and could
+    // match a real member's id, so if the demo flag is missing, log the session out.
+    if (!empty($_SESSION['user_is_demo']) && !(function_exists('demo_active') && demo_active())) {
+        unset($_SESSION['user_id'], $_SESSION['user_is_demo']);
+    }
     $id = $_SESSION['user_id'] ?? null;
     if (!$id) {
         return $user = null;

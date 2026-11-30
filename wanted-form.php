@@ -6,6 +6,9 @@ require __DIR__ . '/bootstrap.php';
  * Posting or editing a wanted ask.
  */
 $user = require_login();
+if (!wanted_enabled()) {
+    wanted_unavailable();
+}
 $uid = (int) $user['id'];
 $cats = enabled_categories();
 
@@ -66,7 +69,7 @@ render_header($existing ? 'Edit wanted post' : 'Post a wanted ask');
     </div>
     <?php if (isset($errors['rules'])): ?><div class="flash flash-error" role="alert"><?= e($errors['rules']) ?></div><?php endif; ?>
 
-    <form method="post" novalidate>
+    <form method="post" novalidate data-size-types="<?= e(json_encode(CATEGORY_SIZE_TYPES)) ?>">
         <?= csrf_field() ?>
         <label for="category">Category</label>
         <select id="category" name="category" required>
@@ -93,7 +96,7 @@ render_header($existing ? 'Edit wanted post' : 'Post a wanted ask');
         <div class="charity-row">
             <div>
                 <label for="size">Size <span class="hint">optional, helps match listings</span></label>
-                <input id="size" name="size" maxlength="60" value="<?= e($v['size']) ?>" placeholder="e.g. L, UK 9">
+                <?= size_picker('size', (string) $v['size']) ?>
             </div>
             <div>
                 <label for="needed_by">Needed by <span class="hint">optional</span></label>

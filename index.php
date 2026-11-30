@@ -11,6 +11,25 @@ $condition = input($_GET, 'condition', 20);
 $size = input($_GET, 'size', 60);
 $q = input($_GET, 'q', 100);
 $area = input($_GET, 'area', 100);
+$brand = input($_GET, 'brand', 60);
+$colour = input($_GET, 'colour', 60);
+$material = input($_GET, 'material', 60);
+$priceMinText = input($_GET, 'price_min', 12);
+$priceMaxText = input($_GET, 'price_max', 12);
+$priceMin = price_filter_pence($priceMinText);
+$priceMax = price_filter_pence($priceMaxText);
+$priceMinText = $priceMin ? number_format($priceMin / 100, $priceMin % 100 ? 2 : 0, '.', '') : '';
+$priceMaxText = $priceMax ? number_format($priceMax / 100, $priceMax % 100 ? 2 : 0, '.', '') : '';
+const BROWSE_SORTS = [
+    ''           => 'Newest first',
+    'price_low'  => 'Price: low to high',
+    'price_high' => 'Price: high to low',
+    'popular'    => 'Most favourited',
+];
+$sort = input($_GET, 'sort', 20);
+if (!isset(BROWSE_SORTS[$sort])) {
+    $sort = '';
+}
 $viewer = current_user();
 $mightFit = $viewer !== null && is_approved($viewer) && ($_GET['might_fit'] ?? '') === '1';
 [$sizeProfileSql, $sizeProfileParams] = size_profile_filter($viewer ?? []);
@@ -81,8 +100,9 @@ if ($condition !== '') {
     $params[] = $condition;
 }
 if ($size !== '') {
-    $where[] = 'l.size LIKE ?';
-    $params[] = '%' . like_escape($size) . '%';
+    [$sizeSql, $sizeParam] = size_filter_clause($size); // whole sizes only: "UK 1" isn't "UK 14"
+    $where[] = $sizeSql;
+    $params[] = $sizeParam;
 }
 if ($mightFit) {
     $where[] = $sizeProfileSql;
@@ -94,13 +114,18 @@ if ($q !== '') {
     array_push($params, $like, $like, $like, $like, $like);
 }
 if ($area !== '') {
-    $where[] = "l.area LIKE ?";
+    $where[] = "l.show_area = 1 AND l.area LIKE ?"; // hidden areas are never searchable
     $params[] = '%' . like_escape($area) . '%';
 }
 if ($meetupId) {
     $where[] = 'EXISTS (SELECT 1 FROM listing_meetups lm WHERE lm.listing_id = l.id AND lm.meetup_id = ?)';
     $params[] = $meetupId;
 }
+[$extraWhere, $extraParams] = browse_extra_filters([
+    'brand' => $brand, 'colour' => $colour, 'material' => $material, 'price_min' => $priceMin, 'price_max' => $priceMax,
+]);
+array_push($where, ...$extraWhere);
+array_push($params, ...$extraParams);
 [$detailWhere, $detailParams] = listing_detail_filter_query($detailsFilters);
 array_push($where, ...$detailWhere);
 array_push($params, ...$detailParams);
@@ -113,7 +138,14 @@ $pages = max(1, (int) ceil($total / $perPage));
 $page = min($page, $pages);
 $offset = ($page - 1) * $perPage;
 
-$stmt = db()->prepare("SELECT l.* FROM listings l JOIN users u ON u.id = l.user_id WHERE $whereSql ORDER BY l.created_at DESC, l.id DESC LIMIT $perPage OFFSET $offset");
+// Free counts as £0; swaps and time-swaps have no price, so they go last when sorting by price.
+$orderSql = match ($sort) {
+    'price_low'  => "(l.kind NOT IN ('sell', 'free')), CASE WHEN l.kind = 'free' THEN 0 ELSE l.price_pence END ASC, l.created_at DESC",
+    'price_high' => "(l.kind NOT IN ('sell', 'free')), CASE WHEN l.kind = 'free' THEN 0 ELSE l.price_pence END DESC, l.created_at DESC",
+    'popular'    => '(SELECT COUNT(*) FROM saved_listings s WHERE s.listing_id = l.id) DESC, l.created_at DESC',
+    default      => 'l.created_at DESC',
+};
+$stmt = db()->prepare("SELECT l.* FROM listings l JOIN users u ON u.id = l.user_id WHERE $whereSql ORDER BY $orderSql, l.id DESC LIMIT $perPage OFFSET $offset");
 $stmt->execute($params);
 $listings = $stmt->fetchAll();
 
@@ -126,10 +158,13 @@ $countStmt->execute([...$availableParams, ...$blockParams]);
 $counts = $countStmt->fetchAll(PDO::FETCH_KEY_PAIR);
 
 /** Build a browse URL keeping current filters, overriding some. */
-$url = function (array $override) use ($cat, $sub, $kind, $condition, $size, $q, $area, $meetupId, $detailsFilters, $mightFit): string {
+$url = function (array $override) use ($cat, $sub, $kind, $condition, $size, $q, $area, $meetupId, $detailsFilters, $mightFit,
+                                    $brand, $colour, $material, $priceMinText, $priceMaxText, $sort): string {
     $p = array_merge([
         'cat' => $cat, 'sub' => $sub, 'kind' => $kind, 'condition' => $condition, 'size' => $size, 'q' => $q,
         'area' => $area, 'meetup' => $meetupId, 'details' => $detailsFilters, 'might_fit' => $mightFit ? '1' : '',
+        'brand' => $brand, 'colour' => $colour, 'material' => $material,
+        'price_min' => $priceMinText, 'price_max' => $priceMaxText, 'sort' => $sort,
     ], $override);
     if (($p['cat'] ?? '') !== $cat || ($p['sub'] ?? '') !== $sub) {
         $p['details'] = [];
@@ -168,99 +203,167 @@ render_header($cat !== '' ? $heading : ($meetup ? $meetup['name'] : ''));
     </section>
 <?php endif; ?>
 
-<div class="browse">
-    <aside class="sidebar" aria-label="Categories">
-        <h2>Categories</h2>
-        <ul class="cat-list">
-            <li><a href="<?= e($url(['cat' => '', 'sub' => '', 'page' => 1])) ?>" <?= $cat === '' ? 'aria-current="page"' : '' ?>>Everything <span class="count"><?= array_sum($counts) ?></span></a></li>
-            <?php foreach ($cats as $slug => $c): ?>
-                <li>
-                    <a href="<?= e($url(['cat' => $slug, 'sub' => '', 'page' => 1])) ?>" <?= $cat === $slug && $sub === '' ? 'aria-current="page"' : '' ?>>
-                        <?= e($c['name']) ?> <span class="count"><?= (int) ($counts[$slug] ?? 0) ?></span>
-                    </a>
-                    <?php if ($cat === $slug): ?>
-                        <ul>
-                            <?php foreach ($c['subs'] as $sslug => $s): ?>
-                                <li><a href="<?= e($url(['sub' => $sslug, 'page' => 1])) ?>" <?= $sub === $sslug ? 'aria-current="page"' : '' ?>><?= e($s['name']) ?></a></li>
-                            <?php endforeach; ?>
-                        </ul>
-                    <?php endif; ?>
-                </li>
-            <?php endforeach; ?>
-        </ul>
-    </aside>
+<?php
+// ---------- Filter bar data ----------
+$meetupOptions = $currentMeetups;
+if ($meetup && !in_array($meetupId, array_map('intval', array_column($meetupOptions, 'id')), true)) {
+    array_unshift($meetupOptions, $meetup);
+}
+// Category-specific details that aren't already covered by Brand / Colour / Material.
+$moreFields = array_diff_key($detailFilterFields, array_flip([...BRAND_DETAIL_KEYS, ...COLOUR_DETAIL_KEYS, ...MATERIAL_DETAIL_KEYS]));
+$priceLabel = $priceMin || $priceMax
+    ? ($priceMax ? ($priceMin ? money($priceMin) . '–' . money($priceMax) : 'Up to ' . money($priceMax)) : 'From ' . money($priceMin))
+    : '';
 
-    <section class="results">
-        <form class="filters" method="get" action="./">
-            <?php if ($cat !== ''): ?><input type="hidden" name="cat" value="<?= e($cat) ?>"><?php endif; ?>
-            <?php if ($sub !== ''): ?><input type="hidden" name="sub" value="<?= e($sub) ?>"><?php endif; ?>
-            <label class="sr-only" for="q">Search</label>
-            <input id="q" name="q" type="search" placeholder="Search, e.g. size 9 boots" value="<?= e($q) ?>">
-            <label class="sr-only" for="area">Area</label>
-            <input id="area" name="area" placeholder="Area, e.g. Gloucester" value="<?= e($area) ?>">
-            <label class="sr-only" for="size">Size</label>
-            <input id="size" name="size" placeholder="Size, e.g. UK 14" value="<?= e($size) ?>">
-            <?php if ($viewer && is_approved($viewer) && $sizeProfileSql !== ''): ?>
-                <label class="check"><input type="checkbox" name="might_fit" value="1" <?= $mightFit ? 'checked' : '' ?>> Might fit me</label>
-            <?php elseif ($viewer && is_approved($viewer)): ?>
-                <a class="hint" href="account#sizes">Add your sizes to use “Might fit me”</a>
-            <?php endif; ?>
-            <label class="sr-only" for="condition">Condition</label>
-            <select id="condition" name="condition">
-                <option value="">Any condition</option>
-                <?php foreach (CONDITIONS as $key => $label): ?>
-                    <option value="<?= e($key) ?>" <?= $condition === $key ? 'selected' : '' ?>><?= e($label) ?></option>
-                <?php endforeach; ?>
-            </select>
-            <?php foreach ($detailFilterFields as $key => $field): ?>
-                <label class="sr-only" for="detail-filter-<?= e($key) ?>"><?= e($field['label']) ?></label>
-                <input id="detail-filter-<?= e($key) ?>" name="details[<?= e($key) ?>]"
-                       placeholder="<?= e($field['label']) ?>" value="<?= e($detailsFilters[$key] ?? '') ?>">
-            <?php endforeach; ?>
-            <label class="sr-only" for="kind">Type</label>
-            <select id="kind" name="kind">
-                <option value="">Any type</option>
-                <?php foreach (LISTING_KINDS as $k => $label): ?>
-                    <option value="<?= e($k) ?>" <?= $kind === $k ? 'selected' : '' ?>><?= e($label) ?></option>
-                <?php endforeach; ?>
-            </select>
-            <?php
-            $meetupOptions = $currentMeetups;
-            if ($meetup && !in_array($meetupId, array_map('intval', array_column($meetupOptions, 'id')), true)) {
-                array_unshift($meetupOptions, $meetup);
-            }
-            ?>
-            <?php if ($meetupOptions): ?>
-                <label class="sr-only" for="meetup">Event or place</label>
-                <select id="meetup" name="meetup">
-                    <option value="">Any event or place</option>
-                    <?php foreach ($meetupOptions as $m): ?>
-                        <option value="<?= (int) $m['id'] ?>" <?= (int) $m['id'] === $meetupId ? 'selected' : '' ?>><?= e(meetup_label($m)) ?></option>
-                    <?php endforeach; ?>
-                </select>
-            <?php endif; ?>
-            <button type="submit" class="button">Search</button>
-        </form>
-        <?php if ($viewer && is_approved($viewer) && !$mightFit && ($cat !== '' || $sub !== '' || $q !== '' || $area !== '' || $kind !== '' || $condition !== '' || $size !== '' || $meetupId || $detailsFilters)): ?>
+// Active filters, each removable as a chip.
+$chips = [];
+if ($q !== '') { $chips[] = ['“' . $q . '”', ['q' => '']]; }
+if ($cat !== '') { $chips[] = [category_name($cat), ['cat' => '', 'sub' => '']]; }
+if ($sub !== '') { $chips[] = [subcategory_name($cat, $sub), ['sub' => '']]; }
+if ($size !== '') { $chips[] = ['Size ' . $size, ['size' => '']]; }
+if ($mightFit) { $chips[] = ['Might fit me', ['might_fit' => '']]; }
+if ($brand !== '') { $chips[] = [$brand, ['brand' => '']]; }
+if ($condition !== '') { $chips[] = [CONDITIONS_SHORT[$condition] ?? CONDITIONS[$condition], ['condition' => '']]; }
+if ($colour !== '') { $chips[] = [$colour, ['colour' => '']]; }
+if ($material !== '') { $chips[] = [$material, ['material' => '']]; }
+if ($priceLabel !== '') { $chips[] = [$priceLabel, ['price_min' => '', 'price_max' => '']]; }
+if ($kind !== '') { $chips[] = [LISTING_KINDS[$kind], ['kind' => '']]; }
+if ($area !== '') { $chips[] = [$area, ['area' => '']]; }
+if ($meetup) { $chips[] = [meetup_label($meetup), ['meetup' => 0]]; }
+foreach ($detailsFilters as $key => $value) {
+    $chips[] = [($detailFilterFields[$key]['label'] ?? $key) . ': ' . $value, ['details' => array_diff_key($detailsFilters, [$key => true])]];
+}
+$canSaveSearch = $viewer && is_approved($viewer) && !$mightFit && $chips;
+
+/** One filter pill: a button that opens a small panel. */
+$pill = function (string $id, string $label, bool $active, string $panel, bool $apply = false): string {
+    return '<details class="filter-pill' . ($active ? ' is-active' : '') . '" id="pill-' . e($id) . '">'
+        . '<summary>' . e($label) . '<svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><path d="M6 9l6 6 6-6"/></svg></summary>'
+        . '<div class="filter-panel">' . $panel
+        . ($apply ? '<button type="submit" class="button small filter-apply">Apply</button>' : '')
+        . '</div></details>';
+};
+/** Radio options for a single-choice filter (applies straight away). */
+$radios = function (string $name, array $options, string $current): string {
+    $html = '';
+    foreach ($options as $value => $label) {
+        $html .= '<label class="filter-option"><input type="radio" name="' . e($name) . '" value="' . e((string) $value) . '" data-autosubmit'
+            . ((string) $value === $current ? ' checked' : '') . '> ' . e($label) . '</label>';
+    }
+    return $html;
+};
+?>
+
+<div class="browse-page">
+    <nav class="breadcrumbs" aria-label="Breadcrumb">
+        <a href="./">Browse</a>
+        <?php if ($cat !== ''): ?> / <a href="<?= e($url(['cat' => $cat, 'sub' => '', 'details' => [], 'page' => 1])) ?>"><?= e(category_name($cat)) ?></a><?php endif; ?>
+        <?php if ($sub !== ''): ?> / <a href="<?= e($url(['sub' => $sub, 'page' => 1])) ?>"><?= e(subcategory_name($cat, $sub)) ?></a><?php endif; ?>
+    </nav>
+
+    <div class="browse-head">
+        <h1><?= e($heading) ?> <span class="count"><?= $total ?> <?= $total === 1 ? 'listing' : 'listings' ?></span></h1>
+        <?php if ($canSaveSearch): ?>
             <form method="post" action="saved-action" class="save-search-form">
                 <?= csrf_field() ?>
                 <input type="hidden" name="action" value="save_search">
-                <input type="hidden" name="cat" value="<?= e($cat) ?>">
-                <input type="hidden" name="sub" value="<?= e($sub) ?>">
-                <input type="hidden" name="q" value="<?= e($q) ?>">
-                <input type="hidden" name="area" value="<?= e($area) ?>">
-                <input type="hidden" name="kind" value="<?= e($kind) ?>">
-                <input type="hidden" name="condition" value="<?= e($condition) ?>">
-                <input type="hidden" name="size" value="<?= e($size) ?>">
-                <input type="hidden" name="meetup" value="<?= $meetupId ?>">
+                <?php foreach (['cat' => $cat, 'sub' => $sub, 'q' => $q, 'area' => $area, 'kind' => $kind, 'condition' => $condition,
+                    'size' => $size, 'meetup' => $meetupId, 'brand' => $brand, 'colour' => $colour, 'material' => $material,
+                    'price_min' => $priceMinText, 'price_max' => $priceMaxText] as $name => $value): ?>
+                    <input type="hidden" name="<?= e($name) ?>" value="<?= e((string) $value) ?>">
+                <?php endforeach; ?>
                 <?php foreach ($detailsFilters as $key => $value): ?>
                     <input type="hidden" name="details[<?= e($key) ?>]" value="<?= e($value) ?>">
                 <?php endforeach; ?>
-                <button type="submit" class="button small ghost">Save this search</button>
-                <span class="hint">Daily alerts can be managed in your account settings.</span>
+                <button type="submit" class="button ghost save-search-button" title="Get alerts for new matches (manage them in your account)">
+                    <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18"><path d="M6 3h12v18l-6-4-6 4z"/></svg> Save search
+                </button>
             </form>
         <?php endif; ?>
+    </div>
 
+    <nav class="category-nav" aria-label="Categories">
+        <ul class="category-menus">
+            <li><a class="cat-menu-all" href="<?= e($url(['cat' => '', 'sub' => '', 'page' => 1])) ?>" <?= $cat === '' ? 'aria-current="page"' : '' ?>>All <span class="count"><?= array_sum($counts) ?></span></a></li>
+            <?php foreach ($cats as $slug => $c): ?>
+                <li>
+                    <details class="cat-menu<?= $cat === $slug ? ' is-current' : '' ?>">
+                        <summary><?= e($c['name']) ?> <span class="count"><?= (int) ($counts[$slug] ?? 0) ?></span>
+                            <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><path d="M6 9l6 6 6-6"/></svg></summary>
+                        <ul class="cat-menu-panel">
+                            <li><a href="<?= e($url(['cat' => $slug, 'sub' => '', 'page' => 1])) ?>" <?= $cat === $slug && $sub === '' ? 'aria-current="page"' : '' ?>><strong>All <?= e($c['name']) ?></strong></a></li>
+                            <?php foreach ($c['subs'] as $sslug => $sc): ?>
+                                <li><a href="<?= e($url(['cat' => $slug, 'sub' => $sslug, 'page' => 1])) ?>" <?= $cat === $slug && $sub === $sslug ? 'aria-current="page"' : '' ?>><?= e($sc['name']) ?></a></li>
+                            <?php endforeach; ?>
+                        </ul>
+                    </details>
+                </li>
+            <?php endforeach; ?>
+        </ul>
+    </nav>
+
+    <form method="get" action="./" class="filter-bar" id="browse-filters">
+        <?php if ($cat !== ''): ?><input type="hidden" name="cat" value="<?= e($cat) ?>"><?php endif; ?>
+        <?php if ($sub !== ''): ?><input type="hidden" name="sub" value="<?= e($sub) ?>"><?php endif; ?>
+        <div class="browse-search">
+            <label class="sr-only" for="q">Search listings</label>
+            <input id="q" name="q" type="search" placeholder="Search, e.g. black boots" value="<?= e($q) ?>">
+            <button type="submit" class="button">Search</button>
+        </div>
+
+        <div class="filter-pills">
+            <?php
+            // Size: standard sizes (applies on choosing), plus "Might fit me".
+            $sizePanel = '<label class="sr-only" for="size">Size</label><select id="size" name="size" data-autosubmit><option value="">Any size</option>'
+                . size_options($size, CATEGORY_SIZE_TYPES[$cat] ?? [])
+                . ($size !== '' && !is_standard_size($size) ? '<option value="' . e($size) . '" selected>' . e($size) . '</option>' : '')
+                . '</select>';
+            if ($viewer && is_approved($viewer) && $sizeProfileSql !== '') {
+                $sizePanel .= '<label class="filter-option"><input type="checkbox" name="might_fit" value="1" data-autosubmit' . ($mightFit ? ' checked' : '') . '> Might fit me (my sizes)</label>';
+            } elseif ($viewer && is_approved($viewer)) {
+                $sizePanel .= '<p class="hint"><a href="account#sizes">Add your sizes</a> to use “Might fit me”.</p>';
+            }
+            echo $pill('size', 'Size', $size !== '' || $mightFit, $sizePanel);
+
+            echo $pill('brand', 'Brand', $brand !== '',
+                '<label for="f-brand">Brand or maker</label><input id="f-brand" name="brand" value="' . e($brand) . '" placeholder="e.g. Loungefly">', true);
+            echo $pill('condition', 'Condition', $condition !== '', $radios('condition', ['' => 'Any condition'] + CONDITIONS, $condition));
+            echo $pill('colour', 'Colour', $colour !== '',
+                '<label for="f-colour">Colour</label><input id="f-colour" name="colour" value="' . e($colour) . '" placeholder="e.g. navy">', true);
+            echo $pill('material', 'Material', $material !== '',
+                '<label for="f-material">Material</label><input id="f-material" name="material" value="' . e($material) . '" placeholder="e.g. cotton, leather">', true);
+            echo $pill('price', 'Price', $priceLabel !== '',
+                '<div class="price-range"><label>From<span class="money-input"><span>' . e(config('currency')) . '</span><input name="price_min" inputmode="decimal" value="' . e($priceMinText) . '" placeholder="0"></span></label>'
+                . '<label>To<span class="money-input"><span>' . e(config('currency')) . '</span><input name="price_max" inputmode="decimal" value="' . e($priceMaxText) . '" placeholder="Any"></span></label></div>'
+                . '<p class="hint">Free items count as ' . e(money(0) ?: config('currency') . '0') . '. Swaps have no price.</p>', true);
+            echo $pill('type', 'Type', $kind !== '', $radios('kind', ['' => 'Everything'] + LISTING_KINDS, $kind));
+            echo $pill('area', 'Area', $area !== '',
+                '<label for="f-area">Area</label><input id="f-area" name="area" value="' . e($area) . '" placeholder="e.g. Gloucester">'
+                . '<p class="hint">Only listings that show an area can match.</p>', true);
+            if ($moreFields) {
+                $morePanel = '';
+                foreach ($moreFields as $key => $field) {
+                    $morePanel .= '<label for="detail-filter-' . e($key) . '">' . e($field['label']) . '</label>'
+                        . '<input id="detail-filter-' . e($key) . '" name="details[' . e($key) . ']" value="' . e($detailsFilters[$key] ?? '') . '">';
+                }
+                echo $pill('more', 'More filters', (bool) array_intersect_key($detailsFilters, $moreFields), $morePanel, true);
+            }
+            ?>
+        </div>
+    </form>
+
+    <?php if ($chips): ?>
+        <div class="filter-chips" aria-label="Active filters">
+            <?php foreach ($chips as [$label, $override]): ?>
+                <a class="filter-chip" href="<?= e($url($override + ['page' => 1])) ?>" aria-label="Remove filter: <?= e($label) ?>">
+                    <?= e($label) ?> <span aria-hidden="true">&times;</span>
+                </a>
+            <?php endforeach; ?>
+            <a class="clear-filters" href="./<?= $sort !== '' ? '?sort=' . e($sort) : '' ?>">Clear filters</a>
+        </div>
+    <?php endif; ?>
+
+    <section class="results">
         <?php if ($meetup): ?>
             <div class="meetup-banner">
                 <strong>Items coming to <?= e($meetup['name']) ?></strong>
@@ -270,7 +373,6 @@ render_header($cat !== '' ? $heading : ($meetup ? $meetup['name'] : ''));
             </div>
         <?php endif; ?>
 
-        <h1 class="results-heading"><?= e($heading) ?> <span class="count"><?= $total ?> <?= $total === 1 ? 'listing' : 'listings' ?></span></h1>
 
         <?php if (!$listings): ?>
             <div class="empty">
@@ -287,9 +389,9 @@ render_header($cat !== '' ? $heading : ($meetup ? $meetup['name'] : ''));
             </div>
             <?php if ($pages > 1): ?>
                 <nav class="pager" aria-label="Pages">
-                    <?php if ($page > 1): ?><a href="<?= e($url(['page' => $page - 1])) ?>">← Newer</a><?php endif; ?>
+                    <?php if ($page > 1): ?><a href="<?= e($url(['page' => $page - 1])) ?>">← Previous</a><?php endif; ?>
                     <span>Page <?= $page ?> of <?= $pages ?></span>
-                    <?php if ($page < $pages): ?><a href="<?= e($url(['page' => $page + 1])) ?>">Older →</a><?php endif; ?>
+                    <?php if ($page < $pages): ?><a href="<?= e($url(['page' => $page + 1])) ?>">Next →</a><?php endif; ?>
                 </nav>
             <?php endif; ?>
         <?php endif; ?>

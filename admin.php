@@ -95,6 +95,7 @@ if (is_post()) {
                 set_setting('disabled_subcategories', implode(',', array_diff($allSubcategories, $selectedSubcategories)));
             }
             set_setting('members_only', !empty($_POST['members_only']) ? '1' : '0');
+            set_setting('wanted_enabled', !empty($_POST['wanted_enabled']) ? '1' : '0');
             set_setting('public_meetups', !empty($_POST['public_meetups']) ? '1' : '0');
             set_setting('require_approval', !empty($_POST['require_approval']) ? '1' : '0');
             set_setting('require_member_approval', !empty($_POST['require_member_approval']) ? '1' : '0');
@@ -558,6 +559,7 @@ $button = function (string $action, array $fields, string $label, string $class 
 
 render_header($isSiteAdmin ? 'Admin' : 'Moderation');
 ?>
+<div class="admin-page">
 <h1><?= $isSiteAdmin ? 'Admin' : 'Moderation' ?></h1>
 <?php if (!$isSiteAdmin): ?><p class="hint">Moderator access is limited to listing review and reports.</p><?php endif; ?>
 
@@ -643,7 +645,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                             <dt><?= e($field['label']) ?></dt><dd><?= nl2br(e($value)) ?></dd>
                         <?php endif; ?>
                     <?php endforeach; ?>
-                    <dt>Area</dt><dd><?= e($l['area']) ?></dd>
+                    <?php if ($l['area'] !== ''): ?><dt>Area</dt><dd><?= e($l['area']) ?><?= empty($l['show_area']) ? ' (hidden)' : '' ?></dd><?php endif; ?>
                     <?php if ($lm): ?><dt>Can bring to</dt><dd><?= e(implode(', ', array_map('meetup_label', $lm))) ?></dd><?php endif; ?>
                     <dt>Lister</dt><dd><?= e($l['display_name']) ?> (@<?= e($l['username']) ?>), joined <?= e(nice_date($l['member_since'])) ?>, <?= (int) $l['approved_count'] ?> approved before</dd>
                 </dl>
@@ -752,6 +754,11 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
             <span class="hint">Only logged-in members can browse, see listings, and see events &amp; places. Visitors can still read the house rules, log in and join.</span></span>
         </label>
         <label class="check">
+            <input type="checkbox" name="wanted_enabled" value="1" <?= wanted_enabled() ? 'checked' : '' ?>>
+            <span><strong>Wanted section</strong><br>
+            <span class="hint">Lets members post what they're looking for and get offers and match alerts. Off by default. Switching it off hides the Wanted menu and pages and stops alerts. Existing wanted posts are kept and come back if you switch it on again.</span></span>
+        </label>
+        <label class="check">
             <input type="checkbox" name="public_meetups" value="1" <?= public_meetups_enabled() ? 'checked' : '' ?>>
             <span><strong>Show events &amp; places to visitors</strong><br>
             <span class="hint">Turn this off to hide meetup pages and details from visitors. Approved members can still see them and use them on listings.</span></span>
@@ -769,7 +776,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
         <label class="check">
             <input type="checkbox" name="demo_enabled" value="1" <?= setting('demo_enabled') === '1' ? 'checked' : '' ?>>
             <span><strong>Enable the demo</strong><br>
-            <span class="hint">Show example listings and people to visitors. The demo is off by default.</span></span>
+            <span class="hint">Lets visitors look around the real site as an example member, with made-up listings in every category, messages, an offer and a meet-up. It uses separate example data, so no real members or listings ever appear, and it's look-only: nothing can be changed, and everything resets when they exit. Off by default.</span></span>
         </label>
         <label for="exit_url">Quick exit address <span class="hint">where the "Exit site" button and pressing Esc twice go</span></label>
         <input id="exit_url" name="exit_url" maxlength="500" value="<?= e(setting('exit_url') ?? '') ?>" placeholder="<?= e(exit_url()) ?>">
@@ -1333,4 +1340,5 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
         </div>
     </form>
 <?php endif; ?>
+</div>
 <?php render_footer();

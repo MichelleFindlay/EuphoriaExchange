@@ -177,11 +177,18 @@ function run_cron(bool $forceDaily = false): string
         [$sent, $retry, $failed] = process_outbox($deadline);
         $report = "Outbox: {$sent} sent, {$retry} will retry, {$failed} gave up.";
         try {
-            if ($matches = wanted_match_scan()) {
+            if (wanted_enabled() && ($matches = wanted_match_scan())) {
                 $report .= " Wanted posts: {$matches} new match(es).";
             }
         } catch (Throwable $ex) {
             error_log('Euphoria Exchange: wanted match scan failed: ' . $ex->getMessage());
+        }
+        try {
+            if ($expiredOffers = expire_old_offers()) {
+                $report .= " Offers: {$expiredOffers} expired.";
+            }
+        } catch (Throwable $ex) {
+            error_log('Euphoria Exchange: expiring offers failed: ' . $ex->getMessage());
         }
         $cleaned = cron_cleanup();
         if ($cleaned) {

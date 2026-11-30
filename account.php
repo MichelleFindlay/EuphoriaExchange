@@ -49,9 +49,9 @@ if (is_post()) {
                 'profile_text' => input($_POST, 'profile_text', 500),
                 'profile_area_visible' => !empty($_POST['profile_area_visible']) ? 1 : 0,
                 'show_last_seen' => !empty($_POST['show_last_seen']) ? 1 : 0,
-                'size_clothing' => input($_POST, 'size_clothing', 255),
-                'size_shoes' => input($_POST, 'size_shoes', 255),
-                'size_gear' => input($_POST, 'size_gear', 255),
+                'size_clothing' => submitted_size_profile($_POST, 'size_clothing'),
+                'size_shoes' => submitted_size_profile($_POST, 'size_shoes'),
+                'size_gear' => submitted_size_profile($_POST, 'size_gear'),
             ];
             $removeProfilePhoto = !empty($_POST['remove_profile_photo']);
             if ($profile['display_name'] === '') {
@@ -242,7 +242,7 @@ render_header('Your account');
     </p>
 
     <nav class="account-jump" aria-label="Account sections">
-        <a href="#profile">Profile</a> <a href="#sizes">Sizes</a> <a href="#email">Email</a> <a href="#push-notifications">Push notifications</a> <a href="#email-notifications">Email notifications</a> <a href="saved">Saved listings and searches</a> <a href="#password">Password</a> <a href="#two-factor">Two-factor sign-in</a> <a href="#delete">Delete account</a>
+        <a href="#profile">Profile</a> <a href="#sizes">Sizes</a> <a href="#email">Email</a> <a href="#push-notifications">Push notifications</a> <a href="#email-notifications">Email notifications</a> <a href="saved">Favourites and saved searches</a> <a href="#password">Password</a> <a href="#two-factor">Two-factor sign-in</a> <a href="#delete">Delete account</a>
     </nav>
 
     <form method="post" class="admin-panel" id="profile" enctype="multipart/form-data" novalidate>
@@ -288,13 +288,10 @@ render_header('Your account');
 
         <fieldset id="sizes">
             <legend>My sizes</legend>
-            <p class="hint">Private to you. Enter sizes separated by commas; “Might fit me” uses these to filter listing sizes.</p>
-            <label for="size_clothing">Clothing sizes</label>
-            <input id="size_clothing" name="size_clothing" maxlength="255" value="<?= e($profile['size_clothing']) ?>" placeholder="e.g. UK 14, M">
-            <label for="size_shoes">Footwear sizes</label>
-            <input id="size_shoes" name="size_shoes" maxlength="255" value="<?= e($profile['size_shoes']) ?>" placeholder="e.g. EU 42, UK 8">
-            <label for="size_gear">Gender-affirming gear sizes</label>
-            <input id="size_gear" name="size_gear" maxlength="255" value="<?= e($profile['size_gear']) ?>" placeholder="e.g. L, 38 inch">
+            <p class="hint">Private to you. “Might fit me” on the browse page uses these to show listings in your sizes. On a computer, hold Ctrl (or ⌘ on a Mac) to pick more than one.</p>
+            <?= size_profile_picker('size_clothing', (string) $profile['size_clothing'], CATEGORY_SIZE_TYPES['clothing'], 'Clothing sizes') ?>
+            <?= size_profile_picker('size_shoes', (string) $profile['size_shoes'], CATEGORY_SIZE_TYPES['shoes'], 'Footwear sizes') ?>
+            <?= size_profile_picker('size_gear', (string) $profile['size_gear'], CATEGORY_SIZE_TYPES['gear'], 'Gender-affirming gear sizes') ?>
         </fieldset>
 
         <button type="submit" class="button">Save profile</button>
@@ -369,10 +366,14 @@ render_header('Your account');
             'account_approved' => 'Email me when an admin approves my account',
             'listing_submitted' => 'Email me when I submit a listing',
             'listing_approved' => 'Email me when an admin approves my listing',
-            'search_digest' => 'Email me a weekly digest of saved-search matches and changes to saved listings',
+            'search_digest' => 'Email me a weekly digest of saved-search matches and changes to my favourites',
             'listing_availability' => 'Email me availability reminders for my listings',
             'wanted' => 'Email me when someone offers something for my wanted posts, or a matching item is listed',
         ] as $type => $label): $key = 'email_notify_' . $type; ?>
+            <?php if ($type === 'wanted' && !wanted_enabled()): ?>
+                <?php if (!empty($user[$key])): ?><input type="hidden" name="<?= e($key) ?>" value="1"><?php endif; ?>
+                <?php continue; ?>
+            <?php endif; ?>
             <label class="check">
                 <input type="checkbox" name="<?= e($key) ?>" value="1" <?= !empty($user[$key]) ? 'checked' : '' ?>>
                 <span><?= e($label) ?><?= $type === 'listing_submitted' ? '<br><span class="hint">If your listing needs review, the email will say it is pending.</span>' : '' ?></span>

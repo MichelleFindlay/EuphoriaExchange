@@ -372,6 +372,13 @@
         meta.textContent = (message.sender_id === Number(messageThread.dataset.userId) ? 'You' : messageThread.dataset.otherName) + ' · ' + message.time;
         row.appendChild(body);
         row.appendChild(meta);
+        if (message.warning) {
+          var warn = document.createElement('p');
+          warn.className = 'message-warning';
+          warn.setAttribute('role', 'note');
+          warn.textContent = '\u26A0 ' + message.warning;
+          row.appendChild(warn);
+        }
         messageThread.appendChild(row);
         messageThread.dataset.lastId = String(message.id);
       });
@@ -407,6 +414,14 @@
           updateItemStatus(data.item_status);
         }
         if (messageThread) renderProposals(data.proposals || []);
+        // Offers changed elsewhere (e.g. the other person answered): offer a refresh rather than
+        // reloading straight away, so a half-typed message isn't lost.
+        var offerPanel = document.getElementById('offers');
+        if (offerPanel && typeof data.offers_snapshot === 'string'
+            && data.offers_snapshot !== offerPanel.getAttribute('data-offers-snapshot')) {
+          var notice = document.getElementById('offer-updated');
+          if (notice) notice.hidden = false;
+        }
         if (messageInbox) renderInbox(data);
         updateUnreadBadge(data.unread_count);
         if (pollStatus) pollStatus.hidden = true;
@@ -555,6 +570,200 @@
       });
     }
   }
+
+  // Browse category menus: click (or hover, with a mouse) to open a category's
+  // subcategories; one open at a time; click outside or press Esc to close.
+  var catMenus = document.querySelectorAll('.cat-menu');
+  if (catMenus.length) {
+    var canHover = window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+    var closeOthers = function (keep) {
+      catMenus.forEach(function (m) { if (m !== keep) m.open = false; });
+    };
+    catMenus.forEach(function (menu) {
+      menu.addEventListener('toggle', function () { if (menu.open) closeOthers(menu); });
+      if (canHover) {
+        var timer;
+        var openedByHover = false;
+        menu.addEventListener('mouseenter', function () {
+          clearTimeout(timer);
+          closeOthers(menu);
+          if (!menu.open) { menu.open = true; openedByHover = true; }
+        });
+        menu.addEventListener('mouseleave', function () {
+          timer = setTimeout(function () { menu.open = false; openedByHover = false; }, 200);
+        });
+        // A click right after hovering open would otherwise close it straight away.
+        menu.querySelector('summary').addEventListener('click', function (ev) {
+          if (openedByHover) { ev.preventDefault(); openedByHover = false; }
+        });
+      }
+    });
+    document.addEventListener('click', function (ev) {
+      catMenus.forEach(function (m) { if (m.open && !m.contains(ev.target)) m.open = false; });
+    });
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key !== 'Escape') return;
+      catMenus.forEach(function (m) {
+        if (m.open) { m.open = false; m.querySelector('summary').focus(); }
+      });
+    });
+  }
+
+  // Browse filter pills: one panel open at a time; choosing an option applies it;
+  // click outside or press Esc to close; empty filters are left out of the address.
+  var filterForm = document.getElementById('browse-filters');
+  if (filterForm) {
+    var pills = filterForm.querySelectorAll('.filter-pill');
+    pills.forEach(function (pill) {
+      pill.addEventListener('toggle', function () {
+        if (!pill.open) return;
+        pills.forEach(function (other) { if (other !== pill) other.open = false; });
+        var first = pill.querySelector('.filter-panel input:not([type=hidden]), .filter-panel select, .filter-panel a');
+        if (first) first.focus();
+      });
+    });
+    document.addEventListener('click', function (ev) {
+      pills.forEach(function (pill) { if (pill.open && !pill.contains(ev.target)) pill.open = false; });
+    });
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key !== 'Escape') return;
+      pills.forEach(function (pill) {
+        if (pill.open) { pill.open = false; pill.querySelector('summary').focus(); }
+      });
+    });
+    filterForm.addEventListener('change', function (ev) {
+      if (ev.target.hasAttribute && ev.target.hasAttribute('data-autosubmit')) {
+        if (filterForm.requestSubmit) filterForm.requestSubmit(); else filterForm.submit();
+      }
+    });
+    filterForm.addEventListener('submit', function () {
+      filterForm.querySelectorAll('input, select').forEach(function (field) {
+        if ((field.type === 'radio' || field.type === 'checkbox') ? !field.checked : field.value === '') field.disabled = true;
+      });
+    });
+  }
+
+  var offerRefresh = document.getElementById('offer-refresh');
+  if (offerRefresh) {
+    offerRefresh.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      window.location.hash = 'offers';
+      window.location.reload();
+    });
+  }
+
+  // Size pickers: "Other…" reveals a text box, and in forms with a category, only the
+  // size lists that fit that category are offered (e.g. footwear sizes for Shoes).
+  document.querySelectorAll('[data-size-picker]').forEach(function (picker) {
+    var select = picker.querySelector('[data-size-select]');
+    var other = picker.querySelector('.size-other');
+    if (!select || !other) return;
+    var syncOther = function () {
+      other.hidden = select.value !== '__other';
+      if (!other.hidden && document.activeElement === select) other.focus();
+    };
+    select.addEventListener('change', syncOther);
+    syncOther();
+  });
+  document.querySelectorAll('form[data-size-types]').forEach(function (form) {
+    var map = {};
+    try { map = JSON.parse(form.getAttribute('data-size-types') || '{}'); } catch (e) {}
+    var categorySelect = form.querySelector('select[name="category"]');
+    if (!categorySelect) return;
+    var syncSizes = function () {
+      var cat = (categorySelect.value || '').split('/')[0];
+      var types = map[cat] || [];
+      form.querySelectorAll('[data-size-select] optgroup').forEach(function (group) {
+        var show = types.indexOf(group.getAttribute('data-size-type')) !== -1;
+        group.hidden = !show;
+        group.disabled = !show;
+      });
+      form.querySelectorAll('[data-size-select]').forEach(function (select) {
+        var chosen = select.options[select.selectedIndex];
+        if (chosen && chosen.parentNode && chosen.parentNode.disabled) select.value = '';
+      });
+    };
+    categorySelect.addEventListener('change', syncSizes);
+    syncSizes();
+  });
+
+  // Favourite hearts: toggle instantly without reloading. Every heart or button for the
+  // same listing on the page updates together. Falls back to a normal form submit.
+  var setFavourite = function (listingId, on) {
+    document.querySelectorAll('[data-favourite-listing="' + listingId + '"]').forEach(function (btn) {
+      // Keep the favourite count in step (only when the state actually changes).
+      var count = btn.querySelector('.heart-count');
+      if (count && btn.classList.contains('is-on') !== on) {
+        var n = (parseInt(count.textContent, 10) || 0) + (on ? 1 : -1);
+        count.textContent = n > 0 ? String(n) : '';
+      }
+      btn.classList.toggle('is-on', on);
+      btn.value = on ? 'remove_listing' : 'save_listing';
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      if (btn.hasAttribute('data-label-on')) {
+        btn.textContent = btn.getAttribute(on ? 'data-label-on' : 'data-label-off');
+      } else {
+        btn.setAttribute('aria-label', on ? 'Remove from favourites' : 'Add to favourites');
+        btn.title = on ? 'Remove from favourites' : 'Favourite';
+      }
+    });
+  };
+  document.addEventListener('submit', function (ev) {
+    var form = ev.target;
+    if (!form.classList || !form.classList.contains('heart-form') || !window.fetch || !window.FormData) return;
+    var btn = ev.submitter || form.querySelector('[data-favourite-listing]');
+    if (!btn || !btn.hasAttribute('data-favourite-listing')) return;
+    ev.preventDefault();
+    var listingId = btn.getAttribute('data-favourite-listing');
+    var wantOn = btn.value === 'save_listing';
+    var data = new FormData(form);
+    data.set('action', btn.value);
+    data.set('ajax', '1');
+    setFavourite(listingId, wantOn); // show it straight away
+    btn.disabled = true;
+    fetch(form.action, { method: 'POST', body: data, credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
+      .then(function (res) { return res.json(); })
+      .then(function (json) {
+        btn.disabled = false;
+        if (json && json.ok) {
+          setFavourite(listingId, !!json.favourite);
+        } else {
+          setFavourite(listingId, !wantOn);
+          if (json && json.error) btn.title = json.error;
+        }
+      })
+      .catch(function () {
+        // Not JSON (e.g. the session ended): do it the ordinary way instead.
+        btn.disabled = false;
+        setFavourite(listingId, !wantOn);
+        var hidden = document.createElement('input');
+        hidden.type = 'hidden'; hidden.name = 'action'; hidden.value = btn.value === 'save_listing' ? 'save_listing' : 'remove_listing';
+        form.appendChild(hidden);
+        form.submit();
+      });
+  });
+
+  // Listing form: only show the "meet around" box when the option is ticked.
+  var showArea = document.getElementById('show_area');
+  var areaField = document.getElementById('area-field');
+  if (showArea && areaField) {
+    var syncArea = function () { areaField.hidden = !showArea.checked; };
+    showArea.addEventListener('change', syncArea);
+    syncArea();
+  }
+
+  // Admin tables: label each cell with its column heading, so on phones (where rows
+  // become stacked cards) every value still says what it is.
+  document.querySelectorAll('.admin-page .list-table').forEach(function (table) {
+    var headings = Array.prototype.map.call(table.querySelectorAll('thead th'), function (th) {
+      return th.textContent.trim();
+    });
+    table.querySelectorAll('tbody tr').forEach(function (row) {
+      Array.prototype.forEach.call(row.children, function (cell, i) {
+        if (!cell.hasAttribute('colspan') && headings[i] !== undefined) cell.setAttribute('data-label', headings[i]);
+      });
+    });
+  });
 
   // Confirmation for destructive forms.
   document.querySelectorAll('form[data-confirm]').forEach(function (form) {

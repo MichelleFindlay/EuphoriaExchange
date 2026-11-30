@@ -119,7 +119,7 @@ function render_header(string $title): void
         <a class="brand" href="./"><span class="brand-mark" aria-hidden="true"></span><?= e($site) ?></a>
         <nav class="main-nav" aria-label="Main">
             <?= $nav('./', 'Browse') ?>
-            <?= $nav('wanted', 'Wanted') ?>
+            <?php if (wanted_enabled()): ?><?= $nav('wanted', 'Wanted') ?><?php endif; ?>
             <?php if (can_view_meetups()): ?><?= $nav('meetups', 'Events & Places') ?><?php endif; ?>
             <?php if ($user && !is_approved($user)): ?>
                 <?= $nav('account-status', 'My account') ?>
@@ -150,11 +150,11 @@ function render_header(string $title): void
                     <span class="sr-only">Messages</span>
                     <?php if ($unread): ?><span class="badge"><?= $unread ?></span><?php endif; ?>
                 </a>
-                <a class="icon-nav" href="saved" aria-label="Saved" title="Saved" <?= $page === 'saved' ? 'aria-current="page"' : '' ?>>
+                <a class="icon-nav" href="saved" aria-label="Favourites" title="Favourites" <?= $page === 'saved' ? 'aria-current="page"' : '' ?>>
                     <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
                         <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8Z"></path>
                     </svg>
-                    <span class="sr-only">Saved</span>
+                    <span class="sr-only">Favourites</span>
                 </a>
                 <a class="icon-nav" href="notifications" aria-label="Notifications<?= $unreadNotifications ? ' (' . $unreadNotifications . ' unread)' : '' ?>" title="Notifications" <?= $page === 'notifications' ? 'aria-current="page"' : '' ?>>
                     <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
@@ -188,6 +188,15 @@ function render_header(string $title): void
     </div>
 </header>
 <main class="wrap" id="main" tabindex="-1">
+    <?php if (demo_active()): ?>
+        <div class="demo-banner" role="note">
+            <span><strong>Demo</strong> · You're browsing as an example member. Everything here is made up, and nothing you do is saved.</span>
+            <form method="post" action="demo" class="inline">
+                <?= csrf_field() ?>
+                <button class="button small" name="action" value="exit">Exit demo</button>
+            </form>
+        </div>
+    <?php endif; ?>
     <?php foreach (take_flashes() as $f): ?>
         <div class="flash flash-<?= e($f['type']) ?>" role="status"><?= e($f['message']) ?></div>
     <?php endforeach; ?>
@@ -264,29 +273,125 @@ function field_error(array $errors, string $key): string
 }
 
 /** A listing tile. $href is the link start (the demo uses its own pages). */
+/** Listing ids the current member has favourited (one query per page). */
+function favourite_ids(): array
+{
+    static $ids = null;
+    if ($ids === null) {
+        $ids = [];
+        $viewer = current_user();
+        if ($viewer && is_approved($viewer)) {
+            $stmt = db()->prepare('SELECT listing_id FROM saved_listings WHERE user_id = ?');
+            $stmt->execute([(int) $viewer['id']]);
+            $ids = array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
+        }
+    }
+    return $ids;
+}
+
+function heart_svg(): string
+{
+    return '<svg aria-hidden="true" viewBox="0 0 24 24" focusable="false" width="22" height="22">'
+        . '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8Z"/></svg>';
+}
+
+/** How many members have favourited a listing (cached per page). */
+function favourite_count(int $listingId): int
+{
+    static $counts = [];
+    if (!isset($counts[$listingId])) {
+        $stmt = db()->prepare('SELECT COUNT(*) FROM saved_listings WHERE listing_id = ?');
+        $stmt->execute([$listingId]);
+        $counts[$listingId] = (int) $stmt->fetchColumn();
+    }
+    return $counts[$listingId];
+}
+
+/**
+ * The heart pill on a listing's photo, with how many members have favourited it.
+ * Tap to add to or remove from favourites. Visitors get a link to log in; on your
+ * own listing it just shows the count.
+ */
+function favourite_heart(int $listingId, int $ownerId): string
+{
+    $viewer = current_user();
+    $count = favourite_count($listingId);
+    $countHtml = '<span class="heart-count">' . ($count > 0 ? $count : '') . '</span>';
+    $here = basename($_SERVER['SCRIPT_NAME'] ?? 'index.php', '.php');
+    $qs = $_SERVER['QUERY_STRING'] ?? '';
+    $return = $here . ($qs !== '' ? '?' . $qs : '');
+    $countText = $count === 1 ? '1 member has favourited this' : $count . ' members have favourited this';
+    if ($viewer && (int) $viewer['id'] === $ownerId) {
+        return $count > 0 ? '<span class="heart heart-static" title="' . e($countText) . '">' . heart_svg() . $countHtml
+            . '<span class="sr-only">' . e($countText) . '</span></span>' : '';
+    }
+    if (!$viewer || !is_approved($viewer)) {
+        return '<a class="heart" href="login?next=' . e(urlencode($return)) . '" aria-label="Log in to add this to your favourites" title="Log in to favourite">'
+            . heart_svg() . $countHtml . '</a>';
+    }
+    $on = in_array($listingId, favourite_ids(), true);
+    return '<form method="post" action="saved-action" class="heart-form">' . csrf_field()
+        . '<input type="hidden" name="listing_id" value="' . $listingId . '">'
+        . '<input type="hidden" name="return" value="' . e($return) . '">'
+        . '<button type="submit" class="heart' . ($on ? ' is-on' : '') . '" name="action" value="' . ($on ? 'remove_listing' : 'save_listing') . '"'
+        . ' data-favourite-listing="' . $listingId . '" aria-pressed="' . ($on ? 'true' : 'false') . '"'
+        . ' aria-label="' . ($on ? 'Remove from favourites' : 'Add to favourites') . ($count > 0 ? ' (' . e($countText) . ')' : '') . '"'
+        . ' title="' . ($on ? 'Remove from favourites' : 'Favourite') . '">'
+        . heart_svg() . $countHtml . '</button></form>';
+}
+
+/** Short price line for cards: "£8", "Free", "Swap" or "Time-swap". Already escaped. */
+function listing_card_price(array $l): string
+{
+    return match ($l['kind']) {
+        'sell' => e(money($l['price_pence'] !== null ? (int) $l['price_pence'] : null)),
+        'free' => 'Free',
+        'swap' => 'Swap',
+        'time' => 'Time-swap',
+        default => '',
+    };
+}
+
+/**
+ * A listing tile in the browse grid: portrait photo with the favourite heart, then
+ * make, title, condition (and size) and price. $href is the link start (the demo uses
+ * its own pages).
+ */
 function listing_card(array $l, string $href = 'listing?id='): string
 {
     $photo = photo_url($l['photo'] ?? null);
+    $isDemo = $href !== 'listing?id=';
+    $link = $href . (int) $l['id'];
+    $condition = CONDITIONS_SHORT[$l['item_condition'] ?? ''] ?? '';
+    $size = trim((string) ($l['size'] ?? ''));
+    $details = implode(' · ', array_filter([$size, $condition]));
     ob_start(); ?>
-    <a class="card" href="<?= e($href) ?><?= (int) $l['id'] ?>">
-        <div class="card-photo<?= $photo ? '' : ' no-photo' ?>">
-            <?php if ($photo): ?>
-                <img src="<?= e($photo) ?>" alt="" loading="lazy">
+    <div class="card-wrap">
+        <div class="card-media">
+            <a class="card-photo<?= $photo ? '' : ' no-photo' ?>" href="<?= e($link) ?>" tabindex="-1" aria-hidden="true">
+                <?php if ($photo): ?>
+                    <img src="<?= e($photo) ?>" alt="" loading="lazy">
+                <?php else: ?>
+                    <span><?= e(mb_substr(category_name($l['category']), 0, 1)) ?></span>
+                <?php endif; ?>
+            </a>
+            <?php if (!empty($l['reserved'])): ?><span class="card-flag">Reserved</span><?php endif; ?>
+            <?php if ($isDemo): ?>
+                <?php if (!empty($l['demo_favourites'])): ?><span class="heart heart-static"><?= heart_svg() ?><span class="heart-count"><?= (int) $l['demo_favourites'] ?></span></span><?php endif; ?>
             <?php else: ?>
-                <span aria-hidden="true"><?= e(mb_substr(category_name($l['category']), 0, 1)) ?></span>
+                <?= favourite_heart((int) $l['id'], (int) ($l['user_id'] ?? 0)) ?>
             <?php endif; ?>
-            <span class="kind kind-<?= e($l['kind']) ?>"><?= e(LISTING_KINDS[$l['kind']] ?? $l['kind']) ?></span>
         </div>
-        <div class="card-body">
-            <h3><?= e($l['title']) ?></h3>
-            <p class="price"><?= listing_price_label($l) ?></p>
+        <a class="card" href="<?= e($link) ?>">
+            <span class="card-make"><?= e(listing_make($l)) ?></span>
+            <span class="card-title"><?= e($l['title']) ?></span>
+            <?php if ($details !== ''): ?><span class="card-condition"><?= e($details) ?></span><?php endif; ?>
+            <span class="card-price card-price-<?= e($l['kind']) ?>"><?= listing_card_price($l) ?></span>
             <?php if ($donation = $l['demo_donation'] ?? listing_donation($l)): ?>
-                <p class="donation-tag"><?= (int) $donation['percent'] ?>% to <?= e($donation['charity']['name']) ?></p>
+                <span class="donation-tag"><?= (int) $donation['percent'] ?>% to <?= e($donation['charity']['name']) ?></span>
             <?php endif; ?>
-            <?php if (!empty($l['reserved'])): ?><p class="tag">Reserved</p><?php endif; ?>
-            <p class="meta"><?= e($l['area']) ?> · <?= e(nice_date($l['created_at'])) ?></p>
-        </div>
-    </a>
+        </a>
+    </div>
     <?php
     return (string) ob_get_clean();
 }

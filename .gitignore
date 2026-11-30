@@ -2,3 +2,4 @@
 /uploads/*
 !/uploads/.htaccess
 /error.log
+/tests/test-config.php
