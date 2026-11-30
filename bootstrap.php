@@ -10,6 +10,13 @@ if (PHP_VERSION_ID < 80100) {
     exit('Euphoria Exchange needs PHP 8.1 or newer.');
 }
 
+$updateMarker = __DIR__ . '/.update-in-progress';
+if (is_file($updateMarker)) {
+    http_response_code(503);
+    header('Retry-After: 30');
+    exit('A site update is in progress. Try again shortly. If the site remains unavailable, check error.log and restore the updater recovery files before removing .update-in-progress.');
+}
+
 function config(string $key): mixed
 {
     static $config = null;
@@ -70,15 +77,19 @@ register_shutdown_function(function (): void {
 
 date_default_timezone_set((string) (config('timezone') ?: 'Europe/London'));
 
+$isHttps = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
+// The __Host- prefix requires Secure; use it on HTTPS while keeping HTTP development sessions functional.
+session_name($isHttps ? '__Host-EuphoriaExchange' : 'EuphoriaExchange');
 session_set_cookie_params([
     'lifetime' => 0,
     'path'     => '/',
-    'secure'   => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
+    'secure'   => $isHttps,
     'httponly' => true,
     'samesite' => 'Lax',
 ]);
 session_start();
 
+header_remove('X-Powered-By');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('Referrer-Policy: same-origin');
@@ -90,6 +101,7 @@ require __DIR__ . '/demo_lib.php';
 require __DIR__ . '/categories.php';
 require __DIR__ . '/db.php';
 require __DIR__ . '/helpers.php';
+require __DIR__ . '/updates_lib.php';
 require __DIR__ . '/safety_lib.php';
 require __DIR__ . '/house_rules.php';
 require __DIR__ . '/meetup_lib.php';

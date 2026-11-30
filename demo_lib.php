@@ -12,7 +12,7 @@ declare(strict_types=1);
  */
 
 const DEMO_PREFIX = 'demo_';
-const DEMO_SEED_VERSION = '1';      // bump to rebuild the demo data
+const DEMO_SEED_VERSION = '2';      // bump to rebuild the demo data
 const DEMO_RESEED_HOURS = 24;       // refresh daily so dates ("listed 3 hours ago") stay realistic
 
 /** Pages that still accept form submissions in the demo (they don't change anything that lasts). */

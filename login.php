@@ -129,6 +129,6 @@ render_header('Log in');
         <?php endif; ?>
     <?php endif; ?>
 
-    <p class="switch">New here? <a href="register">Create an account</a><?php if (setting('demo_enabled') === '1'): ?> or <a href="demo">look around the demo</a> first<?php endif; ?>.</p>
+    <p class="switch">New here? <a href="register">Create an account</a><?php if (!current_user() && setting('demo_enabled') === '1'): ?> or <a href="demo">look around the demo</a> first<?php endif; ?>.</p>
 </section>
 <?php render_footer();

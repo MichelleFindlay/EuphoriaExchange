@@ -43,7 +43,8 @@ function render_header(string $title): void
     $user = current_user();
     $unread = $user ? unread_count((int) $user['id']) : 0;
     $unreadNotifications = $user ? unread_notification_count((int) $user['id']) : 0;
-    $site = config('site_name');
+    $site = site_name();
+    $siteLogo = photo_url(setting('site_logo'));
     // Light/dark choice from the toggle (no cookie = follow the device setting).
     $theme = in_array($_COOKIE['theme'] ?? '', ['light', 'dark'], true) ? $_COOKIE['theme'] : '';
     // Accessibility choices, applied as classes so the page renders correctly straight away.
@@ -52,7 +53,19 @@ function render_header(string $title): void
     $page = basename($_SERVER['SCRIPT_NAME'] ?? '', '.php');
     $nav = function (string $href, string $label, string $extra = '') use ($page): string {
         $current = $page === ($href === './' ? 'index' : $href) ? ' aria-current="page"' : '';
-        return '<a href="' . e($href) . '"' . $current . '>' . e($label) . $extra . '</a>';
+        $mobileLabels = [
+            './' => 'Shop',
+            'wanted' => 'Wants',
+            'meetups' => 'Events',
+            'listing-form' => '+ List',
+            'my-listings' => 'Listings',
+        ];
+        $mobileLabel = $mobileLabels[$href] ?? null;
+        $class = $mobileLabel === null ? '' : ' class="nav-compact"';
+        $labelMarkup = $mobileLabel === null
+            ? e($label)
+            : '<span class="nav-label-full">' . e($label) . '</span><span class="nav-label-mobile">' . e($mobileLabel) . '</span>';
+        return '<a href="' . e($href) . '"' . $class . $current . '>' . $labelMarkup . $extra . '</a>';
     };
     ?>
 <!doctype html>
@@ -65,6 +78,7 @@ function render_header(string $title): void
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="<?= e($site) ?>">
     <title><?= e($title === '' ? $site : $title . ' · ' . $site) ?></title>
+    <link rel="icon" href="<?= e($siteLogo ?? 'icons/icon-192.png') ?>">
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
     <link rel="stylesheet" href="css/style.css?v=<?= (int) @filemtime(__DIR__ . '/css/style.css') ?>">
@@ -73,17 +87,13 @@ function render_header(string $title): void
 <body>
 <a class="skip-link" href="#main">Skip to main content</a>
 
-<div class="side-widget" role="region" aria-label="Quick exit and accessibility">
+<div class="side-widget" role="region" aria-label="Site controls">
     <a class="exit-button" id="quick-exit" href="<?= e(exit_url()) ?>" rel="noreferrer"
        title="Leave this site quickly. You can also press Esc twice.">
         <span aria-hidden="true" class="exit-icon">&#x2715;</span>
         <span class="exit-label">Exit site</span>
         <span class="sr-only">: leave this site quickly. You can also press the Escape key twice.</span>
     </a>
-    <button type="button" class="a11y-button" id="a11y-toggle" aria-expanded="false" aria-controls="a11y-panel" hidden>
-        <svg class="a11y-icon" viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="6.8" r="1.5" fill="currentColor" stroke="none"/><path d="M6.8 9.4c1.8.6 3.5.9 5.2.9s3.4-.3 5.2-.9"/><path d="M12 10.3v3.6"/><path d="M12 13.9l-2.6 4.6M12 13.9l2.6 4.6"/></svg>
-        <span class="a11y-label">Accessibility</span>
-    </button>
 </div>
 
 <div class="a11y-panel" id="a11y-panel" role="dialog" aria-labelledby="a11y-title" hidden>
@@ -116,73 +126,89 @@ function render_header(string $title): void
 
 <header class="site-header">
     <div class="wrap header-inner">
-        <a class="brand" href="./"><span class="brand-mark" aria-hidden="true"></span><?= e($site) ?></a>
-        <nav class="main-nav" aria-label="Main">
-            <?= $nav('./', 'Browse') ?>
-            <?php if (wanted_enabled()): ?><?= $nav('wanted', 'Wanted') ?><?php endif; ?>
-            <?php if (can_view_meetups()): ?><?= $nav('meetups', 'Events & Places') ?><?php endif; ?>
-            <?php if ($user && !is_approved($user)): ?>
-                <?= $nav('account-status', 'My account') ?>
-                <a class="icon-nav" href="notifications" aria-label="Notifications<?= $unreadNotifications ? ' (' . $unreadNotifications . ' unread)' : '' ?>" title="Notifications" <?= $page === 'notifications' ? 'aria-current="page"' : '' ?>>
-                    <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
-                        <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"></path>
-                        <path d="M10 21h4"></path>
-                    </svg>
-                    <span class="sr-only">Notifications</span>
-                    <?php if ($unreadNotifications): ?><span class="badge"><?= $unreadNotifications ?></span><?php endif; ?>
-                </a>
-                <form method="post" action="logout" class="inline">
-                    <?= csrf_field() ?>
-                    <button type="submit" class="logout-icon" aria-label="Log out" title="Log out">
-                        <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
-                            <path d="M10 17l5-5-5-5M15 12H3M12 3h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7"></path>
-                        </svg>
-                        <span class="sr-only">Log out</span>
-                    </button>
-                </form>
-            <?php elseif ($user): ?>
-                <?= $nav('listing-form', '+ New Listing') ?>
-                <?= $nav('my-listings', 'My Listings') ?>
-                <a class="icon-nav" href="messages" aria-label="Messages" title="Messages" <?= $page === 'messages' ? 'aria-current="page"' : '' ?>>
-                    <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
-                        <path d="M3 5h18v14H3zM3 12h5l2 3h4l2-3h5"></path>
-                    </svg>
-                    <span class="sr-only">Messages</span>
-                    <?php if ($unread): ?><span class="badge"><?= $unread ?></span><?php endif; ?>
-                </a>
-                <a class="icon-nav" href="saved" aria-label="Favourites" title="Favourites" <?= $page === 'saved' ? 'aria-current="page"' : '' ?>>
-                    <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
-                        <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8Z"></path>
-                    </svg>
-                    <span class="sr-only">Favourites</span>
-                </a>
-                <a class="icon-nav" href="notifications" aria-label="Notifications<?= $unreadNotifications ? ' (' . $unreadNotifications . ' unread)' : '' ?>" title="Notifications" <?= $page === 'notifications' ? 'aria-current="page"' : '' ?>>
-                    <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
-                        <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"></path>
-                        <path d="M10 21h4"></path>
-                    </svg>
-                    <span class="sr-only">Notifications</span>
-                    <?php if ($unreadNotifications): ?><span class="badge"><?= $unreadNotifications ?></span><?php endif; ?>
-                </a>
-                <a class="icon-nav" href="account" aria-label="Account" title="Account" <?= $page === 'account' ? 'aria-current="page"' : '' ?>>
-                    <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
-                        <circle cx="12" cy="8" r="3.5"></circle>
-                        <path d="M5 21v-1a7 7 0 0 1 14 0v1"></path>
-                    </svg>
-                    <span class="sr-only">Account</span>
-                </a>
-                <form method="post" action="logout" class="inline">
-                    <?= csrf_field() ?>
-                    <button type="submit" class="logout-icon" aria-label="Log out" title="Log out">
-                        <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
-                            <path d="M10 17l5-5-5-5M15 12H3M12 3h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7"></path>
-                        </svg>
-                        <span class="sr-only">Log out</span>
-                    </button>
-                </form>
+        <a class="brand" href="./">
+            <?php if ($siteLogo): ?>
+                <img class="brand-logo" src="<?= e($siteLogo) ?>" alt="" aria-hidden="true">
             <?php else: ?>
-                <?= $nav('login', 'Log in') ?>
-                <a class="button small" href="register">Join</a>
+                <span class="brand-mark" aria-hidden="true"></span>
+            <?php endif; ?>
+            <?= e($site) ?>
+        </a>
+        <nav class="main-nav" aria-label="Main">
+            <div class="main-nav-primary">
+                <?= $nav('./', 'Browse') ?>
+                <?php if (wanted_enabled()): ?><?= $nav('wanted', 'Wanted') ?><?php endif; ?>
+                <?php if (can_view_meetups()): ?><?= $nav('meetups', 'Events & Places') ?><?php endif; ?>
+                <?php if ($user && !is_approved($user)): ?>
+                    <?= $nav('account-status', 'My account') ?>
+                <?php elseif ($user): ?>
+                    <?= $nav('listing-form', '+ New Listing') ?>
+                    <?= $nav('my-listings', 'My Listings') ?>
+                <?php else: ?>
+                    <?= $nav('login', 'Log in') ?>
+                    <a class="button small" href="register">Join</a>
+                <?php endif; ?>
+            </div>
+            <?php if ($user): ?>
+                <div class="main-nav-tools">
+                    <?php if (!is_approved($user)): ?>
+                        <a class="icon-nav" href="notifications" aria-label="Notifications<?= $unreadNotifications ? ' (' . $unreadNotifications . ' unread)' : '' ?>" title="Notifications" <?= $page === 'notifications' ? 'aria-current="page"' : '' ?>>
+                            <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
+                                <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"></path>
+                                <path d="M10 21h4"></path>
+                            </svg>
+                            <span class="sr-only">Notifications</span>
+                            <?php if ($unreadNotifications): ?><span class="badge"><?= $unreadNotifications ?></span><?php endif; ?>
+                        </a>
+                        <form method="post" action="logout" class="inline">
+                            <?= csrf_field() ?>
+                            <button type="submit" class="logout-icon" aria-label="Log out" title="Log out">
+                                <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
+                                    <path d="M10 17l5-5-5-5M15 12H3M12 3h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7"></path>
+                                </svg>
+                                <span class="sr-only">Log out</span>
+                            </button>
+                        </form>
+                    <?php else: ?>
+                        <a class="icon-nav" href="messages" aria-label="Messages" title="Messages" <?= $page === 'messages' ? 'aria-current="page"' : '' ?>>
+                            <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
+                                <path d="M3 5h18v14H3zM3 12h5l2 3h4l2-3h5"></path>
+                            </svg>
+                            <span class="sr-only">Messages</span>
+                            <?php if ($unread): ?><span class="badge"><?= $unread ?></span><?php endif; ?>
+                        </a>
+                        <a class="icon-nav" href="saved" aria-label="Favourites" title="Favourites" <?= $page === 'saved' ? 'aria-current="page"' : '' ?>>
+                            <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
+                                <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8Z"></path>
+                            </svg>
+                            <span class="sr-only">Favourites</span>
+                        </a>
+                        <a class="icon-nav" href="notifications" aria-label="Notifications<?= $unreadNotifications ? ' (' . $unreadNotifications . ' unread)' : '' ?>" title="Notifications" <?= $page === 'notifications' ? 'aria-current="page"' : '' ?>>
+                            <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
+                                <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"></path>
+                                <path d="M10 21h4"></path>
+                            </svg>
+                            <span class="sr-only">Notifications</span>
+                            <?php if ($unreadNotifications): ?><span class="badge"><?= $unreadNotifications ?></span><?php endif; ?>
+                        </a>
+                        <a class="icon-nav" href="account" aria-label="Account" title="Account" <?= $page === 'account' ? 'aria-current="page"' : '' ?>>
+                            <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
+                                <circle cx="12" cy="8" r="3.5"></circle>
+                                <path d="M5 21v-1a7 7 0 0 1 14 0v1"></path>
+                            </svg>
+                            <span class="sr-only">Account</span>
+                        </a>
+                        <form method="post" action="logout" class="inline">
+                            <?= csrf_field() ?>
+                            <button type="submit" class="logout-icon" aria-label="Log out" title="Log out">
+                                <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
+                                    <path d="M10 17l5-5-5-5M15 12H3M12 3h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7"></path>
+                                </svg>
+                                <span class="sr-only">Log out</span>
+                            </button>
+                        </form>
+                    <?php endif; ?>
+                </div>
             <?php endif; ?>
         </nav>
     </div>
@@ -216,7 +242,7 @@ function render_footer(): void
     <div class="wrap">
         <div class="footer-inner">
             <p>Buy, sell and swap in person. Be kind, be honest, stay safe, and give back.<br>
-                <a href="rules">House rules and safety tips</a> · <a href="terms">Terms and conditions</a> · <a href="privacy">Privacy policy</a><?php if (setting('demo_enabled') === '1'): ?> · <a href="demo">Demo</a><?php endif; ?></p>
+                <a href="rules">House rules and safety tips</a> · <a href="terms">Terms and conditions</a> · <a href="privacy">Privacy policy</a><?php if (!$user && setting('demo_enabled') === '1'): ?> · <a href="demo">Demo</a><?php endif; ?></p>
             <div class="footer-actions">
                 <?php if ($user && can_moderate($user)): $isModerator = is_moderator($user) && !is_admin($user); $pendingReview = pending_count() + ($isModerator ? 0 : pending_member_count()); ?>
                     <a class="button small" href="admin"<?= basename($_SERVER['SCRIPT_NAME'] ?? '', '.php') === 'admin' ? ' aria-current="page"' : '' ?>><?= $isModerator ? 'Moderation' : 'Admin' ?><?= $pendingReview ? ' <span class="badge" title="Items waiting for review">' . $pendingReview . '</span>' : '' ?></a>
@@ -224,8 +250,24 @@ function render_footer(): void
                 <?php if (($donateUrl = setting('donate_url') ?? '') !== ''): ?>
                     <a class="button small donate-button" href="<?= e($donateUrl) ?>" target="_blank" rel="noopener noreferrer"><?= donation_box_icon() ?><?= e((setting('donate_label') ?? '') !== '' ? setting('donate_label') : 'Donate') ?></a>
                 <?php endif; ?>
-                <button type="button" class="theme-toggle" id="theme-toggle" hidden>Dark mode</button>
+                <div class="footer-controls">
+                    <button type="button" class="a11y-button" id="a11y-toggle" aria-expanded="false" aria-controls="a11y-panel" hidden>
+                        <svg class="a11y-icon" viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="6.8" r="1.5" fill="currentColor" stroke="none"/><path d="M6.8 9.4c1.8.6 3.5.9 5.2.9s3.4-.3 5.2-.9"/><path d="M12 10.3v3.6"/><path d="M12 13.9l-2.6 4.6M12 13.9l2.6 4.6"/></svg>
+                        <span class="a11y-label">Accessibility</span>
+                    </button>
+                    <button type="button" class="theme-toggle" id="theme-toggle" hidden>Dark mode</button>
+                </div>
             </div>
+        </div>
+        <div class="footer-brand">
+            <svg class="footer-github-icon" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" focusable="false"><path fill="currentColor" d="M12 .297a12.02 12.02 0 0 0-3.797 23.382c.6.111.82-.261.82-.577v-2.234c-3.338.726-4.043-1.416-4.043-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.09-.745.083-.729.083-.729 1.205.084 1.84 1.237 1.84 1.237 1.07 1.834 2.807 1.304 3.492.997.108-.776.418-1.305.762-1.605-2.665-.304-5.466-1.332-5.466-5.93 0-1.31.469-2.381 1.236-3.221-.124-.303-.536-1.524.117-3.176 0 0 1.008-.322 3.301 1.23a11.5 11.5 0 0 1 6.004 0c2.292-1.552 3.298-1.23 3.298-1.23.655 1.652.243 2.873.12 3.176.77.84 1.235 1.911 1.235 3.221 0 4.61-2.805 5.624-5.475 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.216.694.825.576A12.02 12.02 0 0 0 12 .297"/></svg>
+            <a class="footer-brand-link" href="https://github.com/MichelleFindlay/EuphoriaExchange" target="_blank" rel="noopener noreferrer">EuphoriaExchange</a>
+            <span aria-hidden="true">-</span>
+            <span><?= e(app_version()) ?></span>
+            <span aria-hidden="true">-</span>
+            <a class="footer-brand-link" href="https://github.com/MichelleFindlay/EuphoriaExchange/issues" target="_blank" rel="noopener noreferrer">Report a Bug</a>
+            <span aria-hidden="true">-</span>
+            <a class="footer-brand-link" href="https://github.com/MichelleFindlay/EuphoriaExchange/issues" target="_blank" rel="noopener noreferrer">Request a Feature</a>
         </div>
     </div>
 </footer>

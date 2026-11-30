@@ -40,7 +40,7 @@ function smtp_settings(): array
         'username'   => setting('smtp_username') ?? '',
         'password'   => setting('smtp_password') ?? '',
         'from_email' => setting('smtp_from_email') ?? '',
-        'from_name'  => setting('smtp_from_name') ?: (string) config('site_name'),
+        'from_name'  => setting('smtp_from_name') ?: site_name(),
     ];
 }
 
@@ -244,7 +244,7 @@ function send_verification_email(array $user): bool
          VALUES (?, 'verify', ?, UTC_TIMESTAMP() + INTERVAL " . VERIFY_LINK_HOURS . ' HOUR)'
     )->execute([$user['id'], hash('sha256', $token)]);
 
-    $site = (string) config('site_name');
+    $site = site_name();
     $link = site_url('verify?token=' . $token);
     $body = "Hi {$user['display_name']},\n\n"
         . "Thanks for joining {$site}! Please confirm your email address by opening this link:\n\n"
@@ -299,7 +299,7 @@ function send_magic_link_email(array $user, string $next): bool
          VALUES (?, 'magic', ?, UTC_TIMESTAMP() + INTERVAL " . MAGIC_LINK_MINUTES . ' MINUTE)'
     )->execute([$user['id'], hash('sha256', $token)]);
 
-    $site = (string) config('site_name');
+    $site = site_name();
     $next = safe_next($next);
     $link = site_url('magic-link?token=' . rawurlencode($token) . '&next=' . rawurlencode($next));
     $body = "Hi {$user['display_name']},\n\n"
@@ -393,7 +393,7 @@ function send_password_reset_email(array $user): bool
          VALUES (?, 'reset', ?, UTC_TIMESTAMP() + INTERVAL " . PASSWORD_RESET_MINUTES . ' MINUTE)'
     )->execute([$user['id'], hash('sha256', $token)]);
 
-    $site = (string) config('site_name');
+    $site = site_name();
     $link = site_url('reset-password?token=' . rawurlencode($token));
     $body = "Hi {$user['display_name']},\n\n"
         . "Use this link to choose a new password for your {$site} account:\n\n{$link}\n\n"
@@ -486,7 +486,7 @@ function send_approved_email(array $user): bool
     if (!email_notification_enabled('account_approved', $user)) {
         return false;
     }
-    $site = (string) config('site_name');
+    $site = site_name();
     return send_email($user['email'], "You're in! Welcome to {$site}",
         "Hi {$user['display_name']},\n\n"
         . "Good news: an admin has approved your {$site} account. You can now browse, list things and message other members:\n\n"
@@ -506,7 +506,7 @@ function send_message_notification(array $recipient, array $sender, array $listi
     if (!email_notification_enabled('new_message', $recipient)) {
         return false;
     }
-    $site = (string) config('site_name');
+    $site = site_name();
     return send_email($recipient['email'], "You have a new message on {$site}",
         "Hi {$recipient['display_name']},\n\n"
         . "{$sender['display_name']} sent you a message about \"{$listing['title']}\" on {$site}.\n\n"
@@ -525,7 +525,7 @@ function send_listing_submission_email(array $user, string $title, int $listingI
     if (!email_notification_enabled('listing_submitted', $user)) {
         return false;
     }
-    $site = (string) config('site_name');
+    $site = site_name();
     if ($pending) {
         $subject = "Your listing is waiting for review on {$site}";
         $status = "We've received your listing \"{$title}\". It is waiting for an admin to review it and is not visible to other members yet. We'll let you know when it's approved.\n\n";
@@ -550,7 +550,7 @@ function send_listing_approved_email(array $user, array $listing): bool
     if (!email_notification_enabled('listing_approved', $user)) {
         return false;
     }
-    $site = (string) config('site_name');
+    $site = site_name();
     return send_email($user['email'], "Your listing is approved on {$site}",
         "Hi {$user['display_name']},\n\n"
         . "An admin approved your listing \"{$listing['title']}\". It's now live:\n\n"

@@ -48,7 +48,7 @@ render_header('Set up an authenticator app');
         </li>
         <li>
             <strong>Add this account to the app.</strong> Scan the QR code:
-            <div class="qr-box"><?= qr_svg($uri, 220, 'QR code to add ' . config('site_name') . ' to an authenticator app') ?></div>
+            <div class="qr-box"><?= qr_svg($uri, 220, 'QR code to add ' . site_name() . ' to an authenticator app') ?></div>
             <p>On this phone? <a href="<?= e($uri) ?>">Open in your authenticator app</a>.</p>
             <p>Or type this key into the app:</p>
             <p class="secret-key"><code><?= e(implode(' ', str_split($secret, 4))) ?></code></p>

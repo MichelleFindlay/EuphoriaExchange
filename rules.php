@@ -6,7 +6,7 @@ render_header('House rules');
 ?>
 <section class="prose">
     <h1>House rules</h1>
-    <p class="lede"><?= e(config('site_name')) ?> is for selling, swapping and giving away things in person, and for trading time and skills. These rules keep everyone safe.</p>
+    <p class="lede"><?= e(site_name()) ?> is for selling, swapping and giving away things in person, and for trading time and skills. These rules keep everyone safe.</p>
     <ol class="rules-list">
         <?php foreach (house_rules() as $rule): ?>
             <li><?= e($rule) ?></li>

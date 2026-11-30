@@ -258,6 +258,12 @@ function set_setting(string $name, string $value): void
     setting('');
 }
 
+function site_name(): string
+{
+    $name = trim(setting('site_name') ?? '');
+    return $name !== '' ? $name : (string) config('site_name');
+}
+
 /** True when browsing and listings are only visible to logged-in members. */
 function members_only(): bool
 {

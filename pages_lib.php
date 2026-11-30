@@ -38,7 +38,7 @@ function render_policy(string $text): string
 {
     $contact = contact_email();
     $text = strtr($text, [
-        '{site_name}'     => (string) config('site_name'),
+        '{site_name}'     => site_name(),
         '{contact_email}' => $contact !== '' ? $contact : '[contact email not set yet]',
     ]);
 

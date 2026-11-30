@@ -129,7 +129,7 @@ $blocked = $rows('SELECT u.display_name, b.created_at FROM member_blocks b JOIN 
 $reports = $rows('SELECT reason, details, status, created_at, reviewed_at FROM member_reports WHERE reporter_id = ? ORDER BY created_at', [$uid]);
 $notifications = $rows('SELECT type, title, body, created_at, read_at FROM notifications WHERE user_id = ? ORDER BY created_at', [$uid]);
 
-$site = (string) config('site_name');
+$site = site_name();
 $export = [
     'about' => "Your data from {$site}, downloaded " . gmdate('Y-m-d H:i') . ' UTC. Times are in UTC. Amounts are in pence.',
     'account' => $account,

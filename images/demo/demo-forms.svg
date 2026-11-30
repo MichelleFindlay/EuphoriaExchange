@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" width="600" height="800">
+<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6ece6"/><stop offset="1" stop-color="#e3d2c7"/></linearGradient>
+<radialGradient id="glow" cx=".5" cy=".38" r=".6"><stop offset="0" stop-color="#fff" stop-opacity=".45"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient></defs>
+<rect width="600" height="800" fill="url(#bg)"/><rect width="600" height="800" fill="url(#glow)"/><ellipse cx="300" cy="650" rx="210" ry="26" fill="#000" opacity=".13"/>
+<g stroke-linejoin="round" stroke-linecap="round">
+<ellipse cx="220" cy="420" rx="105" ry="95" fill="#e8b9a0"/><ellipse cx="380" cy="420" rx="105" ry="95" fill="#e3b096"/>
+<ellipse cx="200" cy="395" rx="40" ry="28" fill="#fff" opacity=".35"/><ellipse cx="360" cy="395" rx="40" ry="28" fill="#fff" opacity=".35"/>
+<circle cx="225" cy="430" r="12" fill="#cf9378"/><circle cx="385" cy="430" r="12" fill="#c98b70"/>
+<rect x="110" y="540" width="380" height="90" rx="18" fill="#efe3d9" stroke="#d4c3b6" stroke-width="4"/></g></svg>

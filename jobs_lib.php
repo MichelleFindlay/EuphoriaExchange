@@ -198,6 +198,10 @@ function run_cron(bool $forceDaily = false): string
         if ($daily !== '') {
             $report .= ' Daily job: ' . $daily;
         }
+        $updateReport = app_update_run_automatic();
+        if ($updateReport !== '') {
+            $report .= ' ' . $updateReport;
+        }
         set_setting('cron_last_report', mb_substr($report, 0, 1000));
         return $report;
     } finally {

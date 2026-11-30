@@ -52,7 +52,7 @@ foreach ($staleCandidates as $listing) {
     create_notification((int) $listing['user_id'], 'listing_availability', 'Listing hidden',
         'Your listing was hidden because availability was not confirmed.', 'my-listings');
     if (mail_enabled() && email_notification_enabled('listing_availability', $listing)) {
-        $site = (string) config('site_name');
+        $site = site_name();
         $body = "Hi {$listing['display_name']},\n\n"
             . "Your listing “{$listing['title']}” has been hidden because you didn't confirm it was still available.\n"
             . "You can make it visible again from your listings page:\n"
@@ -81,7 +81,7 @@ $markReminder = db()->prepare(
        AND availability_confirmed_at = ?"
 );
 foreach ($reminderCandidates as $listing) {
-    $site = (string) config('site_name');
+    $site = site_name();
     $body = "Hi {$listing['display_name']},\n\n"
         . "Is your listing “{$listing['title']}” still available?\n"
         . "Confirm within 7 days to keep it visible. Otherwise it will be hidden until you confirm again:\n"
@@ -245,7 +245,7 @@ foreach ($byUser as $userId => $group) {
         $sections[] = "Changes to your favourites:\n\n" . implode("\n\n", $lines);
     }
 
-    $site = (string) config('site_name');
+    $site = site_name();
     $body = "Hi {$member['display_name']},\n\n" . implode("\n\n", $sections)
         . "\n\nManage your favourites and saved searches, or change email preferences:\n"
         . site_url('saved') . "\n\n{$site}\n";

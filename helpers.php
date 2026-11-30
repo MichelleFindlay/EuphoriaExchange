@@ -414,6 +414,10 @@ function nice_date(string $sqlDate): string
 
 function photo_url(?string $file): ?string
 {
+    // The demo's example listings use built-in illustrations rather than uploads.
+    if ($file !== null && preg_match('/^demo-[a-z0-9-]+\.svg$/', $file)) {
+        return 'images/demo/' . $file;
+    }
     return $file ? config('upload_url') . '/' . rawurlencode($file) : null;
 }
 

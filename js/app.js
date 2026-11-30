@@ -32,6 +32,23 @@
   // Accessibility options: classes on <html>, remembered in a cookie.
   var a11yToggle = document.getElementById('a11y-toggle');
   var a11yPanel = document.getElementById('a11y-panel');
+  var sideWidget = document.querySelector('.side-widget');
+  var footerControls = document.querySelector('.footer-controls');
+  var mobileControls = window.matchMedia ? window.matchMedia('(max-width: 600px)') : null;
+  var placeA11yToggle = function () {
+    if (!a11yToggle || !sideWidget || !footerControls) return;
+    if (mobileControls ? mobileControls.matches : window.innerWidth <= 600) {
+      var themeToggle = document.getElementById('theme-toggle');
+      footerControls.insertBefore(a11yToggle, themeToggle || null);
+    } else {
+      sideWidget.appendChild(a11yToggle);
+    }
+  };
+  placeA11yToggle();
+  if (mobileControls) {
+    if (mobileControls.addEventListener) mobileControls.addEventListener('change', placeA11yToggle);
+    else if (mobileControls.addListener) mobileControls.addListener(placeA11yToggle);
+  }
   if (a11yToggle && a11yPanel) {
     var html = document.documentElement;
     var options = ['text-lg', 'text-xl', 'contrast', 'readable', 'links', 'spacing', 'motion'];
@@ -300,9 +317,18 @@
       while (messageInbox.firstChild) messageInbox.removeChild(messageInbox.firstChild);
       data.threads.forEach(function (item) {
         var row = document.createElement('li');
-        row.className = item.unread ? 'unread' : '';
+        var active = item.listing_id === Number(messageInbox.dataset.activeListingId)
+          && item.other_id === Number(messageInbox.dataset.activeOtherId);
+        row.className = (item.unread ? 'unread ' : '') + (active ? 'active' : '');
         var link = document.createElement('a');
         link.href = 'messages?listing=' + item.listing_id + '&with=' + item.other_id;
+        if (active) link.setAttribute('aria-current', 'page');
+        var avatar = document.createElement('span');
+        avatar.className = 'message-avatar';
+        avatar.setAttribute('aria-hidden', 'true');
+        avatar.textContent = item.display_name.trim().charAt(0).toLocaleUpperCase();
+        var details = document.createElement('span');
+        details.className = 'message-details';
         var who = document.createElement('span');
         who.className = 'who';
         who.textContent = item.display_name;
@@ -322,29 +348,13 @@
         var when = document.createElement('span');
         when.className = 'when';
         when.textContent = item.created_at;
-        link.appendChild(who);
-        link.appendChild(about);
-        link.appendChild(preview);
+        details.appendChild(who);
+        details.appendChild(about);
+        details.appendChild(preview);
+        link.appendChild(avatar);
+        link.appendChild(details);
         link.appendChild(when);
         row.appendChild(link);
-        if (item.user_id === Number(messageInbox.dataset.userId) && (item.status === 'active' || item.status === 'stale')) {
-          var form = document.createElement('form');
-          form.method = 'post';
-          form.action = 'listing-action';
-          form.className = 'owner-actions inbox-listing-actions';
-          makeHidden(form, 'csrf', csrf);
-          makeHidden(form, 'id', item.listing_id);
-          makeHidden(form, 'with', item.other_id);
-          if (item.status === 'stale') {
-            makeButton(form, 'confirm_available', 'Confirm available', false);
-          } else if (item.reserved) {
-            makeButton(form, 'unreserve', 'Mark as available', true);
-          } else {
-            makeButton(form, 'reserve', 'Mark as reserved', true);
-          }
-          makeButton(form, 'done', 'Mark as sold', false);
-          row.appendChild(form);
-        }
         messageInbox.appendChild(row);
       });
       messageInbox.hidden = data.threads.length === 0;
@@ -354,7 +364,7 @@
     };
     var renderMessages = function (data) {
       if (!data.messages.length) return;
-      var nearBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 120;
+      var nearBottom = messageThread.scrollHeight - messageThread.scrollTop - messageThread.clientHeight < 120;
       var placeholder = messageThread.querySelector('.empty');
       if (placeholder) placeholder.remove();
       data.messages.forEach(function (message) {
@@ -727,6 +737,18 @@
         btn.disabled = false;
         if (json && json.ok) {
           setFavourite(listingId, !!json.favourite);
+          if (!json.favourite) {
+            var savedGrid = form.closest('.saved-items-grid');
+            var card = form.closest('.card-wrap');
+            if (savedGrid && card) {
+              card.remove();
+              if (!savedGrid.querySelector('.card-wrap')) {
+                savedGrid.hidden = true;
+                var emptySaved = document.getElementById('saved-favourites-empty');
+                if (emptySaved) emptySaved.hidden = false;
+              }
+            }
+          }
         } else {
           setFavourite(listingId, !wantOn);
           if (json && json.error) btn.title = json.error;

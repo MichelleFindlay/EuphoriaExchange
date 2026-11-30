@@ -271,7 +271,7 @@ function passkey_registration_options(array $user): array
 
     return [
         'challenge' => passkey_new_challenge('register', (int) $user['id']),
-        'rp' => ['name' => (string) config('site_name'), 'id' => passkey_rp_id()],
+        'rp' => ['name' => site_name(), 'id' => passkey_rp_id()],
         'user' => [
             'id' => passkey_user_handle($user),
             'name' => $user['username'],

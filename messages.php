@@ -65,6 +65,12 @@ if ($listingId && $withId) {
     $meetupProposals = thread_meetup_proposals($listingId, $me, $withId);
     $feedbackGiven = feedback_given_for($me, array_column($meetupProposals, 'id'));
     $proposalMeetups = proposal_meetup_options();
+    $proposalSnapshot = implode('|', array_map(
+        static fn (array $proposal): string => (int) $proposal['id'] . ':' . $proposal['status'] . ':'
+            . (int) ($proposal['proposer_completed_at'] !== null) . ':' . (int) ($proposal['recipient_completed_at'] !== null)
+            . ':' . (int) in_array((int) $proposal['id'], $feedbackGiven, true) . ':' . (int) can_give_feedback($proposal, $me, $feedbackGiven),
+        $meetupProposals
+    ));
     $itemStatusNotice = match ($listing['status']) {
         'removed' => 'This item was removed. Your conversation and messages are still available.',
         'done' => 'This item is no longer available because it was marked as sold. Your conversation remains available.',
@@ -74,9 +80,22 @@ if ($listingId && $withId) {
         default => $listing['reserved'] ? 'This item is reserved right now. Your conversation remains available.' : '',
     };
 
+    $inboxThreads = message_threads_for_user($me);
+    $inboxSnapshot = message_threads_snapshot($inboxThreads);
     render_header('Messages with ' . $other['display_name']);
     ?>
-    <p class="breadcrumbs"><a href="messages">Messages</a> › <?= e($other['display_name']) ?></p>
+    <div class="message-workspace conversation-workspace">
+        <aside class="message-sidebar" aria-label="Conversations">
+            <h2 class="message-sidebar-title">Messages</h2>
+            <div class="message-list-scroll">
+                <div class="empty message-inbox-empty" id="messages-empty" <?= $inboxThreads ? 'hidden' : '' ?>>
+                    <p>No conversations yet. Find something you like and message the lister to arrange a meet-up.</p>
+                </div>
+                <?php render_message_inbox($inboxThreads, $me, $inboxSnapshot, $listingId, $withId); ?>
+            </div>
+        </aside>
+        <section class="message-conversation" aria-label="Conversation">
+    <a class="message-mobile-back" href="messages">&larr; All messages</a>
     <div class="thread-head">
         <h1><a href="member?id=<?= (int) $other['id'] ?>"><?= e($other['display_name']) ?></a> <?php if ($other['pronouns'] !== ''): ?><span class="pronouns">(<?= e($other['pronouns']) ?>)</span><?php endif; ?></h1>
         <p>About:
@@ -159,94 +178,8 @@ if ($listingId && $withId) {
         </form>
     <?php endif; ?>
     <p class="safety-note">Meeting up? Pick somewhere public and tell a friend. <a href="rules#safety">Safety tips</a></p>
-    <?php $proposalSnapshot = implode('|', array_map(
-        static fn (array $proposal): string => (int) $proposal['id'] . ':' . $proposal['status'] . ':'
-            . (int) ($proposal['proposer_completed_at'] !== null) . ':' . (int) ($proposal['recipient_completed_at'] !== null)
-            . ':' . (int) in_array((int) $proposal['id'], $feedbackGiven, true) . ':' . (int) can_give_feedback($proposal, $me, $feedbackGiven),
-        $meetupProposals
-    )); ?>
-    <?php
-    // ---------- Offers (items for sale) ----------
-    $buyerId = $ownerId === $me ? $withId : $me;
-    $offers = thread_offers($listingId, $buyerId);
-    $agreed = accepted_offer($listingId, $buyerId);
-    $iAmBuyer = $buyerId === $me;
-    $offerReason = $iAmBuyer ? offer_unavailable_reason($listing, $me) : 'seller';
-    ?>
-    <?php if ($listing['kind'] === 'sell' || $offers): ?>
-    <section class="offer-panel" id="offers" data-offers-snapshot="<?= e(offers_snapshot($listingId, $buyerId)) ?>">
-        <h2>Offers</h2>
-        <?php if ($agreed): ?>
-            <p class="agreed-price"><strong>Agreed price: <?= e(money((int) $agreed['amount_pence'])) ?></strong>
-                <span class="meta">(asking <?= e(money((int) $listing['price_pence'])) ?>)</span></p>
-        <?php endif; ?>
-        <?php if ($offers): ?>
-            <ol class="offer-list">
-                <?php foreach ($offers as $o):
-                    $byMe = $o['made_by'] === ($iAmBuyer ? 'buyer' : 'seller');
-                    $who = $byMe ? 'You' : $other['display_name']; ?>
-                    <li class="offer offer-<?= e($o['status']) ?>">
-                        <p><strong><?= e($who) ?></strong> <?= $o['parent_id'] ? 'suggested' : 'offered' ?>
-                            <strong class="offer-amount"><?= e(money((int) $o['amount_pence'])) ?></strong>
-                            <span class="tag"><?= e(OFFER_STATUSES[$o['status']]) ?></span>
-                            <span class="meta"><?= e(nice_date($o['created_at'])) ?></span></p>
-                        <?php if ($o['status'] === 'pending' && !$blocked): ?>
-                            <?php if ($byMe): ?>
-                                <form method="post" action="offer-action" class="inline">
-                                    <?= csrf_field() ?>
-                                    <input type="hidden" name="listing_id" value="<?= (int) $listingId ?>">
-                                    <input type="hidden" name="with_id" value="<?= (int) $withId ?>">
-                                    <input type="hidden" name="offer_id" value="<?= (int) $o['id'] ?>">
-                                    <button class="button small ghost" name="action" value="withdraw">Withdraw</button>
-                                </form>
-                                <p class="meta">Waiting for <?= e($other['display_name']) ?> to reply. Offers expire after <?= OFFER_EXPIRY_HOURS ?> hours.</p>
-                            <?php else: ?>
-                                <div class="offer-actions">
-                                    <form method="post" action="offer-action" class="inline">
-                                        <?= csrf_field() ?>
-                                        <input type="hidden" name="listing_id" value="<?= (int) $listingId ?>">
-                                        <input type="hidden" name="with_id" value="<?= (int) $withId ?>">
-                                        <input type="hidden" name="offer_id" value="<?= (int) $o['id'] ?>">
-                                        <button class="button small" name="action" value="accept">Accept <?= e(money((int) $o['amount_pence'])) ?></button>
-                                        <button class="button small ghost" name="action" value="decline">Decline</button>
-                                    </form>
-                                    <form method="post" action="offer-action" class="offer-counter">
-                                        <?= csrf_field() ?>
-                                        <input type="hidden" name="listing_id" value="<?= (int) $listingId ?>">
-                                        <input type="hidden" name="with_id" value="<?= (int) $withId ?>">
-                                        <input type="hidden" name="offer_id" value="<?= (int) $o['id'] ?>">
-                                        <label class="sr-only" for="counter-<?= (int) $o['id'] ?>">Your price</label>
-                                        <span class="money-input"><span><?= e(config('currency')) ?></span>
-                                            <input id="counter-<?= (int) $o['id'] ?>" name="amount" inputmode="decimal" placeholder="Your price" required></span>
-                                        <button class="button small ghost" name="action" value="counter">Suggest this price</button>
-                                    </form>
-                                </div>
-                            <?php endif; ?>
-                        <?php endif; ?>
-                    </li>
-                <?php endforeach; ?>
-            </ol>
-        <?php endif; ?>
-        <?php if ($iAmBuyer && $offerReason === '' && !$blocked): ?>
-            <form method="post" action="offer-action" class="make-offer">
-                <?= csrf_field() ?>
-                <input type="hidden" name="listing_id" value="<?= (int) $listingId ?>">
-                <input type="hidden" name="with_id" value="<?= (int) $withId ?>">
-                <label for="offer-amount">Make an offer <span class="hint">asking price <?= e(money((int) $listing['price_pence'])) ?></span></label>
-                <div class="code-form">
-                    <span class="money-input"><span><?= e(config('currency')) ?></span>
-                        <input id="offer-amount" name="amount" inputmode="decimal" placeholder="e.g. 6" required></span>
-                    <button class="button" name="action" value="make">Send offer</button>
-                </div>
-                <p class="hint">The seller can accept, decline or suggest another price. If they accept, the item is reserved for you and you pay when you meet.</p>
-            </form>
-        <?php elseif (!$offers && !$iAmBuyer): ?>
-            <p class="meta">If <?= e($other['display_name']) ?> makes an offer, you can accept, decline or suggest another price here.</p>
-        <?php endif; ?>
-        <p class="hint offer-updated" id="offer-updated" role="status" hidden>The offers have changed. <a href="#offers" id="offer-refresh">Refresh to see them</a></p>
-    </section>
-    <?php endif; ?>
-
+    <details class="meetup-disclosure">
+        <summary class="button small ghost">Set meet-up plans</summary>
     <section class="meetup-proposal-panel" id="meetup-proposals"
              data-listing-id="<?= (int) $listingId ?>" data-with-id="<?= (int) $withId ?>"
              data-user-id="<?= $me ?>" data-csrf="<?= e(csrf_token()) ?>" data-blocked="<?= $blocked ? '1' : '0' ?>"
@@ -365,85 +298,192 @@ if ($listingId && $withId) {
         <?php endif; ?>
         <p class="safety-note">Keep plans public, don’t share your home address, and tell someone you trust where you’re going. <a href="rules#safety">Safety tips</a></p>
     </section>
+    </details>
+        </section>
+    </div>
+    <?php
+    // ---------- Offers (items for sale) ----------
+    $buyerId = $ownerId === $me ? $withId : $me;
+    $offers = thread_offers($listingId, $buyerId);
+    $agreed = accepted_offer($listingId, $buyerId);
+    $iAmBuyer = $buyerId === $me;
+    $offerReason = $iAmBuyer ? offer_unavailable_reason($listing, $me) : 'seller';
+    ?>
+    <?php if ($listing['kind'] === 'sell' || $offers): ?>
+    <section class="offer-panel" id="offers" data-offers-snapshot="<?= e(offers_snapshot($listingId, $buyerId)) ?>">
+        <h2>Offers</h2>
+        <?php if ($agreed): ?>
+            <p class="agreed-price"><strong>Agreed price: <?= e(money((int) $agreed['amount_pence'])) ?></strong>
+                <span class="meta">(asking <?= e(money((int) $listing['price_pence'])) ?>)</span></p>
+        <?php endif; ?>
+        <?php if ($offers): ?>
+            <ol class="offer-list">
+                <?php foreach ($offers as $o):
+                    $byMe = $o['made_by'] === ($iAmBuyer ? 'buyer' : 'seller');
+                    $who = $byMe ? 'You' : $other['display_name']; ?>
+                    <li class="offer offer-<?= e($o['status']) ?>">
+                        <p><strong><?= e($who) ?></strong> <?= $o['parent_id'] ? 'suggested' : 'offered' ?>
+                            <strong class="offer-amount"><?= e(money((int) $o['amount_pence'])) ?></strong>
+                            <span class="tag"><?= e(OFFER_STATUSES[$o['status']]) ?></span>
+                            <span class="meta"><?= e(nice_date($o['created_at'])) ?></span></p>
+                        <?php if ($o['status'] === 'pending' && !$blocked): ?>
+                            <?php if ($byMe): ?>
+                                <form method="post" action="offer-action" class="inline">
+                                    <?= csrf_field() ?>
+                                    <input type="hidden" name="listing_id" value="<?= (int) $listingId ?>">
+                                    <input type="hidden" name="with_id" value="<?= (int) $withId ?>">
+                                    <input type="hidden" name="offer_id" value="<?= (int) $o['id'] ?>">
+                                    <button class="button small ghost" name="action" value="withdraw">Withdraw</button>
+                                </form>
+                                <p class="meta">Waiting for <?= e($other['display_name']) ?> to reply. Offers expire after <?= OFFER_EXPIRY_HOURS ?> hours.</p>
+                            <?php else: ?>
+                                <div class="offer-actions">
+                                    <form method="post" action="offer-action" class="inline">
+                                        <?= csrf_field() ?>
+                                        <input type="hidden" name="listing_id" value="<?= (int) $listingId ?>">
+                                        <input type="hidden" name="with_id" value="<?= (int) $withId ?>">
+                                        <input type="hidden" name="offer_id" value="<?= (int) $o['id'] ?>">
+                                        <button class="button small" name="action" value="accept">Accept <?= e(money((int) $o['amount_pence'])) ?></button>
+                                        <button class="button small ghost" name="action" value="decline">Decline</button>
+                                    </form>
+                                    <form method="post" action="offer-action" class="offer-counter">
+                                        <?= csrf_field() ?>
+                                        <input type="hidden" name="listing_id" value="<?= (int) $listingId ?>">
+                                        <input type="hidden" name="with_id" value="<?= (int) $withId ?>">
+                                        <input type="hidden" name="offer_id" value="<?= (int) $o['id'] ?>">
+                                        <label class="sr-only" for="counter-<?= (int) $o['id'] ?>">Your price</label>
+                                        <span class="money-input"><span><?= e(config('currency')) ?></span>
+                                            <input id="counter-<?= (int) $o['id'] ?>" name="amount" inputmode="decimal" placeholder="Your price" required></span>
+                                        <button class="button small ghost" name="action" value="counter">Suggest this price</button>
+                                    </form>
+                                </div>
+                            <?php endif; ?>
+                        <?php endif; ?>
+                    </li>
+                <?php endforeach; ?>
+            </ol>
+        <?php endif; ?>
+        <?php if ($iAmBuyer && $offerReason === '' && !$blocked): ?>
+            <form method="post" action="offer-action" class="make-offer">
+                <?= csrf_field() ?>
+                <input type="hidden" name="listing_id" value="<?= (int) $listingId ?>">
+                <input type="hidden" name="with_id" value="<?= (int) $withId ?>">
+                <label for="offer-amount">Make an offer <span class="hint">asking price <?= e(money((int) $listing['price_pence'])) ?></span></label>
+                <div class="code-form">
+                    <span class="money-input"><span><?= e(config('currency')) ?></span>
+                        <input id="offer-amount" name="amount" inputmode="decimal" placeholder="e.g. 6" required></span>
+                    <button class="button" name="action" value="make">Send offer</button>
+                </div>
+                <p class="hint">The seller can accept, decline or suggest another price. If they accept, the item is reserved for you and you pay when you meet.</p>
+            </form>
+        <?php elseif (!$offers && !$iAmBuyer): ?>
+            <p class="meta">If <?= e($other['display_name']) ?> makes an offer, you can accept, decline or suggest another price here.</p>
+        <?php endif; ?>
+        <p class="hint offer-updated" id="offer-updated" role="status" hidden>The offers have changed. <a href="#offers" id="offer-refresh">Refresh to see them</a></p>
+    </section>
+    <?php endif; ?>
+
     <?php
     render_footer();
     exit;
 }
 
 /* ---------- Inbox ---------- */
-$stmt = db()->prepare(
-    "SELECT t.listing_id, t.other_id, t.unread, m.id AS last_id, m.body, m.created_at, m.sender_id,
-            l.title, l.status, l.reserved, l.user_id, u.display_name
-     FROM (
-         SELECT listing_id,
-                CASE WHEN sender_id = :me1 THEN recipient_id ELSE sender_id END AS other_id,
-                MAX(id) AS last_id,
-                SUM(CASE WHEN recipient_id = :me2 AND read_at IS NULL THEN 1 ELSE 0 END) AS unread
-         FROM messages
-         WHERE sender_id = :me3 OR recipient_id = :me4
-         GROUP BY listing_id, other_id
-     ) t
-     JOIN messages m ON m.id = t.last_id
-     JOIN listings l ON l.id = t.listing_id
-     JOIN users u ON u.id = t.other_id
-     ORDER BY t.last_id DESC"
-);
-$stmt->execute([':me1' => $me, ':me2' => $me, ':me3' => $me, ':me4' => $me]);
-$threads = $stmt->fetchAll();
-$threadSnapshot = implode('|', array_map(
-    static fn (array $thread): string => implode(':', [
-        (int) $thread['listing_id'], (int) $thread['other_id'], (int) $thread['last_id'],
-        (int) $thread['unread'], $thread['status'], (int) $thread['reserved'],
-    ]),
-    $threads
-));
-
+$threads = message_threads_for_user($me);
+$threadSnapshot = message_threads_snapshot($threads);
 render_header('Messages');
 ?>
 <h1>Messages</h1>
 <p class="hint message-poll-status" id="message-poll-status" role="status" hidden></p>
-<div class="empty" id="messages-empty" <?= $threads ? 'hidden' : '' ?>>
-        <p>No conversations yet. Find something you like and message the lister to arrange a meet-up.</p>
-        <p><a class="button" href="./">Browse listings</a></p>
-    </div>
-<ul class="inbox" id="message-inbox" data-csrf="<?= e(csrf_token()) ?>" data-user-id="<?= $me ?>"
-    data-snapshot="<?= e($threadSnapshot) ?>" <?= !$threads ? 'hidden' : '' ?>>
-    <?php foreach ($threads as $t): ?>
-        <li class="<?= $t['unread'] ? 'unread' : '' ?>">
-            <a href="messages?listing=<?= (int) $t['listing_id'] ?>&amp;with=<?= (int) $t['other_id'] ?>">
-                <span class="who"><?= e($t['display_name']) ?>
-                    <?php if ($t['unread']): ?><span class="badge"><?= (int) $t['unread'] ?></span><?php endif; ?>
-                </span>
-                <span class="about"><?= e($t['title']) ?><?= match ($t['status']) {
-                    'removed' => ' (removed)',
-                    'done' => ' (sold)',
-                    'stale' => ' (needs confirmation)',
-                    'pending', 'rejected' => ' (unavailable)',
-                    default => $t['reserved'] ? ' (reserved)' : '',
-                } ?></span>
-                <span class="preview"><?= (int) $t['sender_id'] === $me ? 'You: ' : '' ?><?= e(mb_strimwidth($t['body'], 0, 90, '…')) ?></span>
-                <span class="when"><?= e(nice_date($t['created_at'])) ?></span>
-            </a>
-            <?php if ((int) $t['user_id'] === $me && in_array($t['status'], ['active', 'stale'], true)): ?>
-                <form method="post" action="listing-action" class="owner-actions inbox-listing-actions">
-                    <?= csrf_field() ?>
-                    <input type="hidden" name="id" value="<?= (int) $t['listing_id'] ?>">
-                    <input type="hidden" name="with" value="<?= (int) $t['other_id'] ?>">
-                    <?php if ($t['status'] === 'stale'): ?>
-                        <button class="button small" name="action" value="confirm_available">Confirm available</button>
-                    <?php elseif ($t['reserved']): ?>
-                        <button class="button small ghost" name="action" value="unreserve">Mark as available</button>
-                    <?php else: ?>
-                        <button class="button small ghost" name="action" value="reserve">Mark as reserved</button>
-                    <?php endif; ?>
-                    <button class="button small" name="action" value="done">Mark as sold</button>
-                </form>
-            <?php endif; ?>
-        </li>
-    <?php endforeach; ?>
-</ul>
+<div class="message-workspace inbox-workspace">
+    <aside class="message-sidebar" aria-label="Conversations">
+        <h2 class="message-sidebar-title">Conversations</h2>
+        <div class="message-list-scroll">
+            <div class="empty message-inbox-empty" id="messages-empty" <?= $threads ? 'hidden' : '' ?>>
+                <p>No conversations yet. Find something you like and message the lister to arrange a meet-up.</p>
+                <p><a class="button" href="./">Browse listings</a></p>
+            </div>
+            <?php render_message_inbox($threads, $me, $threadSnapshot); ?>
+        </div>
+    </aside>
+    <section class="message-placeholder" aria-label="No conversation selected">
+        <h2>Choose a conversation</h2>
+        <p>Your messages will appear here. Select a conversation to view or reply.</p>
+    </section>
+</div>
 <?php
 render_footer();
+
+function message_threads_for_user(int $me): array
+{
+    $stmt = db()->prepare(
+        "SELECT t.listing_id, t.other_id, t.unread, m.id AS last_id, m.body, m.created_at, m.sender_id,
+                l.title, l.status, l.reserved, l.user_id, u.display_name
+         FROM (
+             SELECT listing_id,
+                    CASE WHEN sender_id = :me1 THEN recipient_id ELSE sender_id END AS other_id,
+                    MAX(id) AS last_id,
+                    SUM(CASE WHEN recipient_id = :me2 AND read_at IS NULL THEN 1 ELSE 0 END) AS unread
+             FROM messages
+             WHERE sender_id = :me3 OR recipient_id = :me4
+             GROUP BY listing_id, other_id
+         ) t
+         JOIN messages m ON m.id = t.last_id
+         JOIN listings l ON l.id = t.listing_id
+         JOIN users u ON u.id = t.other_id
+         ORDER BY t.last_id DESC"
+    );
+    $stmt->execute([':me1' => $me, ':me2' => $me, ':me3' => $me, ':me4' => $me]);
+    return $stmt->fetchAll();
+}
+
+function message_threads_snapshot(array $threads): string
+{
+    return implode('|', array_map(
+        static fn (array $thread): string => implode(':', [
+            (int) $thread['listing_id'], (int) $thread['other_id'], (int) $thread['last_id'],
+            (int) $thread['unread'], $thread['status'], (int) $thread['reserved'],
+        ]),
+        $threads
+    ));
+}
+
+function render_message_inbox(
+    array $threads,
+    int $me,
+    string $snapshot,
+    int $activeListing = 0,
+    int $activeOther = 0
+): void {
+    ?>
+    <ul class="inbox" id="message-inbox" data-csrf="<?= e(csrf_token()) ?>"
+        data-active-listing-id="<?= $activeListing ?>" data-active-other-id="<?= $activeOther ?>"
+        data-snapshot="<?= e($snapshot) ?>" <?= !$threads ? 'hidden' : '' ?>>
+        <?php foreach ($threads as $t):
+            $active = (int) $t['listing_id'] === $activeListing && (int) $t['other_id'] === $activeOther; ?>
+            <li class="<?= $t['unread'] ? 'unread ' : '' ?><?= $active ? 'active' : '' ?>">
+                <a href="messages?listing=<?= (int) $t['listing_id'] ?>&amp;with=<?= (int) $t['other_id'] ?>"<?= $active ? ' aria-current="page"' : '' ?>>
+                    <span class="message-avatar" aria-hidden="true"><?= e(mb_strtoupper(mb_substr($t['display_name'], 0, 1))) ?></span>
+                    <span class="message-details">
+                        <span class="who"><?= e($t['display_name']) ?>
+                            <?php if ($t['unread']): ?><span class="badge"><?= (int) $t['unread'] ?></span><?php endif; ?>
+                        </span>
+                        <span class="about"><?= e($t['title']) ?><?= match ($t['status']) {
+                            'removed' => ' (removed)',
+                            'done' => ' (sold)',
+                            'stale' => ' (needs confirmation)',
+                            'pending', 'rejected' => ' (unavailable)',
+                            default => $t['reserved'] ? ' (reserved)' : '',
+                        } ?></span>
+                        <span class="preview"><?= (int) $t['sender_id'] === $me ? 'You: ' : '' ?><?= e(mb_strimwidth($t['body'], 0, 90, '…')) ?></span>
+                    </span>
+                    <span class="when"><?= e(nice_date($t['created_at'])) ?></span>
+                </a>
+            </li>
+        <?php endforeach; ?>
+    </ul>
+    <?php
+}
 
 function thread_exists(int $listingId, int $a, int $b): bool
 {

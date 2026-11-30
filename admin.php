@@ -16,6 +16,7 @@ const ADMIN_TABS = [
     'charity'  => 'Charity',
     'pages'    => 'Pages',
     'email'    => 'E-mail',
+    'updates'  => 'Updates',
     'settings' => 'Settings',
 ];
 $moderatorTabs = ['review' => ADMIN_TABS['review'], 'reports' => ADMIN_TABS['reports']];
@@ -66,7 +67,68 @@ if (is_post()) {
             flash('success', 'New cron secret made. Update the web address in your cron job, or the old one will stop working.');
             redirect('admin?tab=settings#cron');
 
+        case 'updates_auto_save':
+            set_setting('auto_updates', !empty($_POST['auto_updates']) ? '1' : '0');
+            flash('success', !empty($_POST['auto_updates'])
+                ? 'Automatic updates enabled. They run when cron is configured.'
+                : 'Automatic updates disabled.');
+            redirect('admin?tab=updates');
+
+        case 'updates_check':
+            try {
+                $release = app_update_check();
+                if ($release === null) {
+                    flash('info', 'No published GitHub releases were found.');
+                } elseif (app_update_is_newer($release)) {
+                    flash('success', 'Release ' . $release['tag_name'] . ' is ready to install.');
+                } else {
+                    flash('info', 'You are already running the latest published release (' . app_version() . ').');
+                }
+            } catch (Throwable $ex) {
+                flash('error', 'Could not check for updates: ' . $ex->getMessage());
+            }
+            redirect('admin?tab=updates');
+
+        case 'updates_install':
+            try {
+                $version = app_update_install_latest();
+                flash($version === null ? 'info' : 'success', $version === null
+                    ? 'No newer stable release is available.'
+                    : 'Updated successfully to ' . $version . '.');
+            } catch (Throwable $ex) {
+                flash('error', 'Update failed: ' . $ex->getMessage());
+            }
+            redirect('admin?tab=updates');
+
         case 'settings':
+            $siteName = trim(input($_POST, 'site_name', 100));
+            if ($siteName === '') {
+                flash('error', 'Site name cannot be blank; the existing name was kept.');
+            } else {
+                set_setting('site_name', $siteName);
+            }
+            $oldSiteLogo = setting('site_logo') ?? '';
+            $newSiteLogo = null;
+            $siteLogoUploadFailed = false;
+            try {
+                $newSiteLogo = store_photo(is_array($_FILES['site_logo'] ?? null) ? $_FILES['site_logo'] : null);
+            } catch (RuntimeException $ex) {
+                $siteLogoUploadFailed = true;
+                flash('error', 'Logo was not changed: ' . $ex->getMessage());
+            }
+            if ($newSiteLogo !== null) {
+                try {
+                    set_setting('site_logo', $newSiteLogo);
+                } catch (PDOException $ex) {
+                    delete_photo($newSiteLogo);
+                    throw $ex;
+                }
+                delete_photo($oldSiteLogo);
+            } elseif (!$siteLogoUploadFailed && !empty($_POST['remove_site_logo'])) {
+                set_setting('site_logo', '');
+                delete_photo($oldSiteLogo);
+            }
+
             $allCategories = categories();
             $selectedCategories = is_array($_POST['categories'] ?? null)
                 ? array_values(array_intersect(array_keys($allCategories), array_filter($_POST['categories'], 'is_string')))
@@ -295,7 +357,7 @@ if (is_post()) {
                 redirect('admin?tab=email');
             }
             try {
-                $site = (string) config('site_name');
+                $site = site_name();
                 smtp_send(smtp_settings(), $to, "Test email from {$site}",
                     "This is a test email from {$site}.\n\nIf you're reading this, the email settings work.\n\n" . site_url() . "\n");
                 flash('success', "Test email sent to {$to}. If it doesn't arrive in a few minutes, check the spam folder.");
@@ -745,9 +807,19 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
     <?php endif; ?>
 
 <?php elseif ($tab === 'settings'): ?>
-    <form method="post" class="admin-panel">
+    <form method="post" class="admin-panel" enctype="multipart/form-data">
         <?= csrf_field() ?>
         <input type="hidden" name="action" value="settings">
+        <h2>Site branding</h2>
+        <label for="site_name">Site name</label>
+        <input id="site_name" name="site_name" maxlength="100" value="<?= e(site_name()) ?>" required>
+        <label for="site_logo">Site logo <span class="hint">JPEG, PNG, WebP or GIF; compressed on upload</span></label>
+        <input id="site_logo" name="site_logo" type="file" accept="image/jpeg,image/png,image/webp,image/gif">
+        <?php if ($siteLogo = photo_url(setting('site_logo'))): ?>
+            <p class="hint">Current logo</p>
+            <img class="site-logo-preview" src="<?= e($siteLogo) ?>" alt="Current site logo">
+            <label class="check"><input type="checkbox" name="remove_site_logo" value="1"> <span>Remove current logo</span></label>
+        <?php endif; ?>
         <label class="check">
             <input type="checkbox" name="members_only" value="1" <?= members_only() ? 'checked' : '' ?>>
             <span><strong>Members only</strong><br>
@@ -887,6 +959,68 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
             </div>
         <?php endif; ?>
     </section>
+
+<?php elseif ($tab === 'updates'): $release = app_update_cached_release(); ?>
+    <section class="admin-panel wide-panel">
+        <h2>Software updates</h2>
+        <p>Installed version: <strong><?= e(app_version()) ?></strong></p>
+        <p class="hint">Updates are downloaded from the latest stable release published by
+            <a href="https://github.com/<?= e(APP_UPDATE_REPOSITORY) ?>" target="_blank" rel="noopener noreferrer"><?= e(APP_UPDATE_REPOSITORY) ?></a>.
+            The updater preserves <code>config.php</code>, uploaded files and <code>error.log</code>. Database schema changes run automatically when the updated site next starts.</p>
+        <?php if (!class_exists(ZipArchive::class)): ?>
+            <p class="flash flash-info">Your server needs the PHP ZIP extension to install releases.</p>
+        <?php endif; ?>
+        <?php if (!is_writable(__DIR__)): ?>
+            <p class="flash flash-info">The application folder is not writable by PHP, so updates cannot be installed from the site.</p>
+        <?php endif; ?>
+        <?php if (($checked = setting('updates_last_checked') ?? '') !== ''): ?>
+            <p class="meta">Last checked <?= e(nice_date($checked)) ?>.</p>
+        <?php endif; ?>
+        <?php if (($updateError = setting('updates_last_error') ?? '') !== ''): ?>
+            <p class="flash flash-error">Last automatic update error: <?= e($updateError) ?></p>
+        <?php endif; ?>
+
+        <form method="post" action="admin?tab=updates" class="inline">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="updates_check">
+            <button type="submit" class="button">Check for updates</button>
+        </form>
+
+        <?php if ($release): ?>
+            <h3>Latest published release: <?= e((string) $release['tag_name']) ?></h3>
+            <?php if (($release['name'] ?? '') !== ''): ?><p><?= e((string) $release['name']) ?></p><?php endif; ?>
+            <?php if (($release['published_at'] ?? '') !== ''): ?><p class="meta">Published <?= e((string) $release['published_at']) ?></p><?php endif; ?>
+            <p><a href="<?= e((string) $release['html_url']) ?>" target="_blank" rel="noopener noreferrer">Release details on GitHub</a></p>
+            <?php if (($release['body'] ?? '') !== ''): ?>
+                <div class="description"><?= nl2br(e((string) $release['body'])) ?></div>
+            <?php endif; ?>
+            <?php if (app_update_is_newer($release)): ?>
+                <form method="post" action="admin?tab=updates">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="action" value="updates_install">
+                    <button type="submit" class="button" data-confirm="Install <?= e((string) $release['tag_name']) ?> now? The site will briefly enter maintenance mode.">Install <?= e((string) $release['tag_name']) ?></button>
+                </form>
+            <?php else: ?>
+                <p class="flash flash-success">This site is up to date.</p>
+            <?php endif; ?>
+        <?php else: ?>
+            <p class="empty"><?= ($checked ?? '') !== ''
+                ? 'No published stable GitHub release was found.'
+                : 'No published stable release has been checked yet. Select “Check for updates” to query GitHub.' ?></p>
+        <?php endif; ?>
+    </section>
+
+    <form method="post" action="admin?tab=updates" class="admin-panel">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="updates_auto_save">
+        <h2>Automatic updates</h2>
+        <label class="check">
+            <input type="checkbox" name="auto_updates" value="1" <?= setting('auto_updates') === '1' ? 'checked' : '' ?>>
+            <span><strong>Install stable releases automatically</strong><br>
+            <span class="hint">When enabled, cron checks GitHub at most every six hours and installs a newer stable release. This is off by default. Automatic updates require the cron job to be running and PHP to be allowed to write the application files.</span></span>
+        </label>
+        <button type="submit" class="button">Save automatic update setting</button>
+    </form>
 
 <?php elseif ($tab === 'users' || $tab === 'listings'): ?>
     <form class="filters" method="get" action="admin">
@@ -1297,7 +1431,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
             </div>
             <div>
                 <label for="smtp_from_name">"From" name</label>
-                <input id="smtp_from_name" name="smtp_from_name" maxlength="100" value="<?= e(setting('smtp_from_name') ?? '') ?>" placeholder="<?= e((string) config('site_name')) ?>">
+                <input id="smtp_from_name" name="smtp_from_name" maxlength="100" value="<?= e(setting('smtp_from_name') ?? '') ?>" placeholder="<?= e(site_name()) ?>">
             </div>
         </div>
         <p class="hint">Use an address your email server is allowed to send from, or emails may be rejected or land in spam.</p>

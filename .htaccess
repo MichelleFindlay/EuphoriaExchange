@@ -4,10 +4,13 @@
 <FilesMatch "\.(sql|sqlite|db|log)$">
     Require all denied
 </FilesMatch>
-<FilesMatch "^(bootstrap|config|config\.example|categories|db|helpers|safety_lib|saved_search_lib|audit_lib|house_rules|layout|meetup_lib|charity_lib|pages_lib|notification_lib|mail_lib|push_lib|twofa_lib|webauthn_lib|qr_lib|demo_data|jobs_lib|discreet_lib|wanted_lib|trust_lib|size_lib|scam_lib|offer_lib|demo_lib|demo_seed)\.php$">
+<FilesMatch "^(bootstrap|config|config\.example|categories|db|helpers|updates_lib|safety_lib|saved_search_lib|audit_lib|house_rules|layout|meetup_lib|charity_lib|pages_lib|notification_lib|mail_lib|push_lib|twofa_lib|webauthn_lib|qr_lib|demo_data|jobs_lib|discreet_lib|wanted_lib|trust_lib|size_lib|scam_lib|offer_lib|demo_lib|demo_seed)\.php$">
     Require all denied
 </FilesMatch>
 <FilesMatch "^(README\.md|LICENSE|\.git.*)$">
+    Require all denied
+</FilesMatch>
+<FilesMatch "^(\.update-in-progress|\.ee-update-)">
     Require all denied
 </FilesMatch>
 
@@ -17,6 +20,13 @@ DirectoryIndex index.php
 # stylesheets and robots.txt itself (PHP pages also send this header).
 <IfModule mod_headers.c>
     Header set X-Robots-Tag "noindex, nofollow, noarchive, nosnippet, noimageindex, noai, noimageai"
+    Header always set Strict-Transport-Security "max-age=31536000"
+    Header always set Permissions-Policy "accelerometer=(), camera=(), geolocation=(self), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
+    Header always set Cross-Origin-Embedder-Policy "require-corp"
+    Header always set Cross-Origin-Opener-Policy "same-origin"
+    Header always set Cross-Origin-Resource-Policy "same-origin"
+    Header unset X-Powered-By
+    Header always unset X-Powered-By
 </IfModule>
 # Pretty links: /listing?id=3 runs listing.php, and old .php addresses
 # permanently redirect to the clean version (bookmarks keep working).

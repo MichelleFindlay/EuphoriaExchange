@@ -7,6 +7,13 @@ require __DIR__ . '/bootstrap.php';
  */
 $user = require_login();
 $uid = (int) $user['id'];
+$stmt = db()->prepare(
+    'SELECT u.id, u.display_name, u.username
+     FROM member_blocks b JOIN users u ON u.id = b.blocked_id
+     WHERE b.blocker_id = ? ORDER BY u.display_name'
+);
+$stmt->execute([$uid]);
+$blockedMembers = $stmt->fetchAll();
 $pushCountStmt = db()->prepare('SELECT COUNT(*) FROM push_subscriptions WHERE user_id = ?');
 $pushCountStmt->execute([$uid]);
 $pushSubscriptionCount = (int) $pushCountStmt->fetchColumn();
@@ -159,7 +166,7 @@ if (is_post()) {
                     ->execute([password_hash($new, PASSWORD_DEFAULT), $uid]);
                 session_regenerate_id(true);
                 if (mail_enabled()) {
-                    $site = (string) config('site_name');
+                    $site = site_name();
                     send_email($user['email'], "Your {$site} password was changed",
                         "Hi {$user['display_name']},\n\nThe password for your {$site} account was just changed.\n\n"
                         . "If this wasn't you, please contact the site admins straight away.\n\n{$site}\n");
@@ -485,6 +492,27 @@ render_header('Your account');
                 <?= $confirmPassword('new_codes') ?>
                 <button type="submit" class="button small ghost">Make new recovery codes</button>
             </form>
+        <?php endif; ?>
+    </section>
+
+    <section class="admin-panel" id="blocked-members">
+        <h2>Blocked members</h2>
+        <?php if (!$blockedMembers): ?>
+            <p class="hint">You haven’t blocked anyone.</p>
+        <?php else: ?>
+            <ul class="saved-list">
+                <?php foreach ($blockedMembers as $blocked): ?>
+                    <li>
+                        <span><strong><?= e($blocked['display_name']) ?></strong> <span class="meta">@<?= e($blocked['username']) ?></span></span>
+                        <form method="post" action="member-action" class="inline">
+                            <?= csrf_field() ?>
+                            <input type="hidden" name="user_id" value="<?= (int) $blocked['id'] ?>">
+                            <input type="hidden" name="return" value="account">
+                            <button class="button small ghost" name="action" value="unblock">Unblock</button>
+                        </form>
+                    </li>
+                <?php endforeach; ?>
+            </ul>
         <?php endif; ?>
     </section>
 

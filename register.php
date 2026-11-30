@@ -42,7 +42,7 @@ if (is_post()) {
 render_header('Join');
 ?>
 <section class="auth-box">
-    <h1>Join <?= e(config('site_name')) ?></h1>
+    <h1>Join <?= e(site_name()) ?></h1>
     <p class="lede">A community space for selling and swapping clothes, gear and skills in person.</p>
 
     <form method="post" novalidate>

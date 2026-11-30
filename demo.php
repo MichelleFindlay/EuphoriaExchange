@@ -54,7 +54,7 @@ render_header('Demo');
             <button class="button" name="action" value="exit">Exit demo</button>
         </form>
     <?php else: ?>
-        <h1>Try <?= e(config('site_name')) ?></h1>
+        <h1>Try <?= e(site_name()) ?></h1>
         <p class="lede">Look around the whole site as an example member, Alex: browse listings in every category, see a profile, favourites, messages with an offer and a meet-up plan, wanted posts and account settings.</p>
         <ul>
             <li>Everything is made up. No real members, listings or messages appear.</li>

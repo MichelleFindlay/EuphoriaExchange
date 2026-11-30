@@ -89,7 +89,7 @@ function totp_match(string $secretBase32, string $code, ?int $lastUsedStep = nul
 /** The otpauth:// link authenticator apps understand (also shown as a QR code). */
 function totp_uri(array $user, string $secret): string
 {
-    $issuer = (string) config('site_name');
+    $issuer = site_name();
     return 'otpauth://totp/' . rawurlencode($issuer) . ':' . rawurlencode($user['username'])
         . '?secret=' . $secret . '&issuer=' . rawurlencode($issuer);
 }
@@ -166,7 +166,7 @@ function security_email(array $user, string $what): void
     if (!function_exists('mail_enabled') || !mail_enabled()) {
         return;
     }
-    $site = (string) config('site_name');
+    $site = site_name();
     send_email($user['email'], "Security change on your {$site} account",
         "Hi {$user['display_name']},\n\n{$what}\n\n"
         . "If this wasn't you, change your password straight away and contact the site admins.\n\n"

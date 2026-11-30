@@ -26,7 +26,7 @@ if (is_post()) {
         $user = use_password_reset_token($token, $password);
         if ($user !== null) {
             if (mail_enabled()) {
-                $site = (string) config('site_name');
+                $site = site_name();
                 send_email($user['email'], "Your {$site} password was changed",
                     "Hi {$user['display_name']},\n\nThe password for your {$site} account was just changed.\n\n"
                     . "If this wasn't you, please contact the site admins straight away.\n\n{$site}\n");

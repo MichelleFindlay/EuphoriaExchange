@@ -108,7 +108,7 @@ function notify_wanted_poster(array $wanted, string $title, string $body, string
     }
     send_push_to_user($uid, $title, $body, $url, 'wanted-' . (int) $wanted['id']);
     if (mail_enabled() && email_notification_enabled('wanted', $wanted)) {
-        $site = (string) config('site_name');
+        $site = site_name();
         send_email($wanted['email'], "{$title} | {$site}",
             "Hi {$wanted['display_name']},\n\n{$body}\n\n" . site_url($url)
             . "\n\nYour wanted post: " . site_url('wanted?id=' . (int) $wanted['id'])

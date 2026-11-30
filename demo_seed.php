@@ -111,6 +111,17 @@ function demo_seed(PDO $pdo): void
     $L['ukulele'] = $listing($kit, 'tech', 'instruments', 'Soprano ukulele', 'sell', 1800, 'good', '', 'Holds tune well, comes with a soft case.', 65, ['make_model' => 'Mahalo', 'instrument_status' => 'Tested, new strings']);
     $L['sold'] = $listing($alex, 'clothing', 'tops', 'Striped Breton top', 'sell', 500, 'good', 'M', 'Sold at the last swap.', 400, [], ['status' => 'done']);
 
+    // Photos: a built-in illustration for every example listing (images/demo/demo-<name>.svg).
+    $setPhoto = $pdo->prepare('UPDATE listings SET photo = ? WHERE id = ?');
+    $addPhoto = $pdo->prepare('INSERT INTO listing_photos (listing_id, file, position) VALUES (?, ?, 0)');
+    foreach ($L as $key => $listingId) {
+        $file = 'demo-' . ($key === 'sold' ? 'breton' : $key) . '.svg';
+        if (is_file(__DIR__ . '/images/demo/' . $file)) {
+            $setPhoto->execute([$file, $listingId]);
+            $addPhoto->execute([$listingId, $file]);
+        }
+    }
+
     $link = $pdo->prepare('INSERT INTO listing_meetups (listing_id, meetup_id) VALUES (?, ?)');
     foreach ([[$L['boots'], $winterSwap], [$L['jeans'], $winterSwap], [$L['binder'], $monthly], [$L['wig'], $cafe], [$L['voice'], $cafe], [$L['memoirs'], $monthly]] as [$lid, $mid]) {
         $link->execute([$lid, $mid]);
