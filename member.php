@@ -1,0 +1,186 @@
+<?php
+declare(strict_types=1);
+require __DIR__ . '/bootstrap.php';
+
+$viewer = require_login();
+$viewerId = (int) $viewer['id'];
+$memberId = (int) input($_GET, 'id', 10);
+$tab = input($_GET, 'tab', 20);
+if (!in_array($tab, ['listings', 'followers', 'following'], true)) {
+    $tab = 'listings';
+}
+
+$verifiedFollower = email_verification_required() ? ' AND follower.email_verified_at IS NOT NULL' : '';
+$verifiedFollowed = email_verification_required() ? ' AND followed.email_verified_at IS NOT NULL' : '';
+$enabledCategories = enabled_categories();
+$listingVisibilityParts = [];
+$listingVisibilityParams = [];
+foreach ($enabledCategories as $categorySlug => $category) {
+    if (!$category['subs']) {
+        continue;
+    }
+    $listingVisibilityParts[] = 'l.category = ? AND l.subcategory IN ('
+        . implode(',', array_fill(0, count($category['subs']), '?')) . ')';
+    $listingVisibilityParams[] = $categorySlug;
+    array_push($listingVisibilityParams, ...array_keys($category['subs']));
+}
+$listingVisibilitySql = $listingVisibilityParts ? '(' . implode(' OR ', $listingVisibilityParts) . ')' : '0 = 1';
+$stmt = db()->prepare(
+    "SELECT u.id, u.username, u.display_name, u.pronouns, u.area, u.profile_area_visible,
+            u.profile_text, u.profile_photo, u.show_last_seen, u.last_seen_at, u.created_at,
+            u.approval, u.email_verified_at, u.is_banned,
+            (SELECT COUNT(*) FROM member_follows f JOIN users follower ON follower.id = f.follower_id
+             WHERE f.followed_id = u.id AND follower.approval = 'approved' AND follower.is_banned = 0{$verifiedFollower}) AS follower_count,
+            (SELECT COUNT(*) FROM member_follows f JOIN users followed ON followed.id = f.followed_id
+             WHERE f.follower_id = u.id AND followed.approval = 'approved' AND followed.is_banned = 0{$verifiedFollowed}) AS following_count
+     FROM users u WHERE u.id = ? AND u.is_banned = 0"
+);
+$stmt->execute([$memberId]);
+$member = $stmt->fetch();
+if (!$member || !is_approved($member) || member_blocked_between($viewerId, $memberId)) {
+    http_response_code(404);
+    render_header('Member not found');
+    echo '<div class="empty"><h1>Member not found</h1><p>This profile is unavailable.</p></div>';
+    render_footer();
+    exit;
+}
+
+$isOwnProfile = $viewerId === $memberId;
+$isFollowing = false;
+if (!$isOwnProfile) {
+    $stmt = db()->prepare('SELECT 1 FROM member_follows WHERE follower_id = ? AND followed_id = ?');
+    $stmt->execute([$viewerId, $memberId]);
+    $isFollowing = (bool) $stmt->fetchColumn();
+}
+
+$listings = [];
+$socialMembers = [];
+$listingCountStmt = db()->prepare(
+    "SELECT COUNT(*) FROM listings l WHERE l.user_id = ? AND l.status = 'active' AND {$listingVisibilitySql}"
+);
+$listingCountStmt->execute([$memberId, ...$listingVisibilityParams]);
+$listingCount = (int) $listingCountStmt->fetchColumn();
+if ($tab === 'listings') {
+    $stmt = db()->prepare(
+        "SELECT * FROM listings l WHERE l.user_id = ? AND l.status = 'active' AND {$listingVisibilitySql}
+         ORDER BY created_at DESC, id DESC LIMIT 100"
+    );
+    $stmt->execute([$memberId, ...$listingVisibilityParams]);
+    $listings = $stmt->fetchAll();
+} else {
+    $relation = $tab === 'followers' ? 'f.followed_id' : 'f.follower_id';
+    $otherSide = $tab === 'followers' ? 'f.follower_id' : 'f.followed_id';
+    $verifiedFilter = email_verification_required() ? ' AND u.email_verified_at IS NOT NULL' : '';
+    $stmt = db()->prepare(
+        "SELECT u.id, u.username, u.display_name, u.profile_photo
+         FROM member_follows f JOIN users u ON u.id = {$otherSide}
+         WHERE {$relation} = ? AND u.approval = 'approved' AND u.is_banned = 0 {$verifiedFilter}
+           AND NOT EXISTS (
+               SELECT 1 FROM member_blocks b
+               WHERE (b.blocker_id = ? AND b.blocked_id = u.id)
+                  OR (b.blocker_id = u.id AND b.blocked_id = ?)
+           )
+         ORDER BY f.created_at DESC LIMIT 100"
+    );
+    $stmt->execute([$memberId, $viewerId, $viewerId]);
+    $socialMembers = $stmt->fetchAll();
+}
+
+render_header($member['display_name']);
+?>
+<section class="member-profile">
+    <div class="member-profile-avatar">
+        <?php if ($member['profile_photo']): ?>
+            <img src="profile-photo?id=<?= $memberId ?>" alt="<?= e($member['display_name']) ?>’s profile photo">
+        <?php else: ?>
+            <span aria-hidden="true"><?= e(mb_strtoupper(mb_substr($member['display_name'], 0, 1))) ?></span>
+        <?php endif; ?>
+    </div>
+    <div class="member-profile-details">
+        <p class="my-profile-kicker">Member profile</p>
+        <h1><?= e($member['display_name']) ?><?php if ($member['pronouns'] !== ''): ?> <span class="pronouns">(<?= e($member['pronouns']) ?>)</span><?php endif; ?></h1>
+        <?php if ($badge = good_swaps_badge($memberId)): ?><p class="trust-line"><?= $badge ?></p><?php endif; ?>
+        <p class="meta">@<?= e($member['username']) ?> · Member since <?= e(date('M Y', strtotime($member['created_at'] . ' UTC'))) ?></p>
+        <?php if ($member['profile_area_visible'] && $member['area'] !== ''): ?>
+            <p class="member-profile-location"><?= e($member['area']) ?></p>
+        <?php endif; ?>
+        <?php if ($member['show_last_seen'] && $member['last_seen_at']): ?>
+            <p class="meta">Last seen <?= e(nice_date($member['last_seen_at'])) ?></p>
+        <?php endif; ?>
+    </div>
+    <div class="member-profile-actions">
+        <?php if ($isOwnProfile): ?>
+            <a class="button ghost" href="account#profile">Edit profile</a>
+        <?php else: ?>
+            <form method="post" action="member-action">
+                <?= csrf_field() ?>
+                <input type="hidden" name="user_id" value="<?= $memberId ?>">
+                <input type="hidden" name="return" value="member?id=<?= $memberId ?>">
+                <button class="button <?= $isFollowing ? 'ghost' : '' ?>" name="action" value="<?= $isFollowing ? 'unfollow' : 'follow' ?>"
+                        aria-label="<?= $isFollowing ? 'Unfollow ' : 'Follow ' ?><?= e($member['display_name']) ?>">
+                    <?= $isFollowing ? 'Following' : 'Follow' ?>
+                </button>
+            </form>
+        <?php endif; ?>
+    </div>
+    <?php if ($member['profile_text'] !== ''): ?>
+        <p class="member-profile-text"><?= nl2br(e($member['profile_text'])) ?></p>
+    <?php endif; ?>
+    <div class="member-profile-stats">
+        <a href="member?id=<?= $memberId ?>&amp;tab=listings"><strong><?= $listingCount ?></strong> listings</a>
+        <a href="member?id=<?= $memberId ?>&amp;tab=followers"><strong><?= (int) $member['follower_count'] ?></strong> followers</a>
+        <a href="member?id=<?= $memberId ?>&amp;tab=following"><strong><?= (int) $member['following_count'] ?></strong> following</a>
+    </div>
+</section>
+
+<?php if (!$isOwnProfile): ?>
+    <div class="member-profile-safety">
+        <a href="report?type=member&amp;id=<?= $memberId ?>">Report member</a>
+        <form method="post" action="member-action" data-confirm="Block this member? You will no longer see each other’s listings or send messages.">
+            <?= csrf_field() ?>
+            <input type="hidden" name="user_id" value="<?= $memberId ?>">
+            <input type="hidden" name="return" value="my-listings">
+            <button class="link-button" name="action" value="block">Block member</button>
+        </form>
+    </div>
+<?php endif; ?>
+
+<nav class="member-profile-tabs" aria-label="Profile sections">
+    <?php foreach (['listings' => 'Listings', 'followers' => 'Followers', 'following' => 'Following'] as $key => $label): ?>
+        <a href="member?id=<?= $memberId ?>&amp;tab=<?= e($key) ?>" <?= $tab === $key ? 'aria-current="page"' : '' ?>><?= e($label) ?></a>
+    <?php endforeach; ?>
+</nav>
+
+<?php if ($tab === 'listings'): ?>
+    <?php if (!$listings): ?>
+        <div class="empty"><p>No active listings yet.</p></div>
+    <?php else: ?>
+        <div class="grid">
+            <?php foreach ($listings as $listing): ?>
+                <?= listing_card($listing) ?>
+            <?php endforeach; ?>
+        </div>
+        <?php if (count($listings) === 100): ?><p class="hint">Showing the 100 most recent listings.</p><?php endif; ?>
+    <?php endif; ?>
+<?php else: ?>
+    <?php if (!$socialMembers): ?>
+        <div class="empty"><p>No <?= e($tab) ?> to show yet.</p></div>
+    <?php else: ?>
+        <ul class="member-social-list">
+            <?php foreach ($socialMembers as $socialMember): ?>
+                <li>
+                    <a href="member?id=<?= (int) $socialMember['id'] ?>">
+                        <?php if ($socialMember['profile_photo']): ?>
+                            <img src="profile-photo?id=<?= (int) $socialMember['id'] ?>" alt="">
+                        <?php else: ?>
+                            <span class="member-social-avatar" aria-hidden="true"><?= e(mb_strtoupper(mb_substr($socialMember['display_name'], 0, 1))) ?></span>
+                        <?php endif; ?>
+                        <span><strong><?= e($socialMember['display_name']) ?></strong><span class="meta">@<?= e($socialMember['username']) ?></span></span>
+                    </a>
+                </li>
+            <?php endforeach; ?>
+        </ul>
+        <?php if (count($socialMembers) === 100): ?><p class="hint">Showing up to 100 members.</p><?php endif; ?>
+    <?php endif; ?>
+<?php endif; ?>
+<?php render_footer();

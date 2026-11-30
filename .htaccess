@@ -1,0 +1,41 @@
+# Euphoria Exchange: Apache / LiteSpeed settings
+
+# Block direct access to the schema, settings and include-only PHP files.
+<FilesMatch "\.(sql|sqlite|db|log)$">
+    Require all denied
+</FilesMatch>
+<FilesMatch "^(bootstrap|config|config\.example|categories|db|helpers|safety_lib|saved_search_lib|audit_lib|house_rules|layout|meetup_lib|charity_lib|pages_lib|notification_lib|mail_lib|push_lib|twofa_lib|webauthn_lib|qr_lib|demo_data|jobs_lib|discreet_lib|wanted_lib|trust_lib)\.php$">
+    Require all denied
+</FilesMatch>
+<FilesMatch "^(README\.md|LICENSE|\.git.*)$">
+    Require all denied
+</FilesMatch>
+
+DirectoryIndex index.php
+
+# Tell search engines and scrapers not to index anything, including photos,
+# stylesheets and robots.txt itself (PHP pages also send this header).
+<IfModule mod_headers.c>
+    Header set X-Robots-Tag "noindex, nofollow, noarchive, nosnippet, noimageindex, noai, noimageai"
+</IfModule>
+# Pretty links: /listing?id=3 runs listing.php, and old .php addresses
+# permanently redirect to the clean version (bookmarks keep working).
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Old links to index.php -> the site's folder.
+    RewriteCond %{REQUEST_METHOD} =GET
+    RewriteCond %{THE_REQUEST} \s(/(?:[^?\s]*/)?)index\.php[?\s] [NC]
+    RewriteRule ^ %1 [R=301,L,NE]
+
+    # Old links to page.php -> page (query string is kept automatically).
+    RewriteCond %{REQUEST_METHOD} =GET
+    RewriteCond %{THE_REQUEST} \s(/[^?\s]*?)\.php[?\s] [NC]
+    RewriteRule ^ %1 [R=301,L,NE]
+
+    # Clean address -> the PHP file behind it.
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME}.php -f
+    RewriteRule ^([a-z0-9_-]+)$ $1.php [NC,L]
+</IfModule>

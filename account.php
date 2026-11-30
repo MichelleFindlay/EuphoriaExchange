@@ -1,0 +1,523 @@
+<?php
+declare(strict_types=1);
+require __DIR__ . '/bootstrap.php';
+
+/*
+ * A member's own account: profile, email, password, and deleting the account.
+ */
+$user = require_login();
+$uid = (int) $user['id'];
+$pushCountStmt = db()->prepare('SELECT COUNT(*) FROM push_subscriptions WHERE user_id = ?');
+$pushCountStmt->execute([$uid]);
+$pushSubscriptionCount = (int) $pushCountStmt->fetchColumn();
+$pushPublicKey = '';
+$pushSetupError = '';
+try {
+    $pushPublicKey = push_vapid_public_key();
+} catch (RuntimeException $ex) {
+    error_log('Euphoria Exchange: browser push setup failed: ' . $ex->getMessage());
+    $pushSetupError = $ex->getMessage();
+}
+$errors = ['profile' => [], 'email' => [], 'password' => [], 'delete' => [], 'twofa' => []];
+$profile = [
+    'display_name' => $user['display_name'],
+    'pronouns' => $user['pronouns'],
+    'area' => $user['area'],
+    'profile_text' => $user['profile_text'],
+    'profile_area_visible' => (int) $user['profile_area_visible'],
+    'show_last_seen' => (int) $user['show_last_seen'],
+    'size_clothing' => $user['size_clothing'] ?? '',
+    'size_shoes' => $user['size_shoes'] ?? '',
+    'size_gear' => $user['size_gear'] ?? '',
+];
+$newEmail = $user['email'];
+$isLastAdmin = is_admin($user) && admin_count() <= 1;
+$removeProfilePhoto = false;
+
+if (is_post()) {
+    verify_csrf();
+    $action = input($_POST, 'action', 20);
+    $password = is_string($_POST['current_password'] ?? null) ? $_POST['current_password'] : '';
+    $passwordOk = fn (): bool => password_verify($password, $user['password_hash']);
+
+    switch ($action) {
+        case 'profile':
+            $profile = [
+                'display_name' => input($_POST, 'display_name', 50),
+                'pronouns'     => input($_POST, 'pronouns', 30),
+                'area'         => input($_POST, 'area', 100),
+                'profile_text' => input($_POST, 'profile_text', 500),
+                'profile_area_visible' => !empty($_POST['profile_area_visible']) ? 1 : 0,
+                'show_last_seen' => !empty($_POST['show_last_seen']) ? 1 : 0,
+                'size_clothing' => input($_POST, 'size_clothing', 255),
+                'size_shoes' => input($_POST, 'size_shoes', 255),
+                'size_gear' => input($_POST, 'size_gear', 255),
+            ];
+            $removeProfilePhoto = !empty($_POST['remove_profile_photo']);
+            if ($profile['display_name'] === '') {
+                $errors['profile']['display_name'] = 'Tell people what to call you.';
+            }
+            $newProfilePhoto = null;
+            if (!$errors['profile']) {
+                try {
+                    $newProfilePhoto = store_photo(is_array($_FILES['profile_photo'] ?? null) ? $_FILES['profile_photo'] : null);
+                } catch (RuntimeException $ex) {
+                    $errors['profile']['profile_photo'] = $ex->getMessage();
+                }
+            }
+            if (!$errors['profile']) {
+                $oldProfilePhoto = $user['profile_photo'];
+                $profilePhoto = $newProfilePhoto ?? ($removeProfilePhoto ? null : $oldProfilePhoto);
+                try {
+                    db()->prepare(
+                        'UPDATE users SET display_name = ?, pronouns = ?, area = ?, profile_text = ?, profile_photo = ?,
+                            profile_area_visible = ?, show_last_seen = ?, size_clothing = ?, size_shoes = ?, size_gear = ?,
+                            last_seen_at = CASE WHEN ? = 1 THEN UTC_TIMESTAMP() ELSE NULL END WHERE id = ?'
+                    )->execute([
+                        $profile['display_name'], $profile['pronouns'], $profile['area'], $profile['profile_text'],
+                        $profilePhoto, $profile['profile_area_visible'], $profile['show_last_seen'],
+                        $profile['size_clothing'], $profile['size_shoes'], $profile['size_gear'],
+                        $profile['show_last_seen'], $uid,
+                    ]);
+                } catch (PDOException $ex) {
+                    if ($newProfilePhoto !== null) {
+                        delete_photo($newProfilePhoto);
+                    }
+                    throw $ex;
+                }
+                if ($oldProfilePhoto && $oldProfilePhoto !== $profilePhoto) {
+                    delete_photo($oldProfilePhoto);
+                }
+                flash('success', 'Your profile is updated.');
+                redirect('account');
+            }
+            break;
+
+        case 'email':
+            $newEmail = input($_POST, 'email', 254);
+            if (!filter_var($newEmail, FILTER_VALIDATE_EMAIL)) {
+                $errors['email']['email'] = 'Enter a valid email address.';
+            } elseif (strcasecmp($newEmail, $user['email']) === 0) {
+                $errors['email']['email'] = 'That\'s already your email address.';
+            } else {
+                $stmt = db()->prepare('SELECT 1 FROM users WHERE email = ? AND id <> ?');
+                $stmt->execute([$newEmail, $uid]);
+                if ($stmt->fetchColumn()) {
+                    $errors['email']['email'] = 'Another account already uses that email address.';
+                }
+            }
+            if (!$passwordOk()) {
+                $errors['email']['current_password'] = 'That isn\'t your current password.';
+            }
+            if (!$errors['email']) {
+                // A new address needs confirming again when email is set up.
+                $verifyAgain = mail_enabled() && !is_admin($user);
+                db()->prepare('UPDATE users SET email = ?, email_verified_at = ' . ($verifyAgain ? 'NULL' : 'COALESCE(email_verified_at, UTC_TIMESTAMP())') . ' WHERE id = ?')
+                    ->execute([$newEmail, $uid]);
+                if ($verifyAgain) {
+                    send_verification_email(['email' => $newEmail] + $user);
+                    flash('success', 'Your email address is changed. We\'ve sent a confirmation link to ' . $newEmail . '.');
+                } else {
+                    flash('success', 'Your email address is changed.');
+                }
+                redirect(email_verification_required() && $verifyAgain ? 'account-status' : 'account');
+            }
+            break;
+
+        case 'discreet':
+            $on = !empty($_POST['discreet_mode']);
+            db()->prepare('UPDATE users SET discreet_mode = ? WHERE id = ?')->execute([$on ? 1 : 0, $uid]);
+            flash('success', $on
+                ? 'Discreet mode is on. Emails and alerts from now on will be plain and neutral.'
+                : 'Discreet mode is off.');
+            redirect('account#discreet');
+
+        case 'email_preferences':
+            foreach (array_keys(EMAIL_NOTIFICATION_TYPES) as $type) {
+                $key = 'email_notify_' . $type;
+                db()->prepare("UPDATE users SET {$key} = ? WHERE id = ?")
+                    ->execute([!empty($_POST[$key]) ? 1 : 0, $uid]);
+            }
+            flash('success', 'Email preferences saved.');
+            redirect('account#email-notifications');
+
+        case 'password':
+            $new = is_string($_POST['new_password'] ?? null) ? $_POST['new_password'] : '';
+            $confirm = is_string($_POST['new_password_confirm'] ?? null) ? $_POST['new_password_confirm'] : '';
+            if (!$passwordOk()) {
+                $errors['password']['current_password'] = 'That isn\'t your current password.';
+            }
+            if (strlen($new) < 10) {
+                $errors['password']['new_password'] = 'Use at least 10 characters for your new password.';
+            } elseif (strlen($new) > 1000) {
+                $errors['password']['new_password'] = 'That password is too long.';
+            } elseif ($new !== $confirm) {
+                $errors['password']['new_password_confirm'] = 'The new passwords don\'t match.';
+            }
+            if (!$errors['password']) {
+                db()->prepare('UPDATE users SET password_hash = ? WHERE id = ?')
+                    ->execute([password_hash($new, PASSWORD_DEFAULT), $uid]);
+                session_regenerate_id(true);
+                if (mail_enabled()) {
+                    $site = (string) config('site_name');
+                    send_email($user['email'], "Your {$site} password was changed",
+                        "Hi {$user['display_name']},\n\nThe password for your {$site} account was just changed.\n\n"
+                        . "If this wasn't you, please contact the site admins straight away.\n\n{$site}\n");
+                }
+                flash('success', 'Your password is changed.');
+                redirect('account');
+            }
+            break;
+
+        /* --- Two-factor sign-in --- */
+        case 'remove_totp':
+        case 'remove_passkey':
+        case 'new_codes':
+            if (!$passwordOk()) {
+                $errors['twofa']['current_password'] = 'That isn\'t your current password.';
+                $errors['twofa']['for'] = $action . ($action === 'remove_passkey' ? (int) ($_POST['passkey_id'] ?? 0) : '');
+                break;
+            }
+            if ($action === 'remove_totp') {
+                db()->prepare('UPDATE users SET totp_secret = NULL, totp_last_step = NULL WHERE id = ?')->execute([$uid]);
+                security_email($user, 'The authenticator app was removed from your account.');
+                flash('success', 'Your authenticator app is removed.');
+            } elseif ($action === 'remove_passkey') {
+                $stmt = db()->prepare('DELETE FROM passkeys WHERE id = ? AND user_id = ?');
+                $stmt->execute([(int) ($_POST['passkey_id'] ?? 0), $uid]);
+                if ($stmt->rowCount()) {
+                    security_email($user, 'A passkey was removed from your account.');
+                    flash('success', 'Passkey removed.');
+                }
+            } else {
+                $_SESSION['show_recovery_codes'] = new_recovery_codes($uid);
+                security_email($user, 'New recovery codes were made for your account. The old ones no longer work.');
+                flash('success', 'New recovery codes are ready. The old ones no longer work.');
+            }
+            // With nothing left, two-factor sign-in is off, so the recovery codes go too.
+            $stmt = db()->prepare('SELECT * FROM users WHERE id = ?');
+            $stmt->execute([$uid]);
+            if (!has_two_factor($stmt->fetch())) {
+                db()->prepare('DELETE FROM recovery_codes WHERE user_id = ?')->execute([$uid]);
+                unset($_SESSION['show_recovery_codes']);
+                flash('info', 'Two-factor sign-in is now off.');
+            }
+            redirect('account#two-factor');
+
+        case 'delete':
+            if ($isLastAdmin) {
+                $errors['delete']['confirm_username'] = 'You\'re the only admin. Make someone else an admin before deleting your account.';
+            } elseif (strcasecmp(input($_POST, 'confirm_username', 30), $user['username']) !== 0) {
+                $errors['delete']['confirm_username'] = 'Type your username exactly to confirm.';
+            }
+            if (!$passwordOk()) {
+                $errors['delete']['current_password'] = 'That isn\'t your current password.';
+            }
+            if (!$errors['delete']) {
+                delete_account($uid);
+                $_SESSION = [];
+                session_regenerate_id(true);
+                flash('info', 'Your account, listings, photos and messages have been deleted. Take care.');
+                redirect('./');
+            }
+            break;
+    }
+}
+
+$stats = db()->prepare(
+    "SELECT (SELECT COUNT(*) FROM listings WHERE user_id = ? AND status = 'active') AS live,
+            (SELECT COUNT(*) FROM listings WHERE user_id = ?) AS total"
+);
+$stats->execute([$uid, $uid]);
+$stats = $stats->fetch();
+
+render_header('Your account');
+?>
+<section class="form-page account-page">
+    <h1>Your account</h1>
+    <p class="lede">
+        @<?= e($user['username']) ?> · member since <?= e(date('F Y', strtotime($user['created_at'] . ' UTC'))) ?>
+        · <a href="my-listings"><?= (int) $stats['live'] ?> live <?= (int) $stats['live'] === 1 ? 'listing' : 'listings' ?></a>
+        <?php if (is_admin($user)): ?> · <span class="tag">admin</span><?php endif; ?>
+    </p>
+
+    <nav class="account-jump" aria-label="Account sections">
+        <a href="#profile">Profile</a> <a href="#sizes">Sizes</a> <a href="#email">Email</a> <a href="#push-notifications">Push notifications</a> <a href="#email-notifications">Email notifications</a> <a href="saved">Saved listings and searches</a> <a href="#password">Password</a> <a href="#two-factor">Two-factor sign-in</a> <a href="#delete">Delete account</a>
+    </nav>
+
+    <form method="post" class="admin-panel" id="profile" enctype="multipart/form-data" novalidate>
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="profile">
+        <h2>Profile</h2>
+        <p class="hint">This is what other members see. Your username (@<?= e($user['username']) ?>) can't be changed.</p>
+
+        <label for="display_name">Display name</label>
+        <input id="display_name" name="display_name" maxlength="50" value="<?= e($profile['display_name']) ?>" autocomplete="nickname" required>
+        <?= field_error($errors['profile'], 'display_name') ?>
+
+        <label for="pronouns">Pronouns <span class="hint">optional</span></label>
+        <input id="pronouns" name="pronouns" maxlength="30" value="<?= e($profile['pronouns']) ?>" placeholder="e.g. she/her, they/them">
+
+        <label for="area">Your general area <span class="hint">optional, e.g. a town or neighbourhood, never your address</span></label>
+        <input id="area" name="area" maxlength="100" value="<?= e($profile['area']) ?>">
+
+        <label for="profile_text">About you <span class="hint">optional, up to 500 characters; don't add private contact details or an exact address</span></label>
+        <textarea id="profile_text" name="profile_text" rows="4" maxlength="500"><?= e($profile['profile_text']) ?></textarea>
+
+        <label for="profile_photo">Profile photo <span class="hint">JPEG, PNG, WebP or GIF; JPEG/PNG/WebP stills are resized to 1600px and compressed, GIFs and animations are preserved</span></label>
+        <?php if ($user['profile_photo']): ?>
+            <div class="profile-photo-preview">
+                <img src="profile-photo?id=<?= $uid ?>" alt="Your current profile photo">
+                <label class="check"><input type="checkbox" name="remove_profile_photo" value="1" <?= $removeProfilePhoto ? 'checked' : '' ?>> Remove this photo</label>
+            </div>
+        <?php endif; ?>
+        <input id="profile_photo" name="profile_photo" type="file" accept="image/jpeg,image/png,image/webp,image/gif">
+        <?= field_error($errors['profile'], 'profile_photo') ?>
+            <p class="hint">For privacy, avoid photos that reveal your address or contain embedded location data.</p>
+        <p class="hint">Your profile is visible to signed-in members only.</p>
+
+        <label class="check">
+            <input type="checkbox" name="profile_area_visible" value="1" <?= $profile['profile_area_visible'] ? 'checked' : '' ?>>
+            Show my general area on my profile
+        </label>
+        <p class="hint">This uses the town or neighbourhood above, never your precise location. It is hidden unless you opt in.</p>
+        <label class="check">
+            <input type="checkbox" name="show_last_seen" value="1" <?= $profile['show_last_seen'] ? 'checked' : '' ?>>
+            Show my last seen time to signed-in members
+        </label>
+
+        <fieldset id="sizes">
+            <legend>My sizes</legend>
+            <p class="hint">Private to you. Enter sizes separated by commas; “Might fit me” uses these to filter listing sizes.</p>
+            <label for="size_clothing">Clothing sizes</label>
+            <input id="size_clothing" name="size_clothing" maxlength="255" value="<?= e($profile['size_clothing']) ?>" placeholder="e.g. UK 14, M">
+            <label for="size_shoes">Footwear sizes</label>
+            <input id="size_shoes" name="size_shoes" maxlength="255" value="<?= e($profile['size_shoes']) ?>" placeholder="e.g. EU 42, UK 8">
+            <label for="size_gear">Gender-affirming gear sizes</label>
+            <input id="size_gear" name="size_gear" maxlength="255" value="<?= e($profile['size_gear']) ?>" placeholder="e.g. L, 38 inch">
+        </fieldset>
+
+        <button type="submit" class="button">Save profile</button>
+    </form>
+
+    <form method="post" class="admin-panel" id="email" novalidate>
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="email">
+        <h2>Email address</h2>
+        <p class="hint">
+            Currently <strong><?= e($user['email']) ?></strong>
+            <?= is_email_verified($user) ? '<span class="tag">confirmed</span>' : '<span class="tag">not confirmed</span>' ?>.
+            It's never shown to other members.
+        </p>
+
+        <label for="new_email">New email address</label>
+        <input id="new_email" name="email" type="email" maxlength="254" value="<?= e($newEmail) ?>" autocomplete="email">
+        <?= field_error($errors['email'], 'email') ?>
+
+        <label for="email_password">Current password</label>
+        <input id="email_password" name="current_password" type="password" autocomplete="current-password">
+        <?= field_error($errors['email'], 'current_password') ?>
+        <?php if (mail_enabled() && !is_admin($user)): ?>
+            <p class="hint">We'll send a link to the new address to confirm it.</p>
+        <?php endif; ?>
+
+        <button type="submit" class="button">Change email</button>
+    </form>
+
+    <section class="admin-panel" id="push-notifications">
+        <h2>Browser and mobile notifications</h2>
+        <p class="hint">Push is managed separately from email preferences and sent only to devices you enable. It can appear on your lock screen; private message text is never included.</p>
+        <p class="hint" id="push-status" role="status">
+            <?php if ($pushSetupError !== ''): ?>
+                <?= e($pushSetupError) ?>
+            <?php else: ?>
+                <?= $pushSubscriptionCount ?> <?= $pushSubscriptionCount === 1 ? 'device is' : 'devices are' ?> currently subscribed.
+            <?php endif; ?>
+        </p>
+        <div id="push-settings" data-public-key="<?= e($pushPublicKey) ?>" data-can-deliver="<?= $pushSetupError === '' && push_delivery_ready() ? '1' : '0' ?>" data-csrf="<?= e(csrf_token()) ?>">
+            <?php if (!push_delivery_ready()): ?><p class="hint">Push delivery is unavailable until the site administrator enables PHP URL streams.</p><?php endif; ?>
+            <button type="button" class="button" id="push-enable" <?= $pushSetupError !== '' || !push_delivery_ready() ? 'disabled' : '' ?>>Enable push on this device</button>
+            <button type="button" class="button ghost" id="push-disable" hidden>Turn off push on this device</button>
+        </div>
+            <p class="hint">On iPhone or iPad, add this site to your Home Screen and open it from there before enabling push. You can turn push off here or in your browser settings.</p>
+    </section>
+
+    <form method="post" class="admin-panel" id="discreet">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="discreet">
+        <h2>Discreet mode <span class="tag"><?= !empty($user['discreet_mode']) ? 'On' : 'Off' ?></span></h2>
+        <p class="hint">For if someone else might see your inbox or phone's lock screen.</p>
+        <label class="check">
+            <input type="checkbox" name="discreet_mode" value="1" <?= !empty($user['discreet_mode']) ? 'checked' : '' ?>>
+            <span><strong>Make emails and alerts plain and neutral</strong><br>
+            <span class="hint">Emails come from "<?= e(discreet_sender_name()) ?>" with a subject like "You have a new update" and just a link, with no site name, item details or names. Phone and browser alerts just say "<?= e(DISCREET_PUSH_TITLE) ?>".</span></span>
+        </label>
+        <div class="flash flash-info">
+            <strong>Good to know:</strong> links in emails still contain this site's web address, and your browser history will show pages you visit here.
+            Using a private or incognito window helps, as does the <a href="rules#safety">quick exit</a>.
+        </div>
+        <button type="submit" class="button">Save</button>
+    </form>
+
+    <form method="post" class="admin-panel" id="email-notifications">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="email_preferences">
+        <h2>Email notifications</h2>
+        <p class="hint">Choose which notification emails you want. They'll only be sent when email is set up and the site admin has enabled that notification.</p>
+        <?php foreach ([
+            'new_message' => 'Email me when I receive a new message',
+            'account_approved' => 'Email me when an admin approves my account',
+            'listing_submitted' => 'Email me when I submit a listing',
+            'listing_approved' => 'Email me when an admin approves my listing',
+            'search_digest' => 'Email me a weekly digest of saved-search matches and changes to saved listings',
+            'listing_availability' => 'Email me availability reminders for my listings',
+            'wanted' => 'Email me when someone offers something for my wanted posts, or a matching item is listed',
+        ] as $type => $label): $key = 'email_notify_' . $type; ?>
+            <label class="check">
+                <input type="checkbox" name="<?= e($key) ?>" value="1" <?= !empty($user[$key]) ? 'checked' : '' ?>>
+                <span><?= e($label) ?><?= $type === 'listing_submitted' ? '<br><span class="hint">If your listing needs review, the email will say it is pending.</span>' : '' ?></span>
+            </label>
+        <?php endforeach; ?>
+        <button type="submit" class="button">Save email preferences</button>
+    </form>
+
+    <form method="post" class="admin-panel" id="password" novalidate>
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="password">
+        <h2>Password</h2>
+
+        <label for="pw_current">Current password</label>
+        <input id="pw_current" name="current_password" type="password" autocomplete="current-password">
+        <?= field_error($errors['password'], 'current_password') ?>
+
+        <label for="new_password">New password <span class="hint">at least 10 characters</span></label>
+        <input id="new_password" name="new_password" type="password" autocomplete="new-password">
+        <?= field_error($errors['password'], 'new_password') ?>
+
+        <label for="new_password_confirm">Confirm new password</label>
+        <input id="new_password_confirm" name="new_password_confirm" type="password" autocomplete="new-password">
+        <?= field_error($errors['password'], 'new_password_confirm') ?>
+
+        <button type="submit" class="button">Change password</button>
+    </form>
+
+    <?php
+    $twofaOn = has_two_factor($user);
+    $passkeys = user_passkeys($uid);
+    $codesLeft = recovery_codes_left($uid);
+    $showCodes = $_SESSION['show_recovery_codes'] ?? null;
+    unset($_SESSION['show_recovery_codes']);
+    /** A password box for confirming a two-factor change, with its error if this was the form that failed. */
+    $confirmPassword = function (string $for) use ($errors): string {
+        $err = ($errors['twofa']['for'] ?? '') === $for ? field_error($errors['twofa'], 'current_password') : '';
+        return '<label class="sr-only" for="pw-' . e($for) . '">Current password</label>'
+            . '<input id="pw-' . e($for) . '" name="current_password" type="password" autocomplete="current-password" placeholder="Current password" required>' . $err;
+    };
+    ?>
+    <section class="admin-panel" id="two-factor">
+        <h2>Two-factor sign-in <span class="tag"><?= $twofaOn ? 'On' : 'Off' ?></span></h2>
+        <p class="hint">Add a second step after your password, so nobody can get in with your password alone. Use an authenticator app, a passkey, or both.</p>
+
+        <?php if ($showCodes): ?>
+            <div class="recovery-codes" role="alert">
+                <h3>Save your recovery codes</h3>
+                <p>If you lose your phone or passkey, each of these lets you sign in <strong>once</strong>. Keep them somewhere safe, such as a password manager or printed out. <strong>They won't be shown again.</strong></p>
+                <ul class="code-list">
+                    <?php foreach ($showCodes as $c): ?><li><code><?= e($c) ?></code></li><?php endforeach; ?>
+                </ul>
+            </div>
+        <?php endif; ?>
+
+        <h3>Authenticator app</h3>
+        <?php if (!empty($user['totp_secret'])): ?>
+            <p>Set up. You'll be asked for a 6-digit code when you log in.</p>
+            <form method="post" class="inline-confirm" action="account#two-factor">
+                <?= csrf_field() ?>
+                <input type="hidden" name="action" value="remove_totp">
+                <?= $confirmPassword('remove_totp') ?>
+                <button type="submit" class="button small danger">Remove app</button>
+            </form>
+        <?php else: ?>
+            <p>Use an app such as Google Authenticator or Microsoft Authenticator to get a code each time you log in.</p>
+            <p><a class="button small" href="two-factor-setup">Set up an authenticator app</a></p>
+        <?php endif; ?>
+
+        <h3>Passkeys</h3>
+        <p class="hint">Sign in with your fingerprint, face or device PIN, using Face ID, Touch ID, Windows Hello, Android or a security key. A passkey also lets you sign in without your password.</p>
+        <?php if ($passkeys): ?>
+            <ul class="passkey-list">
+                <?php foreach ($passkeys as $pk): ?>
+                    <li>
+                        <div><?= passkey_icon() ?> <strong><?= e($pk['name']) ?></strong>
+                            <span class="meta">added <?= e(nice_date($pk['created_at'])) ?><?= $pk['last_used_at'] ? ', last used ' . e(nice_date($pk['last_used_at'])) : ', not used yet' ?></span></div>
+                        <form method="post" class="inline-confirm" action="account#two-factor">
+                            <?= csrf_field() ?>
+                            <input type="hidden" name="action" value="remove_passkey">
+                            <input type="hidden" name="passkey_id" value="<?= (int) $pk['id'] ?>">
+                            <?= $confirmPassword('remove_passkey' . (int) $pk['id']) ?>
+                            <button type="submit" class="button small danger">Remove</button>
+                        </form>
+                    </li>
+                <?php endforeach; ?>
+            </ul>
+        <?php endif; ?>
+        <?php if (passkeys_available()): ?>
+            <div class="passkey-add" id="passkey-add" data-csrf="<?= e(csrf_token()) ?>" hidden>
+                <label for="passkey-name">Name this passkey <span class="hint">so you can tell them apart, e.g. "My phone"</span></label>
+                <div class="code-form">
+                    <input id="passkey-name" maxlength="60" placeholder="My phone">
+                    <button type="button" class="button small" id="passkey-add-go"><?= passkey_icon() ?> Add a passkey</button>
+                </div>
+                <p class="field-error" id="passkey-add-error" role="alert" hidden></p>
+            </div>
+            <p class="hint" id="passkey-unsupported" hidden>This browser doesn't support passkeys.</p>
+        <?php else: ?>
+            <p class="hint">Passkeys need the site to be on HTTPS.</p>
+        <?php endif; ?>
+
+        <?php if ($twofaOn): ?>
+            <h3>Recovery codes</h3>
+            <p><?= $codesLeft ?> of <?= RECOVERY_CODE_COUNT ?> unused.<?= $codesLeft <= 3 ? ' <strong>Make new ones soon.</strong>' : '' ?></p>
+            <form method="post" class="inline-confirm" action="account#two-factor">
+                <?= csrf_field() ?>
+                <input type="hidden" name="action" value="new_codes">
+                <?= $confirmPassword('new_codes') ?>
+                <button type="submit" class="button small ghost">Make new recovery codes</button>
+            </form>
+        <?php endif; ?>
+    </section>
+
+    <form method="post" action="download-data" class="admin-panel" id="download">
+        <?= csrf_field() ?>
+        <h2>Download my data</h2>
+        <p>Get a copy of everything we hold about you: your account and preferences, listings and photos, wanted posts, messages, meet-up plans, saved searches and more. It comes as a ZIP file you can open on any computer.</p>
+        <p class="hint">Other members appear by display name only. Security details like your password are never included.</p>
+        <div class="inline-confirm">
+            <label class="sr-only" for="download_password">Current password</label>
+            <input id="download_password" name="current_password" type="password" autocomplete="current-password" placeholder="Current password" required>
+            <button type="submit" class="button small">Download my data</button>
+        </div>
+    </form>
+
+    <form method="post" class="admin-panel danger-zone" id="delete" novalidate
+          data-confirm="Delete your account for good? This can't be undone.">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="delete">
+        <h2>Delete your account</h2>
+        <p>This permanently deletes your account, <strong>all your listings and photos</strong>, and <strong>all your messages</strong>. It can't be undone.</p>
+        <?php if ($isLastAdmin): ?>
+            <p class="field-error">You're the only admin. Make someone else an admin in the Members tab before deleting your account.</p>
+        <?php else: ?>
+            <label for="confirm_username">Type your username (<?= e($user['username']) ?>) to confirm</label>
+            <input id="confirm_username" name="confirm_username" maxlength="30" autocomplete="off">
+            <?= field_error($errors['delete'], 'confirm_username') ?>
+
+            <label for="delete_password">Current password</label>
+            <input id="delete_password" name="current_password" type="password" autocomplete="current-password">
+            <?= field_error($errors['delete'], 'current_password') ?>
+
+            <button type="submit" class="button danger">Delete my account</button>
+        <?php endif; ?>
+    </form>
+</section>
+<?php render_footer();

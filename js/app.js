@@ -1,0 +1,809 @@
+// Progressive enhancement only: every rule is also enforced on the server.
+(function () {
+  'use strict';
+
+  // Quick exit: blank the page and replace it in the history with a neutral site,
+  // so pressing Back doesn't come back here. Esc twice in a row does the same.
+  var exitLink = document.getElementById('quick-exit');
+  if (exitLink) {
+    var quickExit = function () {
+      var url = exitLink.href;
+      document.title = 'Weather';
+      document.body.style.display = 'none';
+      window.location.replace(url);
+    };
+    exitLink.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      quickExit();
+    });
+    var lastEsc = 0;
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key !== 'Escape') return;
+      var panel = document.getElementById('a11y-panel');
+      if (panel && !panel.hidden) return; // Esc closes the accessibility panel first
+      var now = Date.now();
+      if (now - lastEsc < 1000) {
+        quickExit();
+      }
+      lastEsc = now;
+    });
+  }
+
+  // Accessibility options: classes on <html>, remembered in a cookie.
+  var a11yToggle = document.getElementById('a11y-toggle');
+  var a11yPanel = document.getElementById('a11y-panel');
+  if (a11yToggle && a11yPanel) {
+    var html = document.documentElement;
+    var options = ['text-lg', 'text-xl', 'contrast', 'readable', 'links', 'spacing', 'motion'];
+    var save = function () {
+      var on = [];
+      var size = a11yPanel.querySelector('input[name="a11y-size"]:checked');
+      if (size && size.value) on.push(size.value);
+      a11yPanel.querySelectorAll('input[type="checkbox"]').forEach(function (box) {
+        if (box.checked) on.push(box.value);
+      });
+      options.forEach(function (o) { html.classList.toggle('a11y-' + o, on.indexOf(o) !== -1); });
+      document.cookie = 'a11y=' + on.join(',') + '; path=/; max-age=31536000; SameSite=Lax';
+    };
+    var openPanel = function () {
+      a11yPanel.hidden = false;
+      a11yToggle.setAttribute('aria-expanded', 'true');
+      var first = a11yPanel.querySelector('input:checked') || a11yPanel.querySelector('input');
+      if (first) first.focus();
+    };
+    var closePanel = function () {
+      a11yPanel.hidden = true;
+      a11yToggle.setAttribute('aria-expanded', 'false');
+      a11yToggle.focus();
+    };
+    a11yToggle.addEventListener('click', function () {
+      if (a11yPanel.hidden) openPanel(); else closePanel();
+    });
+    document.getElementById('a11y-close').addEventListener('click', closePanel);
+    a11yPanel.addEventListener('change', save);
+    document.getElementById('a11y-reset').addEventListener('click', function () {
+      a11yPanel.querySelectorAll('input[type="checkbox"]').forEach(function (box) { box.checked = false; });
+      var def = a11yPanel.querySelector('input[name="a11y-size"][value=""]');
+      if (def) def.checked = true;
+      save();
+    });
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && !a11yPanel.hidden) closePanel();
+    });
+    document.addEventListener('click', function (ev) {
+      if (!a11yPanel.hidden && !a11yPanel.contains(ev.target) && !a11yToggle.contains(ev.target)) closePanel();
+    });
+    a11yToggle.hidden = false;
+  }
+
+  // Appearance toggle cycles through light, dark, and high-contrast modes.
+  var themeToggle = document.getElementById('theme-toggle');
+  if (themeToggle) {
+    var root = document.documentElement;
+    var systemDark = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+    var current = function () {
+      return root.getAttribute('data-theme') || (systemDark && systemDark.matches ? 'dark' : 'light');
+    };
+    var label = function () {
+      var contrast = root.classList.contains('a11y-contrast');
+      var mode = contrast ? 'contrast' : current();
+      var labels = {
+        light: ['\u2600 Light Mode', 'Switch to Dark Mode'],
+        dark: ['\u263E Dark Mode', 'Switch to High Contrast Mode'],
+        contrast: ['\u25D0 High Contrast Mode', 'Switch to Light Mode']
+      };
+      themeToggle.textContent = labels[mode][0];
+      themeToggle.setAttribute('aria-label', labels[mode][1]);
+    };
+    themeToggle.addEventListener('click', function () {
+      var contrastOption = a11yPanel && a11yPanel.querySelector('input[name="a11y-contrast"]');
+      if (root.classList.contains('a11y-contrast')) {
+        root.setAttribute('data-theme', 'light');
+        document.cookie = 'theme=light; path=/; max-age=31536000; SameSite=Lax';
+        if (contrastOption) {
+          contrastOption.checked = false;
+          contrastOption.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      } else if (current() === 'dark') {
+        if (contrastOption) {
+          contrastOption.checked = true;
+          contrastOption.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      } else {
+        root.setAttribute('data-theme', 'dark');
+        document.cookie = 'theme=dark; path=/; max-age=31536000; SameSite=Lax';
+      }
+      label();
+    });
+    if (a11yPanel) a11yPanel.addEventListener('change', label);
+    if (systemDark && systemDark.addEventListener) systemDark.addEventListener('change', label);
+    themeToggle.hidden = false;
+    label();
+  }
+
+  // Keep the open inbox or conversation current without reloading the page.
+  var messageThread = document.getElementById('message-thread');
+  var messageInbox = document.getElementById('message-inbox');
+  if (messageThread || messageInbox) {
+    var pollStatus = document.getElementById('message-poll-status');
+    var csrf = messageThread ? messageThread.dataset.csrf : messageInbox.dataset.csrf;
+    var updateUnreadBadge = function (count) {
+      var link = document.querySelector('.main-nav a[href="messages"]');
+      if (!link) return;
+      var badge = link.querySelector('.badge');
+      if (count > 0) {
+        if (!badge) {
+          badge = document.createElement('span');
+          badge.className = 'badge';
+          link.appendChild(badge);
+        }
+        badge.textContent = String(count);
+      } else if (badge) {
+        badge.remove();
+      }
+    };
+    var updateItemStatus = function (item) {
+      var notice = document.getElementById('thread-item-status');
+      var tag = document.getElementById('thread-item-status-tag');
+      if (!notice || !tag || !item) return;
+      var labels = {
+        removed: ['removed', 'This item was removed. Your conversation and messages are still available.'],
+        done: ['sold', 'This item is no longer available because it was marked as sold. Your conversation remains available.'],
+        stale: ['needs confirmation', 'This item is hidden until its availability is confirmed. Your conversation remains available.'],
+        pending: ['under review', 'This item is waiting for review and is not currently available. Your conversation remains available.'],
+        rejected: ['unavailable', 'This item is no longer available. Your conversation remains available.']
+      };
+      var state = labels[item.status];
+      if (!state && item.reserved) state = ['reserved', 'This item is reserved right now. Your conversation remains available.'];
+      tag.hidden = !state;
+      tag.textContent = state ? state[0] : '';
+      notice.hidden = !state;
+      notice.textContent = state ? state[1] : '';
+    };
+    var makeHidden = function (form, name, value) {
+      var field = document.createElement('input');
+      field.type = 'hidden';
+      field.name = name;
+      field.value = String(value);
+      form.appendChild(field);
+    };
+    var makeButton = function (form, value, text, secondary) {
+      var button = document.createElement('button');
+      button.type = 'submit';
+      button.className = 'button small' + (secondary ? ' ghost' : '');
+      button.name = 'action';
+      button.value = value;
+      button.textContent = text;
+      form.appendChild(button);
+    };
+    var renderProposals = function (proposals) {
+      var panel = document.getElementById('meetup-proposals');
+      var list = document.getElementById('meetup-proposal-list');
+      if (!panel || !list) return;
+      var snapshot = proposals.map(function (item) {
+        return [item.id, item.status, item.proposer_completed ? 1 : 0, item.recipient_completed ? 1 : 0,
+          item.feedback_given ? 1 : 0, item.can_give_feedback ? 1 : 0].join(':');
+      }).join('|');
+      if (panel.dataset.proposalSnapshot === snapshot) return;
+      while (list.firstChild) list.removeChild(list.firstChild);
+      if (!proposals.length) {
+        var empty = document.createElement('p');
+        empty.className = 'empty';
+        empty.textContent = 'No meet-up proposals yet.';
+        list.appendChild(empty);
+      }
+      proposals.forEach(function (item) {
+        var card = document.createElement('article');
+        card.className = 'meetup-proposal';
+        var summary = document.createElement('p');
+        var proposer = document.createElement('strong');
+        proposer.textContent = item.proposer_name;
+        var status = document.createElement('span');
+        status.className = 'tag';
+        status.textContent = item.status.charAt(0).toUpperCase() + item.status.slice(1);
+        summary.appendChild(proposer);
+        summary.appendChild(document.createTextNode(' proposed ' + item.starts_at + ' at '));
+        var location = document.createElement('strong');
+        location.textContent = item.location;
+        summary.appendChild(location);
+        summary.appendChild(document.createTextNode(' '));
+        summary.appendChild(status);
+        card.appendChild(summary);
+        if (item.meetup_name) {
+          var official = document.createElement('p');
+          official.className = 'meta';
+          official.textContent = 'Official site event: ' + item.meetup_name;
+          card.appendChild(official);
+        }
+        if (item.note) {
+          var note = document.createElement('p');
+          note.textContent = item.note;
+          card.appendChild(note);
+        }
+        if (item.status === 'pending' || item.status === 'accepted') {
+          var userId = Number(panel.dataset.userId);
+          var ownCompletion = item.proposer_id === userId ? item.proposer_completed : item.recipient_completed;
+          var actions = [];
+          if (panel.dataset.blocked !== '1') {
+            if (item.status === 'pending' && item.recipient_id === userId) {
+              actions.push(['accept', 'Accept', false], ['decline', 'Decline', true]);
+            } else if (item.status === 'accepted' && !ownCompletion) {
+              actions.push(['complete', 'Confirm exchange complete', false]);
+            }
+          }
+          if (item.status === 'pending' || (item.status === 'accepted' && !(item.proposer_completed && item.recipient_completed))) {
+            actions.push(['cancel', 'Cancel plan', true]);
+          }
+          actions.forEach(function (action) {
+            var form = document.createElement('form');
+            form.method = 'post';
+            form.action = 'meetup-proposal';
+            form.className = 'inline';
+            makeHidden(form, 'csrf', panel.dataset.csrf);
+            makeHidden(form, 'listing_id', panel.dataset.listingId);
+            makeHidden(form, 'with_id', panel.dataset.withId);
+            makeHidden(form, 'proposal_id', item.id);
+            makeButton(form, action[0], action[1], action[2]);
+            card.appendChild(form);
+          });
+          if (item.status === 'accepted' && ownCompletion) {
+            var confirmed = document.createElement('p');
+            confirmed.className = 'meta';
+            confirmed.textContent = 'You confirmed this exchange complete.';
+            card.appendChild(confirmed);
+          }
+          if (panel.dataset.blocked !== '1' && item.status === 'accepted' && !(item.proposer_completed && item.recipient_completed) && !ownCompletion) {
+            var waiting = document.createElement('p');
+            waiting.className = 'meta';
+            waiting.textContent = 'Both members must confirm before the exchange is marked complete.';
+            card.appendChild(waiting);
+          }
+        }
+        // "This swap went well" (positive-only, no ratings).
+        if (panel.dataset.blocked !== '1' && item.can_give_feedback) {
+          var feedbackForm = document.createElement('form');
+          feedbackForm.method = 'post';
+          feedbackForm.action = 'meetup-proposal';
+          feedbackForm.className = 'inline went-well';
+          makeHidden(feedbackForm, 'csrf', panel.dataset.csrf);
+          makeHidden(feedbackForm, 'listing_id', panel.dataset.listingId);
+          makeHidden(feedbackForm, 'with_id', panel.dataset.withId);
+          makeHidden(feedbackForm, 'proposal_id', item.id);
+          makeButton(feedbackForm, 'went_well', '\u2713 This swap went well', true);
+          card.appendChild(feedbackForm);
+          var feedbackHint = document.createElement('p');
+          feedbackHint.className = 'meta';
+          feedbackHint.textContent = 'Optional. Their profile only shows a count of good swaps. There are no ratings or reviews.';
+          card.appendChild(feedbackHint);
+        } else if (item.feedback_given) {
+          var given = document.createElement('p');
+          given.className = 'meta';
+          given.textContent = '\u2713 You said this swap went well.';
+          card.appendChild(given);
+        }
+        list.appendChild(card);
+      });
+      panel.dataset.proposalSnapshot = snapshot;
+    };
+    var listingStatusSuffix = function (item) {
+      if (item.status === 'removed') return ' (removed)';
+      if (item.status === 'done') return ' (sold)';
+      if (item.status === 'stale') return ' (needs confirmation)';
+      if (item.status === 'pending' || item.status === 'rejected') return ' (unavailable)';
+      return item.reserved ? ' (reserved)' : '';
+    };
+    var renderInbox = function (data) {
+      var snapshot = data.threads.map(function (item) {
+        return [item.listing_id, item.other_id, item.last_id, item.unread, item.status, item.reserved ? 1 : 0].join(':');
+      }).join('|');
+      if (messageInbox.dataset.snapshot === snapshot) return;
+      while (messageInbox.firstChild) messageInbox.removeChild(messageInbox.firstChild);
+      data.threads.forEach(function (item) {
+        var row = document.createElement('li');
+        row.className = item.unread ? 'unread' : '';
+        var link = document.createElement('a');
+        link.href = 'messages?listing=' + item.listing_id + '&with=' + item.other_id;
+        var who = document.createElement('span');
+        who.className = 'who';
+        who.textContent = item.display_name;
+        if (item.unread) {
+          var badge = document.createElement('span');
+          badge.className = 'badge';
+          badge.textContent = String(item.unread);
+          who.appendChild(document.createTextNode(' '));
+          who.appendChild(badge);
+        }
+        var about = document.createElement('span');
+        about.className = 'about';
+        about.textContent = item.title + listingStatusSuffix(item);
+        var preview = document.createElement('span');
+        preview.className = 'preview';
+        preview.textContent = item.preview;
+        var when = document.createElement('span');
+        when.className = 'when';
+        when.textContent = item.created_at;
+        link.appendChild(who);
+        link.appendChild(about);
+        link.appendChild(preview);
+        link.appendChild(when);
+        row.appendChild(link);
+        if (item.user_id === Number(messageInbox.dataset.userId) && (item.status === 'active' || item.status === 'stale')) {
+          var form = document.createElement('form');
+          form.method = 'post';
+          form.action = 'listing-action';
+          form.className = 'owner-actions inbox-listing-actions';
+          makeHidden(form, 'csrf', csrf);
+          makeHidden(form, 'id', item.listing_id);
+          makeHidden(form, 'with', item.other_id);
+          if (item.status === 'stale') {
+            makeButton(form, 'confirm_available', 'Confirm available', false);
+          } else if (item.reserved) {
+            makeButton(form, 'unreserve', 'Mark as available', true);
+          } else {
+            makeButton(form, 'reserve', 'Mark as reserved', true);
+          }
+          makeButton(form, 'done', 'Mark as sold', false);
+          row.appendChild(form);
+        }
+        messageInbox.appendChild(row);
+      });
+      messageInbox.hidden = data.threads.length === 0;
+      messageInbox.dataset.snapshot = snapshot;
+      var empty = document.getElementById('messages-empty');
+      if (empty) empty.hidden = data.threads.length !== 0;
+    };
+    var renderMessages = function (data) {
+      if (!data.messages.length) return;
+      var nearBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 120;
+      var placeholder = messageThread.querySelector('.empty');
+      if (placeholder) placeholder.remove();
+      data.messages.forEach(function (message) {
+        var previous = messageThread.querySelector('#latest');
+        if (previous) previous.removeAttribute('id');
+        var row = document.createElement('li');
+        row.className = 'bubble' + (message.sender_id === Number(messageThread.dataset.userId) ? ' mine' : ' theirs');
+        row.id = 'latest';
+        row.dataset.messageId = String(message.id);
+        var body = document.createElement('div');
+        body.className = 'bubble-body';
+        body.textContent = message.body;
+        var meta = document.createElement('div');
+        meta.className = 'bubble-meta';
+        meta.textContent = (message.sender_id === Number(messageThread.dataset.userId) ? 'You' : messageThread.dataset.otherName) + ' · ' + message.time;
+        row.appendChild(body);
+        row.appendChild(meta);
+        messageThread.appendChild(row);
+        messageThread.dataset.lastId = String(message.id);
+      });
+      if (nearBottom) {
+        var latest = messageThread.querySelector('#latest');
+        if (latest) latest.scrollIntoView({ block: 'end', behavior: 'smooth' });
+      }
+    };
+    var polling = false;
+    var pollMessages = function () {
+      if (polling || document.hidden) return;
+      polling = true;
+      var payload = new URLSearchParams({ csrf: csrf });
+      if (messageThread) {
+        payload.set('listing', messageThread.dataset.listingId);
+        payload.set('with', messageThread.dataset.withId);
+        payload.set('after', messageThread.dataset.lastId);
+      }
+      fetch('messages-poll', {
+        method: 'POST',
+        headers: { 'Accept': 'application/json' },
+        body: payload,
+        cache: 'no-store',
+        credentials: 'same-origin'
+      }).then(function (response) {
+        return response.json().then(function (data) {
+          if (!response.ok) throw new Error(data.error || 'Could not check for new messages.');
+          return data;
+        });
+      }).then(function (data) {
+        if (messageThread) {
+          renderMessages(data);
+          updateItemStatus(data.item_status);
+        }
+        if (messageThread) renderProposals(data.proposals || []);
+        if (messageInbox) renderInbox(data);
+        updateUnreadBadge(data.unread_count);
+        if (pollStatus) pollStatus.hidden = true;
+      }).catch(function () {
+        if (pollStatus) {
+          pollStatus.textContent = 'Could not check for new messages. Will try again in 30 seconds.';
+          pollStatus.hidden = false;
+        }
+      }).then(function () {
+        polling = false;
+      });
+    };
+    window.setInterval(pollMessages, 30000);
+  }
+
+  // ---------- Passkeys (WebAuthn) ----------
+  var b64urlToBuf = function (s) {
+    s = s.replace(/-/g, '+').replace(/_/g, '/');
+    while (s.length % 4) s += '=';
+    var bin = atob(s), bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes.buffer;
+  };
+  var bufToB64url = function (buf) {
+    var bytes = new Uint8Array(buf), s = '';
+    for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+    return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  };
+  var passkeyApi = function (action, csrf, extra) {
+    var fields = { action: action, csrf: csrf };
+    for (var k in (extra || {})) fields[k] = extra[k];
+    return fetch('passkey', {
+      method: 'POST', body: new URLSearchParams(fields), credentials: 'same-origin',
+      headers: { 'Accept': 'application/json' }
+    }).then(function (res) {
+      return res.json().catch(function () { return { error: 'Something went wrong. Please try again.' }; })
+        .then(function (data) {
+          if (!res.ok || data.error) {
+            var err = new Error(data.error || 'Something went wrong. Please try again.');
+            err.redirect = data.redirect;
+            throw err;
+          }
+          return data;
+        });
+    });
+  };
+  var passkeyMessage = function (err) {
+    if (err && err.name === 'NotAllowedError') return 'The passkey request was cancelled or timed out. Please try again.';
+    if (err && err.name === 'InvalidStateError') return 'This device already has a passkey for your account.';
+    if (err && err.name === 'SecurityError') return 'Passkeys can\'t be used on this address. An admin should check the site address setting.';
+    return (err && err.message) || 'Something went wrong. Please try again.';
+  };
+  var credIds = function (list) {
+    (list || []).forEach(function (c) { c.id = b64urlToBuf(c.id); });
+  };
+  var hasPasskeys = !!(window.PublicKeyCredential && navigator.credentials);
+  // Go to a page, reloading even when only the #part differs from the current address
+  // (browsers otherwise just scroll, so the page and its messages wouldn't refresh).
+  var goTo = function (url) {
+    var target = new URL(url, window.location.href);
+    if (target.pathname === window.location.pathname && target.search === window.location.search) {
+      window.location.hash = target.hash;
+      window.location.reload();
+    } else {
+      window.location.href = target.href;
+    }
+  };
+
+  // Signing in with a passkey (login page) or using one as the second step.
+  var signin = document.getElementById('passkey-signin');
+  if (signin && hasPasskeys) {
+    var mode = signin.getAttribute('data-mode');
+    var csrf = signin.getAttribute('data-csrf');
+    var goBtn = document.getElementById('passkey-go');
+    var errBox = document.getElementById('passkey-error');
+    signin.hidden = false;
+    goBtn.addEventListener('click', function () {
+      errBox.hidden = true;
+      goBtn.disabled = true;
+      passkeyApi(mode + '-options', csrf).then(function (opts) {
+        opts.challenge = b64urlToBuf(opts.challenge);
+        credIds(opts.allowCredentials);
+        return navigator.credentials.get({ publicKey: opts });
+      }).then(function (cred) {
+        var r = cred.response;
+        return passkeyApi(mode, csrf, {
+          next: signin.getAttribute('data-next') || '',
+          credential: JSON.stringify({
+            id: cred.id,
+            clientDataJSON: bufToB64url(r.clientDataJSON),
+            authenticatorData: bufToB64url(r.authenticatorData),
+            signature: bufToB64url(r.signature),
+            userHandle: r.userHandle ? bufToB64url(r.userHandle) : ''
+          })
+        });
+      }).then(function (data) {
+        goTo(data.redirect);
+      }).catch(function (err) {
+        if (err && err.redirect) { goTo(err.redirect); return; }
+        errBox.textContent = passkeyMessage(err);
+        errBox.hidden = false;
+        goBtn.disabled = false;
+      });
+    });
+  }
+
+  // Adding a passkey on the account page.
+  var addBox = document.getElementById('passkey-add');
+  if (addBox) {
+    if (!hasPasskeys) {
+      var unsupported = document.getElementById('passkey-unsupported');
+      if (unsupported) unsupported.hidden = false;
+    } else {
+      var addCsrf = addBox.getAttribute('data-csrf');
+      var addBtn = document.getElementById('passkey-add-go');
+      var addErr = document.getElementById('passkey-add-error');
+      var nameInput = document.getElementById('passkey-name');
+      addBox.hidden = false;
+      addBtn.addEventListener('click', function () {
+        addErr.hidden = true;
+        addBtn.disabled = true;
+        passkeyApi('register-options', addCsrf).then(function (opts) {
+          opts.challenge = b64urlToBuf(opts.challenge);
+          opts.user.id = b64urlToBuf(opts.user.id);
+          credIds(opts.excludeCredentials);
+          return navigator.credentials.create({ publicKey: opts });
+        }).then(function (cred) {
+          var r = cred.response;
+          return passkeyApi('register', addCsrf, {
+            name: nameInput.value,
+            credential: JSON.stringify({
+              id: cred.id,
+              clientDataJSON: bufToB64url(r.clientDataJSON),
+              attestationObject: bufToB64url(r.attestationObject),
+              transports: r.getTransports ? r.getTransports() : []
+            })
+          });
+        }).then(function (data) {
+          window.location.hash = new URL(data.redirect, window.location.href).hash;
+          window.location.reload();
+        }).catch(function (err) {
+          addErr.textContent = passkeyMessage(err);
+          addErr.hidden = false;
+          addBtn.disabled = false;
+        });
+      });
+    }
+  }
+
+  // Confirmation for destructive forms.
+  document.querySelectorAll('form[data-confirm]').forEach(function (form) {
+    form.addEventListener('submit', function (ev) {
+      if (!window.confirm(form.getAttribute('data-confirm'))) ev.preventDefault();
+    });
+  });
+
+  // Admin events form: show only the schedule fields that apply.
+  var meetupForm = document.getElementById('meetup-form');
+  if (meetupForm) {
+    var syncSchedule = function () {
+      var picked = meetupForm.querySelector('input[name="kind"]:checked');
+      var isEvent = !picked || picked.value === 'event';
+      var rule = document.getElementById('m-repeat-rule').value;
+      document.getElementById('meetup-schedule').hidden = !isEvent;
+      document.getElementById('schedule-once').hidden = rule !== 'none';
+      document.getElementById('schedule-repeat').hidden = rule === 'none';
+      document.getElementById('m-week-field').hidden = rule !== 'monthly';
+    };
+    meetupForm.addEventListener('change', syncSchedule);
+    syncSchedule();
+  }
+
+  // Listing page gallery: clicking a thumbnail shows it as the main photo.
+  var main = document.getElementById('gallery-main');
+  if (main) {
+    document.querySelectorAll('.thumbs .thumb').forEach(function (thumb) {
+      thumb.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        main.src = thumb.href;
+        main.alt = thumb.getAttribute('data-alt');
+        document.getElementById('gallery-link').href = thumb.href;
+        document.querySelectorAll('.thumbs .thumb').forEach(function (t) { t.classList.remove('is-current'); });
+        thumb.classList.add('is-current');
+      });
+    });
+  }
+
+  // Listing form: warn before submitting more photos than allowed.
+  var photoInput = document.getElementById('photos');
+  if (photoInput) {
+    photoInput.addEventListener('change', function () {
+      var max = parseInt(photoInput.getAttribute('data-max'), 10);
+      var n = photoInput.files.length;
+      var note = document.getElementById('photos-note');
+      if (n > max) {
+        note.textContent = 'You\'ve picked ' + n + ' photos, but only ' + Math.max(max, 0) + ' more can be added. Remove some or pick fewer.';
+        note.className = 'field-error';
+      } else {
+        note.textContent = n ? n + (n === 1 ? ' photo' : ' photos') + ' selected.' : '';
+        note.className = 'hint';
+      }
+    });
+  }
+
+  // Browser and installed-mobile-app push notifications.
+  var pushBox = document.getElementById('push-settings');
+  if (pushBox) {
+    var pushStatus = document.getElementById('push-status');
+    var pushEnable = document.getElementById('push-enable');
+    var pushDisable = document.getElementById('push-disable');
+    var pushCsrf = pushBox.getAttribute('data-csrf');
+    var publicKey = pushBox.getAttribute('data-public-key');
+    var pushCanDeliver = pushBox.getAttribute('data-can-deliver') === '1' && !!publicKey;
+    var iosDevice = /iphone|ipad|ipod/i.test(navigator.userAgent);
+    var installed = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)
+      || navigator.standalone === true;
+    var setPushStatus = function (message) {
+      pushStatus.textContent = message;
+    };
+    var postPush = function (action, subscription) {
+      var fields = new URLSearchParams({ action: action, csrf: pushCsrf });
+      if (subscription) fields.set('subscription', JSON.stringify(subscription));
+      if (action === 'unsubscribe' && subscription) fields.set('endpoint', subscription.endpoint);
+      return fetch('push-subscription', {
+        method: 'POST',
+        body: fields,
+        credentials: 'same-origin',
+        headers: { 'Accept': 'application/json' },
+        cache: 'no-store'
+      }).then(function (response) {
+        return response.json().catch(function () { return {}; }).then(function (data) {
+          if (!response.ok || data.error) throw new Error(data.error || 'Could not update push notifications.');
+          return data;
+        });
+      });
+    };
+    if (iosDevice && !installed) {
+      pushEnable.hidden = true;
+      setPushStatus('On iPhone or iPad, add this site to your Home Screen, open it there, then enable push.');
+    } else if (!window.isSecureContext || !('serviceWorker' in navigator)
+      || !('PushManager' in window) || !('Notification' in window)) {
+      pushEnable.hidden = true;
+      setPushStatus('This browser does not support push notifications here. Try a current browser over HTTPS.');
+    } else {
+      var pushRegistration = null;
+      navigator.serviceWorker.register('service-worker.js').then(function (registration) {
+        pushRegistration = registration;
+        return registration.pushManager.getSubscription();
+      }).then(function (subscription) {
+        if (subscription) {
+          return postPush('subscribe', subscription.toJSON()).then(function () {
+            pushEnable.hidden = true;
+            pushDisable.hidden = false;
+            setPushStatus(pushCanDeliver ? 'Push is enabled on this device.' : 'This device is subscribed, but push delivery is unavailable. Contact the site administrator or turn it off.');
+          }).catch(function () {
+            setPushStatus('A browser subscription exists but could not be synced. Use Enable push to retry.');
+          });
+        } else if (Notification.permission === 'denied') {
+          setPushStatus('Push permission is blocked in this browser. Change its notification settings to enable it.');
+        }
+      }).catch(function () {
+        setPushStatus('Could not set up push notifications. Please try again later.');
+      });
+      pushEnable.addEventListener('click', function () {
+        pushEnable.disabled = true;
+        setPushStatus('Setting up push notifications…');
+        var permission = Notification.permission === 'granted'
+          ? Promise.resolve('granted') : Notification.requestPermission();
+        permission.then(function (result) {
+          if (result !== 'granted') throw new Error('Allow notifications in your browser to enable push.');
+          return navigator.serviceWorker.register('service-worker.js');
+        }).then(function (registration) {
+          pushRegistration = registration;
+          return registration.pushManager.getSubscription().then(function (subscription) {
+            return subscription || registration.pushManager.subscribe({
+              userVisibleOnly: true,
+              applicationServerKey: b64urlToBuf(publicKey)
+            });
+          });
+        }).then(function (subscription) {
+          return postPush('subscribe', subscription.toJSON()).then(function () {
+            pushEnable.hidden = true;
+            pushDisable.hidden = false;
+            setPushStatus('Push is enabled on this device.');
+          });
+        }).catch(function (error) {
+          setPushStatus(error.message || 'Could not enable push notifications. Please try again.');
+        }).then(function () {
+          pushEnable.disabled = false;
+        });
+      });
+      pushDisable.addEventListener('click', function () {
+        pushDisable.disabled = true;
+        setPushStatus('Turning off push on this device…');
+        var getRegistration = pushRegistration
+          ? Promise.resolve(pushRegistration) : navigator.serviceWorker.ready;
+        getRegistration.then(function (registration) {
+          return registration.pushManager.getSubscription().then(function (subscription) {
+            if (!subscription) return null;
+            return postPush('unsubscribe', subscription.toJSON()).then(function () {
+              return subscription.unsubscribe();
+            });
+          });
+        }).then(function () {
+          pushDisable.hidden = true;
+          pushEnable.hidden = false;
+          setPushStatus('Push is turned off on this device.');
+        }).catch(function (error) {
+          setPushStatus(error.message || 'Could not turn off push notifications. Please try again.');
+        }).then(function () {
+          pushDisable.disabled = false;
+        });
+      });
+    }
+  }
+
+  var form = document.getElementById('listing-form');
+  if (!form) return;
+
+  var rules = JSON.parse(form.getAttribute('data-rules') || '{}');
+  var $ = function (id) { return document.getElementById(id); };
+  var category = $('category');
+  var condition = $('item_condition');
+  var detailFieldset = $('category-details');
+  var detailFields = form.querySelectorAll('.detail-field');
+
+  function kind() {
+    var checked = form.querySelector('input[name="kind"]:checked');
+    return checked ? checked.value : '';
+  }
+
+  function update() {
+    var r = rules[category.value] || {};
+    var service = !!r.service;
+    var k = service ? 'time' : kind();
+
+    $('hint-new-only').hidden = !r.new_only;
+    $('hint-washed').hidden = !r.washed;
+    $('hint-service').hidden = !service;
+
+    $('kind-field').hidden = service;
+    $('condition-field').hidden = service;
+    $('size-field').hidden = service;
+    $('washed-field').hidden = !r.washed;
+    $('price-field').hidden = k !== 'sell';
+    $('swap-field').hidden = !(k === 'swap' || k === 'time');
+    $('swap-label').textContent = service ? 'What would you like in return?' : 'What would you swap it for?';
+
+    var selected = category.value.split('/');
+    var hasDetails = false;
+    Array.prototype.forEach.call(detailFields, function (field) {
+      var applies = field.getAttribute('data-category') === selected[0];
+      var subcategories = field.getAttribute('data-subcategories');
+      if (subcategories) {
+        applies = applies && subcategories.split(',').indexOf(selected[1]) !== -1;
+      }
+      field.hidden = !applies;
+      hasDetails = hasDetails || applies;
+    });
+    detailFieldset.hidden = !hasDetails;
+
+    if (r.new_only) condition.value = 'new';
+    Array.prototype.forEach.call(condition.options, function (opt) {
+      opt.disabled = !!r.new_only && opt.value !== '' && opt.value !== 'new';
+    });
+  }
+
+  // Charity donation question: show the extra fields only when they apply,
+  // and show what the donation works out as.
+  var charityBox = $('charity-box');
+  if (charityBox) {
+    var syncCharity = function () {
+      var picked = charityBox.querySelector('input[name="charity_choice"]:checked');
+      var choice = picked ? picked.value : '';
+      var giving = choice !== '' && choice !== '0';
+      $('charity-details').hidden = !giving;
+      $('charity-other-field').hidden = choice !== 'other';
+
+      var pct = choice === 'other' ? parseInt($('charity_other').value, 10) : parseInt(choice, 10);
+      var price = parseFloat(($('price').value || '').replace(/[^0-9.]/g, ''));
+      var note = '';
+      if (giving && pct >= 1 && pct <= 100 && price > 0) {
+        var amount = Math.round(price * pct) / 100;
+        var cur = charityBox.getAttribute('data-currency') || '';
+        note = 'That\'s ' + cur + amount.toFixed(amount % 1 ? 2 : 0) + ' of the ' + cur + price.toFixed(price % 1 ? 2 : 0) + ' price.';
+      }
+      $('charity-amount').textContent = note;
+    };
+    charityBox.addEventListener('change', syncCharity);
+    $('charity_other').addEventListener('input', syncCharity);
+    $('price').addEventListener('input', syncCharity);
+    syncCharity();
+  }
+
+  category.addEventListener('change', update);
+  form.querySelectorAll('input[name="kind"]').forEach(function (el) {
+    el.addEventListener('change', update);
+  });
+  update();
+})();

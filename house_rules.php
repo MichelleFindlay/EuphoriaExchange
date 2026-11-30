@@ -1,0 +1,179 @@
+<?php
+declare(strict_types=1);
+
+function house_rules(): array
+{
+    $rules = [
+        'No swapping or selling of hormones or any prescription medication, because it\'s unsafe and illegal.',
+        'No needles or sharps.',
+        config('binders_gaffs_new_only')
+            ? 'Binders and gaffs must be new.'
+            : 'Binders and gaffs should be washed, with their condition described honestly.',
+        'Underwear and cosmetics should be new or sealed only.',
+    ];
+    return $rules;
+}
+
+function safety_tips(): array
+{
+    return [
+        'Meet somewhere public and busy: a café, library or community centre. Never share your home address until you\'re comfortable.',
+        'Tell a friend where you\'re going and who you\'re meeting.',
+        'Keep chatting here on the site rather than handing out your phone number straight away.',
+        'Check items before you hand over money or your swap. Cash or a bank transfer on the spot is simplest.',
+        'You never have to explain why you\'re after something. If anyone makes you feel unsafe, walk away.',
+        'Need to leave this site quickly? Use the red "Exit site" button on the right, or press Esc twice. It opens a weather page and replaces this one in your history, but earlier pages may still be there. Use a private or incognito window if someone else might check your browser.',
+    ];
+}
+
+/**
+ * Words that suggest a listing breaks the medication / sharps rules.
+ * Matched as whole words, case-insensitive.
+ */
+function banned_terms(): array
+{
+    return [
+        // Hormones and anti-androgens
+        'hormone', 'hormones', 'hrt', 'estradiol', 'oestradiol', 'estrogen', 'oestrogen', 'estrofem',
+        'progynova', 'evorel', 'sandrena', 'oestrogel', 'estrogel', 'progesterone', 'utrogestan',
+        'testosterone', 'testogel', 'tostran', 'testim', 'sustanon', 'nebido', 'androgel',
+        'spironolactone', 'spiro', 'cyproterone', 'androcur', 'bicalutamide', 'finasteride',
+        'dutasteride', 'gnrh', 'decapeptyl', 'triptorelin', 'leuprorelin', 'prostap', 'zoladex',
+        'puberty blockers',
+        // Medication generally
+        'prescription', 'prescribed', 'medication', 'meds',
+        // Needles and sharps
+        'needle', 'needles', 'syringe', 'syringes', 'sharps', 'lancet', 'lancets', 'injection',
+        'injections', 'injectable', 'vial', 'vials', 'ampoule', 'ampoules',
+    ];
+}
+
+/** Returns the banned terms found in the given text. */
+function find_banned_terms(string $text): array
+{
+    $found = [];
+    foreach (banned_terms() as $term) {
+        $pattern = '/(?<![\p{L}\p{N}])' . preg_quote($term, '/') . '(?![\p{L}\p{N}])/iu';
+        if (preg_match($pattern, $text)) {
+            $found[] = $term;
+        }
+    }
+    return $found;
+}
+
+/**
+ * Validates listing form input.
+ * Returns [array $data, array $errors]. $data is ready to save (minus photo).
+ */
+function validate_listing(array $in): array
+{
+    $errors = [];
+    $cats = enabled_categories();
+
+    $catSub = input($in, 'category', 100);
+    [$cat, $sub] = array_pad(explode('/', $catSub, 2), 2, '');
+    if (!isset($cats[$cat]['subs'][$sub])) {
+        $errors['category'] = 'Choose a category.';
+        $rules = ['new_only' => false, 'washed' => false, 'service' => false];
+    } else {
+        $rules = subcategory_rules($cat, $sub);
+    }
+
+    $title = input($in, 'title', 120);
+    $description = input($in, 'description', 5000);
+    $size = input($in, 'size', 60);
+    $area = input($in, 'area', 100);
+    $kind = input($in, 'kind', 10);
+    $condition = input($in, 'item_condition', 20);
+    $swapFor = input($in, 'swap_for', 300);
+    $priceRaw = input($in, 'price', 20);
+    $washed = !empty($in['washed']);
+    $detailValues = [];
+    $rawDetails = is_array($in['details'] ?? null) ? $in['details'] : [];
+    foreach (listing_detail_fields($cat, $sub) as $key => $field) {
+        $raw = $rawDetails[$key] ?? '';
+        if (!is_string($raw)) {
+            $errors['details_' . $key] = 'Enter this detail as text.';
+            continue;
+        }
+        $value = trim($raw);
+        $maxLength = (int) ($field['max'] ?? 160);
+        if (mb_strlen($value) > $maxLength) {
+            $errors['details_' . $key] = 'Keep this detail to ' . $maxLength . ' characters or fewer.';
+        } elseif ($value !== '') {
+            $detailValues[$key] = $value;
+        }
+    }
+
+    if (mb_strlen($title) < 3) {
+        $errors['title'] = 'Give your listing a title (at least 3 characters).';
+    }
+    if (mb_strlen($description) < 10) {
+        $errors['description'] = 'Add a short description (at least 10 characters).';
+    }
+    if ($area === '') {
+        $errors['area'] = 'Say roughly where you can meet, e.g. a town or neighbourhood.';
+    }
+
+    if ($rules['service']) {
+        $kind = 'time';
+        $condition = null;
+        $washed = false;
+    } else {
+        if (!isset(LISTING_KINDS[$kind]) || $kind === 'time') {
+            $errors['kind'] = 'Choose whether you\'re selling, swapping or giving it away.';
+        }
+        if (!isset(CONDITIONS[$condition])) {
+            $errors['item_condition'] = 'Choose the item\'s condition.';
+        } elseif ($rules['new_only'] && $condition !== 'new') {
+            $errors['item_condition'] = 'House rule: items in this category must be new, unworn or sealed.';
+        }
+        if ($rules['washed'] && !$washed) {
+            $errors['washed'] = 'House rule: binders and gaffs must be washed. Tick the box to confirm.';
+        }
+        if ($rules['washed'] && mb_strlen($description) < 30) {
+            $errors['description'] = 'House rule: describe the condition of binders and gaffs honestly (at least 30 characters), e.g. any stretching, pilling or marks.';
+        }
+        if (!$rules['washed']) {
+            $washed = false;
+        }
+    }
+
+    $price = null;
+    if ($kind === 'sell') {
+        $price = parse_money($priceRaw);
+        if ($price === null || $price <= 0) {
+            $errors['price'] = 'Enter a price, e.g. 5 or 7.50.';
+        }
+    }
+    if ($kind === 'free') {
+        $swapFor = '';
+    }
+
+    [$charityId, $charityPercent, $donationErrors] = validate_donation($in, $kind);
+    $errors += $donationErrors;
+
+    $banned = find_banned_terms($title . ' ' . $description . ' ' . $swapFor . ' ' . implode(' ', $detailValues));
+    if ($banned) {
+        $errors['rules'] = 'Listings can\'t include hormones, prescription medication, needles or sharps (flagged: '
+            . implode(', ', $banned) . '). If this was a false alarm, try rewording it.';
+    }
+
+    $data = [
+        'category'       => $cat,
+        'subcategory'    => $sub,
+        'title'          => $title,
+        'description'    => $description,
+        'kind'           => $kind,
+        'price_pence'    => $price,
+        'swap_for'       => $swapFor,
+        'item_condition' => $condition,
+        'washed'         => $washed ? 1 : 0,
+        'size'           => $size,
+        'details'        => $detailValues,
+        'area'           => $area,
+        'charity_id'     => $charityId,
+        'charity_percent'=> $charityPercent,
+    ];
+    return [$data, $errors];
+}

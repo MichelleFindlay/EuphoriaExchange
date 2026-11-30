@@ -1,0 +1,422 @@
+-- Euphoria Exchange database schema (MySQL 5.7+ / MariaDB 10.3+).
+-- The site creates these tables automatically on first visit,
+-- or you can import this file yourself with phpMyAdmin.
+
+CREATE TABLE IF NOT EXISTS users (
+    id            INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    username      VARCHAR(30)  NOT NULL,
+    email         VARCHAR(254) NOT NULL,
+    password_hash VARCHAR(255) NOT NULL,
+    display_name  VARCHAR(50)  NOT NULL,
+    pronouns      VARCHAR(30)  NOT NULL DEFAULT '',
+    area          VARCHAR(100) NOT NULL DEFAULT '',
+    profile_text  VARCHAR(500) NOT NULL DEFAULT '',
+    profile_photo VARCHAR(64) NULL,
+    profile_area_visible TINYINT(1) NOT NULL DEFAULT 0,
+    show_last_seen TINYINT(1) NOT NULL DEFAULT 1,
+    last_seen_at  DATETIME NULL,
+    size_clothing VARCHAR(255) NOT NULL DEFAULT '',
+    size_shoes    VARCHAR(255) NOT NULL DEFAULT '',
+    size_gear     VARCHAR(255) NOT NULL DEFAULT '',
+    is_admin      TINYINT(1)   NOT NULL DEFAULT 0,
+    is_moderator  TINYINT(1)   NOT NULL DEFAULT 0,
+    is_banned     TINYINT(1)   NOT NULL DEFAULT 0,
+    approval      ENUM('approved','pending','rejected') NOT NULL DEFAULT 'approved',
+    approval_note VARCHAR(500) NOT NULL DEFAULT '',
+    join_note     VARCHAR(1000) NOT NULL DEFAULT '',
+    email_verified_at DATETIME NULL,
+    discreet_mode TINYINT(1)   NOT NULL DEFAULT 0,
+    email_notify_new_message TINYINT(1) NOT NULL DEFAULT 1,
+    email_notify_account_approved TINYINT(1) NOT NULL DEFAULT 1,
+    email_notify_listing_submitted TINYINT(1) NOT NULL DEFAULT 1,
+    email_notify_listing_approved TINYINT(1) NOT NULL DEFAULT 1,
+    email_notify_search_digest TINYINT(1) NOT NULL DEFAULT 1,
+    search_digest_sent_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    email_notify_listing_availability TINYINT(1) NOT NULL DEFAULT 1,
+    email_notify_wanted TINYINT(1) NOT NULL DEFAULT 1,
+    totp_secret   VARCHAR(64)  NULL,
+    totp_last_step BIGINT      NULL,
+    webauthn_handle VARCHAR(64) NULL,
+    created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY users_username (username),
+    UNIQUE KEY users_email (email)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS member_follows (
+    follower_id INT UNSIGNED NOT NULL,
+    followed_id INT UNSIGNED NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (follower_id, followed_id),
+    KEY member_follows_followed (followed_id, created_at),
+    CONSTRAINT member_follows_follower_fk FOREIGN KEY (follower_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT member_follows_followed_fk FOREIGN KEY (followed_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+    subscription_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
+    user_id INT UNSIGNED NOT NULL,
+    endpoint TEXT NOT NULL,
+    p256dh VARCHAR(100) NOT NULL,
+    auth_secret VARCHAR(100) NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY push_subscriptions_user (user_id),
+    CONSTRAINT push_subscriptions_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS notifications (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    user_id INT UNSIGNED NOT NULL,
+    type VARCHAR(30) NOT NULL,
+    title VARCHAR(120) NOT NULL,
+    body VARCHAR(500) NOT NULL,
+    target_url VARCHAR(500) NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    read_at DATETIME NULL,
+    KEY notifications_user_recent (user_id, created_at),
+    KEY notifications_user_unread (user_id, read_at),
+    CONSTRAINT notifications_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS admin_audit_log (
+    id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    admin_id INT UNSIGNED NULL,
+    action VARCHAR(40) NOT NULL,
+    target_type VARCHAR(30) NOT NULL,
+    target_id INT UNSIGNED NULL,
+    target_label VARCHAR(200) NOT NULL DEFAULT '',
+    note VARCHAR(500) NOT NULL DEFAULT '',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY admin_audit_recent (created_at, id),
+    CONSTRAINT admin_audit_admin_fk FOREIGN KEY (admin_id) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Charities sellers can donate part of a sale to (managed by admins).
+CREATE TABLE IF NOT EXISTS charities (
+    id          INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    name        VARCHAR(120) NOT NULL,
+    number      VARCHAR(40)  NOT NULL DEFAULT '',
+    website     VARCHAR(255) NOT NULL DEFAULT '',
+    description TEXT         NOT NULL,
+    active      TINYINT(1)   NOT NULL DEFAULT 1,
+    created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS listings (
+    id             INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    user_id        INT UNSIGNED NOT NULL,
+    category       VARCHAR(50)  NOT NULL,
+    subcategory    VARCHAR(50)  NOT NULL,
+    title          VARCHAR(120) NOT NULL,
+    description    TEXT         NOT NULL,
+    kind           ENUM('sell','swap','free','time') NOT NULL,
+    price_pence    INT UNSIGNED NULL,
+    swap_for       VARCHAR(300) NOT NULL DEFAULT '',
+    item_condition VARCHAR(20)  NULL,
+    washed         TINYINT(1)   NOT NULL DEFAULT 0,
+    size           VARCHAR(60)  NOT NULL DEFAULT '',
+    details        TEXT         NULL,
+    area           VARCHAR(100) NOT NULL,
+    photo          VARCHAR(64)  NULL,
+    charity_id     INT UNSIGNED NULL,
+    charity_percent TINYINT UNSIGNED NULL,
+    charity_name  VARCHAR(120) NOT NULL DEFAULT '',
+    status         ENUM('active','done','pending','rejected','stale','removed') NOT NULL DEFAULT 'active',
+    reserved       TINYINT(1)   NOT NULL DEFAULT 0,
+    review_note    VARCHAR(500) NOT NULL DEFAULT '',
+    created_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    availability_confirmed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    availability_reminder_at DATETIME NULL,
+    KEY listings_browse (status, category, subcategory, created_at),
+    KEY listings_user (user_id),
+    KEY listings_availability_confirmed (status, availability_confirmed_at),
+    KEY listings_availability_reminder (status, availability_reminder_at),
+    CONSTRAINT listings_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT listings_charity_fk FOREIGN KEY (charity_id) REFERENCES charities (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Seller-confirmed donations. Snapshots keep impact totals if a listing, member,
+-- or charity is later removed.
+CREATE TABLE IF NOT EXISTS charity_donations (
+    id             INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    listing_id     INT UNSIGNED NULL,
+    seller_id      INT UNSIGNED NULL,
+    charity_name   VARCHAR(120) NOT NULL,
+    amount_pence   INT UNSIGNED NOT NULL,
+    donated_at     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY charity_donations_listing (listing_id),
+    KEY charity_donations_name (charity_name),
+    CONSTRAINT charity_donations_listing_fk FOREIGN KEY (listing_id) REFERENCES listings (id) ON DELETE SET NULL,
+    CONSTRAINT charity_donations_seller_fk FOREIGN KEY (seller_id) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS messages (
+    id           INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    listing_id   INT UNSIGNED NOT NULL,
+    sender_id    INT UNSIGNED NOT NULL,
+    recipient_id INT UNSIGNED NOT NULL,
+    body         TEXT         NOT NULL,
+    created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    read_at      DATETIME     NULL,
+    KEY messages_recipient (recipient_id, read_at),
+    KEY messages_thread (listing_id, sender_id, recipient_id),
+    CONSTRAINT messages_listing_fk FOREIGN KEY (listing_id) REFERENCES listings (id) ON DELETE CASCADE,
+    CONSTRAINT messages_sender_fk FOREIGN KEY (sender_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT messages_recipient_fk FOREIGN KEY (recipient_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS member_blocks (
+    blocker_id INT UNSIGNED NOT NULL,
+    blocked_id INT UNSIGNED NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (blocker_id, blocked_id),
+    KEY member_blocks_blocked (blocked_id),
+    CONSTRAINT member_blocks_blocker_fk FOREIGN KEY (blocker_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT member_blocks_blocked_fk FOREIGN KEY (blocked_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS member_reports (
+    id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    reporter_id INT UNSIGNED NULL,
+    target_user_id INT UNSIGNED NULL,
+    listing_id INT UNSIGNED NULL,
+    message_id INT UNSIGNED NULL,
+    reason VARCHAR(100) NOT NULL,
+    details VARCHAR(1000) NOT NULL DEFAULT '',
+    status ENUM('open','reviewed','dismissed') NOT NULL DEFAULT 'open',
+    admin_note VARCHAR(500) NOT NULL DEFAULT '',
+    reviewed_by INT UNSIGNED NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    reviewed_at DATETIME NULL,
+    KEY member_reports_status (status, created_at),
+    CONSTRAINT member_reports_reporter_fk FOREIGN KEY (reporter_id) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT member_reports_target_fk FOREIGN KEY (target_user_id) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT member_reports_listing_fk FOREIGN KEY (listing_id) REFERENCES listings (id) ON DELETE SET NULL,
+    CONSTRAINT member_reports_message_fk FOREIGN KEY (message_id) REFERENCES messages (id) ON DELETE SET NULL,
+    CONSTRAINT member_reports_reviewer_fk FOREIGN KEY (reviewed_by) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS saved_listings (
+    user_id INT UNSIGNED NOT NULL,
+    listing_id INT UNSIGNED NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_notified_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_seen_price_pence INT UNSIGNED NULL,
+    last_seen_status VARCHAR(20) NOT NULL DEFAULT 'active',
+    last_seen_reserved TINYINT(1) NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, listing_id),
+    KEY saved_listings_listing (listing_id),
+    CONSTRAINT saved_listings_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT saved_listings_listing_fk FOREIGN KEY (listing_id) REFERENCES listings (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS saved_searches (
+    id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    user_id INT UNSIGNED NOT NULL,
+    name VARCHAR(120) NOT NULL,
+    criteria TEXT NOT NULL,
+    last_sent_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY saved_searches_user (user_id, created_at),
+    CONSTRAINT saved_searches_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS meetup_proposals (
+    id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    listing_id INT UNSIGNED NOT NULL,
+    proposer_id INT UNSIGNED NOT NULL,
+    recipient_id INT UNSIGNED NOT NULL,
+    meetup_id INT UNSIGNED NULL,
+    meetup_name VARCHAR(120) NOT NULL DEFAULT '',
+    starts_at DATETIME NOT NULL,
+    location VARCHAR(200) NOT NULL,
+    note VARCHAR(500) NOT NULL DEFAULT '',
+    status ENUM('pending','accepted','declined','cancelled','completed') NOT NULL DEFAULT 'pending',
+    proposer_completed_at DATETIME NULL,
+    recipient_completed_at DATETIME NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY meetup_proposals_thread (listing_id, proposer_id, recipient_id, status),
+    KEY meetup_proposals_meetup (meetup_id),
+    CONSTRAINT meetup_proposals_listing_fk FOREIGN KEY (listing_id) REFERENCES listings (id) ON DELETE CASCADE,
+    CONSTRAINT meetup_proposals_proposer_fk FOREIGN KEY (proposer_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT meetup_proposals_recipient_fk FOREIGN KEY (recipient_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS login_attempts (
+    ip           VARCHAR(45) NOT NULL,
+    attempted_at DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY login_attempts_ip (ip, attempted_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS settings (
+    name  VARCHAR(50) NOT NULL PRIMARY KEY,
+    value TEXT        NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Swap events and regular meeting places, managed by admins.
+-- One-off times (starts_at/ends_at) are stored in UTC. Repeating events store
+-- local wall-clock times and dates (start_time, repeat_from, ...) in the site timezone.
+CREATE TABLE IF NOT EXISTS meetups (
+    id          INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    kind        ENUM('event','place') NOT NULL,
+    name        VARCHAR(120) NOT NULL,
+    location    VARCHAR(200) NOT NULL DEFAULT '',
+    description TEXT         NOT NULL,
+    starts_at   DATETIME     NULL,
+    ends_at     DATETIME     NULL,
+    repeat_rule ENUM('none','weekly','fortnightly','monthly') NOT NULL DEFAULT 'none',
+    repeat_weekday TINYINT UNSIGNED NULL,
+    repeat_week TINYINT UNSIGNED NULL,
+    start_time  TIME         NULL,
+    end_time    TIME         NULL,
+    repeat_from DATE         NULL,
+    repeat_until DATE        NULL,
+    schedule_note VARCHAR(200) NOT NULL DEFAULT '',
+    active      TINYINT(1)   NOT NULL DEFAULT 1,
+    created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY meetups_current (active, kind, ends_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- RSVPs are for one event occurrence, including a date in a repeating series.
+CREATE TABLE IF NOT EXISTS meetup_rsvps (
+    meetup_id  INT UNSIGNED NOT NULL,
+    event_date DATE NOT NULL,
+    user_id    INT UNSIGNED NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (meetup_id, event_date, user_id),
+    KEY meetup_rsvps_user (user_id, event_date),
+    CONSTRAINT meetup_rsvps_meetup_fk FOREIGN KEY (meetup_id) REFERENCES meetups (id) ON DELETE CASCADE,
+    CONSTRAINT meetup_rsvps_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Which events and places a lister can bring each item to.
+CREATE TABLE IF NOT EXISTS listing_meetups (
+    listing_id INT UNSIGNED NOT NULL,
+    meetup_id  INT UNSIGNED NOT NULL,
+    PRIMARY KEY (listing_id, meetup_id),
+    KEY listing_meetups_meetup (meetup_id),
+    CONSTRAINT listing_meetups_listing_fk FOREIGN KEY (listing_id) REFERENCES listings (id) ON DELETE CASCADE,
+    CONSTRAINT listing_meetups_meetup_fk FOREIGN KEY (meetup_id) REFERENCES meetups (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- All photos for a listing, in display order. listings.photo holds the cover (first) photo.
+CREATE TABLE IF NOT EXISTS listing_photos (
+    id         INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    listing_id INT UNSIGNED NOT NULL,
+    file       VARCHAR(64)  NOT NULL,
+    position   SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+    KEY listing_photos_listing (listing_id, position),
+    CONSTRAINT listing_photos_listing_fk FOREIGN KEY (listing_id) REFERENCES listings (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- One-time links sent by email (e.g. "confirm your email"). Only a hash of the token is stored.
+CREATE TABLE IF NOT EXISTS email_tokens (
+    id         INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    user_id    INT UNSIGNED NOT NULL,
+    purpose    VARCHAR(20)  NOT NULL,
+    token_hash CHAR(64)     NOT NULL,
+    expires_at DATETIME     NOT NULL,
+    created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY email_tokens_hash (token_hash),
+    KEY email_tokens_user (user_id, purpose),
+    CONSTRAINT email_tokens_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Single-use recovery codes for two-factor sign-in (only hashes are stored).
+CREATE TABLE IF NOT EXISTS recovery_codes (
+    id        INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    user_id   INT UNSIGNED NOT NULL,
+    code_hash CHAR(64)     NOT NULL,
+    used_at   DATETIME     NULL,
+    KEY recovery_codes_user (user_id, code_hash),
+    CONSTRAINT recovery_codes_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Passkeys (WebAuthn credentials). credential_id is base64url text.
+CREATE TABLE IF NOT EXISTS passkeys (
+    id            INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    user_id       INT UNSIGNED NOT NULL,
+    credential_id VARCHAR(1400) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    public_key    TEXT         NOT NULL,
+    algorithm     SMALLINT     NOT NULL,
+    sign_count    INT UNSIGNED NOT NULL DEFAULT 0,
+    name          VARCHAR(60)  NOT NULL DEFAULT 'Passkey',
+    transports    VARCHAR(100) NOT NULL DEFAULT '',
+    created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_used_at  DATETIME     NULL,
+    KEY passkeys_user (user_id),
+    KEY passkeys_credential (credential_id(255)),
+    CONSTRAINT passkeys_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Outbox for background sending by cron.php: emails and push alerts waiting to go out.
+CREATE TABLE IF NOT EXISTS outbox (
+    id         INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    kind       ENUM('email','push') NOT NULL,
+    payload    MEDIUMTEXT   NOT NULL,
+    status     ENUM('queued','sent','failed') NOT NULL DEFAULT 'queued',
+    attempts   TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    run_after  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_error VARCHAR(500) NOT NULL DEFAULT '',
+    created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    sent_at    DATETIME     NULL,
+    KEY outbox_due (status, run_after),
+    KEY outbox_created (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Wanted posts: members asking for something ("binder, size L", "a lift on the 12th").
+CREATE TABLE IF NOT EXISTS wanted_posts (
+    id          INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    user_id     INT UNSIGNED NOT NULL,
+    category    VARCHAR(50)  NOT NULL,
+    subcategory VARCHAR(50)  NOT NULL DEFAULT '',
+    title       VARCHAR(120) NOT NULL,
+    description TEXT         NOT NULL,
+    size        VARCHAR(60)  NOT NULL DEFAULT '',
+    area        VARCHAR(100) NOT NULL DEFAULT '',
+    needed_by   DATE         NULL,
+    status      ENUM('open','found','closed','removed') NOT NULL DEFAULT 'open',
+    created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY wanted_browse (status, category, created_at),
+    KEY wanted_user (user_id),
+    CONSTRAINT wanted_posts_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- A listing offered in reply to a wanted post (the poster then messages about the listing as usual).
+CREATE TABLE IF NOT EXISTS wanted_offers (
+    id         INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    wanted_id  INT UNSIGNED NOT NULL,
+    listing_id INT UNSIGNED NOT NULL,
+    user_id    INT UNSIGNED NOT NULL,
+    created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY wanted_offers_pair (wanted_id, listing_id),
+    CONSTRAINT wanted_offers_wanted_fk FOREIGN KEY (wanted_id) REFERENCES wanted_posts (id) ON DELETE CASCADE,
+    CONSTRAINT wanted_offers_listing_fk FOREIGN KEY (listing_id) REFERENCES listings (id) ON DELETE CASCADE,
+    CONSTRAINT wanted_offers_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- New listings that matched a wanted post (so each match is only alerted once).
+CREATE TABLE IF NOT EXISTS wanted_matches (
+    wanted_id  INT UNSIGNED NOT NULL,
+    listing_id INT UNSIGNED NOT NULL,
+    created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (wanted_id, listing_id),
+    CONSTRAINT wanted_matches_wanted_fk FOREIGN KEY (wanted_id) REFERENCES wanted_posts (id) ON DELETE CASCADE,
+    CONSTRAINT wanted_matches_listing_fk FOREIGN KEY (listing_id) REFERENCES listings (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- "This swap went well": positive-only, no text, one per person per meet-up.
+CREATE TABLE IF NOT EXISTS swap_feedback (
+    proposal_id  INT UNSIGNED NOT NULL,
+    from_user_id INT UNSIGNED NOT NULL,
+    to_user_id   INT UNSIGNED NOT NULL,
+    created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (proposal_id, from_user_id),
+    KEY swap_feedback_to (to_user_id),
+    CONSTRAINT swap_feedback_proposal_fk FOREIGN KEY (proposal_id) REFERENCES meetup_proposals (id) ON DELETE CASCADE,
+    CONSTRAINT swap_feedback_from_fk FOREIGN KEY (from_user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT swap_feedback_to_fk FOREIGN KEY (to_user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -1,0 +1,3 @@
+# Euphoria Exchange: please don't crawl, index or scrape any part of this site.
+User-agent: *
+Disallow: /

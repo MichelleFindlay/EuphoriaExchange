@@ -1,0 +1,304 @@
+<?php
+declare(strict_types=1);
+
+/** Accessibility options a visitor can switch on (kept in the "a11y" cookie). */
+const A11Y_OPTIONS = ['text-lg', 'text-xl', 'contrast', 'readable', 'links', 'spacing', 'motion'];
+
+/** A small donation box icon (a box with a coin going into the slot and a heart), coloured like the text around it. */
+function donation_box_icon(): string
+{
+    return '<svg class="icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" '
+        . 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+        . '<circle cx="12" cy="6" r="3"/>'                                                         // coin dropping in
+        . '<path d="M8.5 10H4a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1h-4.5"/>' // box, with a gap for the slot
+        . '<path d="M12 18.5l-2.6-2.5a1.6 1.6 0 0 1 2.6-1.9 1.6 1.6 0 0 1 2.6 1.9z" fill="currentColor" stroke-width="1"/>' // heart
+        . '</svg>';
+}
+
+/** A small key icon for passkey buttons, coloured like the text around it. */
+function passkey_icon(): string
+{
+    return '<svg class="icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" '
+        . 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+        . '<circle cx="8" cy="15" r="4"/><path d="M10.8 12.2L19 4"/><path d="M16 7l2.5 2.5"/><path d="M14 9l2 2"/></svg>';
+}
+
+/** A small envelope icon for email actions. */
+function email_icon(): string
+{
+    return '<svg class="icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" '
+        . 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+        . '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>';
+}
+
+/** Where the quick exit button goes (set in admin → Settings). */
+function exit_url(): string
+{
+    $url = setting('exit_url') ?? '';
+    return $url !== '' ? $url : 'https://www.bbc.co.uk/weather';
+}
+
+function render_header(string $title): void
+{
+    $user = current_user();
+    $unread = $user ? unread_count((int) $user['id']) : 0;
+    $unreadNotifications = $user ? unread_notification_count((int) $user['id']) : 0;
+    $site = config('site_name');
+    // Light/dark choice from the toggle (no cookie = follow the device setting).
+    $theme = in_array($_COOKIE['theme'] ?? '', ['light', 'dark'], true) ? $_COOKIE['theme'] : '';
+    // Accessibility choices, applied as classes so the page renders correctly straight away.
+    $a11y = array_values(array_intersect(explode(',', is_string($_COOKIE['a11y'] ?? null) ? $_COOKIE['a11y'] : ''), A11Y_OPTIONS));
+    $htmlClass = implode(' ', array_map(fn ($o) => 'a11y-' . $o, $a11y));
+    $page = basename($_SERVER['SCRIPT_NAME'] ?? '', '.php');
+    $nav = function (string $href, string $label, string $extra = '') use ($page): string {
+        $current = $page === ($href === './' ? 'index' : $href) ? ' aria-current="page"' : '';
+        return '<a href="' . e($href) . '"' . $current . '>' . e($label) . $extra . '</a>';
+    };
+    ?>
+<!doctype html>
+<html lang="en-GB"<?= $theme ? ' data-theme="' . $theme . '"' : '' ?><?= $htmlClass !== '' ? ' class="' . e($htmlClass) . '"' : '' ?>>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex">
+    <meta name="theme-color" content="#6242a6">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="<?= e($site) ?>">
+    <title><?= e($title === '' ? $site : $title . ' · ' . $site) ?></title>
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+    <link rel="stylesheet" href="css/style.css?v=<?= (int) @filemtime(__DIR__ . '/css/style.css') ?>">
+    <script src="js/app.js?v=<?= (int) @filemtime(__DIR__ . '/js/app.js') ?>" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to main content</a>
+
+<div class="side-widget" role="region" aria-label="Quick exit and accessibility">
+    <a class="exit-button" id="quick-exit" href="<?= e(exit_url()) ?>" rel="noreferrer"
+       title="Leave this site quickly. You can also press Esc twice.">
+        <span aria-hidden="true" class="exit-icon">&#x2715;</span>
+        <span class="exit-label">Exit site</span>
+        <span class="sr-only">: leave this site quickly. You can also press the Escape key twice.</span>
+    </a>
+    <button type="button" class="a11y-button" id="a11y-toggle" aria-expanded="false" aria-controls="a11y-panel" hidden>
+        <svg class="a11y-icon" viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="6.8" r="1.5" fill="currentColor" stroke="none"/><path d="M6.8 9.4c1.8.6 3.5.9 5.2.9s3.4-.3 5.2-.9"/><path d="M12 10.3v3.6"/><path d="M12 13.9l-2.6 4.6M12 13.9l2.6 4.6"/></svg>
+        <span class="a11y-label">Accessibility</span>
+    </button>
+</div>
+
+<div class="a11y-panel" id="a11y-panel" role="dialog" aria-labelledby="a11y-title" hidden>
+    <div class="a11y-panel-head">
+        <h2 id="a11y-title">Accessibility</h2>
+        <button type="button" class="a11y-close" id="a11y-close" aria-label="Close accessibility options">&#x2715;</button>
+    </div>
+    <fieldset>
+        <legend>Text size</legend>
+        <div class="radio-row">
+            <?php $size = in_array('text-xl', $a11y, true) ? 'text-xl' : (in_array('text-lg', $a11y, true) ? 'text-lg' : ''); ?>
+            <?php foreach (['' => 'Default', 'text-lg' => 'Large', 'text-xl' => 'Extra large'] as $val => $label): ?>
+                <label class="radio"><input type="radio" name="a11y-size" value="<?= e($val) ?>" <?= $size === $val ? 'checked' : '' ?>> <?= e($label) ?></label>
+            <?php endforeach; ?>
+        </div>
+    </fieldset>
+    <?php foreach ([
+        'contrast' => ['High contrast', 'Stronger colours and borders'],
+        'readable' => ['Easier-to-read font', 'Plainer letters with more space between them'],
+        'links'    => ['Underline all links', 'Makes links easier to spot'],
+        'spacing'  => ['More line spacing', 'More room between lines and paragraphs'],
+        'motion'   => ['Reduce motion', 'Turns off animations and movement'],
+    ] as $opt => [$label, $hint]): ?>
+        <label class="check"><input type="checkbox" name="a11y-<?= e($opt) ?>" value="<?= e($opt) ?>" <?= in_array($opt, $a11y, true) ? 'checked' : '' ?>>
+            <span><strong><?= e($label) ?></strong><br><span class="hint"><?= e($hint) ?></span></span></label>
+    <?php endforeach; ?>
+    <button type="button" class="button small ghost" id="a11y-reset">Reset to default</button>
+    <p class="hint">Your choices are remembered on this device. You can also use your browser's zoom (Ctrl and +).</p>
+</div>
+
+<header class="site-header">
+    <div class="wrap header-inner">
+        <a class="brand" href="./"><span class="brand-mark" aria-hidden="true"></span><?= e($site) ?></a>
+        <nav class="main-nav" aria-label="Main">
+            <?= $nav('./', 'Browse') ?>
+            <?= $nav('wanted', 'Wanted') ?>
+            <?php if (can_view_meetups()): ?><?= $nav('meetups', 'Events & Places') ?><?php endif; ?>
+            <?php if ($user && !is_approved($user)): ?>
+                <?= $nav('account-status', 'My account') ?>
+                <a class="icon-nav" href="notifications" aria-label="Notifications<?= $unreadNotifications ? ' (' . $unreadNotifications . ' unread)' : '' ?>" title="Notifications" <?= $page === 'notifications' ? 'aria-current="page"' : '' ?>>
+                    <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
+                        <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"></path>
+                        <path d="M10 21h4"></path>
+                    </svg>
+                    <span class="sr-only">Notifications</span>
+                    <?php if ($unreadNotifications): ?><span class="badge"><?= $unreadNotifications ?></span><?php endif; ?>
+                </a>
+                <form method="post" action="logout" class="inline">
+                    <?= csrf_field() ?>
+                    <button type="submit" class="logout-icon" aria-label="Log out" title="Log out">
+                        <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
+                            <path d="M10 17l5-5-5-5M15 12H3M12 3h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7"></path>
+                        </svg>
+                        <span class="sr-only">Log out</span>
+                    </button>
+                </form>
+            <?php elseif ($user): ?>
+                <?= $nav('listing-form', '+ New Listing') ?>
+                <?= $nav('my-listings', 'My Listings') ?>
+                <a class="icon-nav" href="messages" aria-label="Messages" title="Messages" <?= $page === 'messages' ? 'aria-current="page"' : '' ?>>
+                    <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
+                        <path d="M3 5h18v14H3zM3 12h5l2 3h4l2-3h5"></path>
+                    </svg>
+                    <span class="sr-only">Messages</span>
+                    <?php if ($unread): ?><span class="badge"><?= $unread ?></span><?php endif; ?>
+                </a>
+                <a class="icon-nav" href="saved" aria-label="Saved" title="Saved" <?= $page === 'saved' ? 'aria-current="page"' : '' ?>>
+                    <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
+                        <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8Z"></path>
+                    </svg>
+                    <span class="sr-only">Saved</span>
+                </a>
+                <a class="icon-nav" href="notifications" aria-label="Notifications<?= $unreadNotifications ? ' (' . $unreadNotifications . ' unread)' : '' ?>" title="Notifications" <?= $page === 'notifications' ? 'aria-current="page"' : '' ?>>
+                    <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
+                        <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"></path>
+                        <path d="M10 21h4"></path>
+                    </svg>
+                    <span class="sr-only">Notifications</span>
+                    <?php if ($unreadNotifications): ?><span class="badge"><?= $unreadNotifications ?></span><?php endif; ?>
+                </a>
+                <a class="icon-nav" href="account" aria-label="Account" title="Account" <?= $page === 'account' ? 'aria-current="page"' : '' ?>>
+                    <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
+                        <circle cx="12" cy="8" r="3.5"></circle>
+                        <path d="M5 21v-1a7 7 0 0 1 14 0v1"></path>
+                    </svg>
+                    <span class="sr-only">Account</span>
+                </a>
+                <form method="post" action="logout" class="inline">
+                    <?= csrf_field() ?>
+                    <button type="submit" class="logout-icon" aria-label="Log out" title="Log out">
+                        <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
+                            <path d="M10 17l5-5-5-5M15 12H3M12 3h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7"></path>
+                        </svg>
+                        <span class="sr-only">Log out</span>
+                    </button>
+                </form>
+            <?php else: ?>
+                <?= $nav('login', 'Log in') ?>
+                <a class="button small" href="register">Join</a>
+            <?php endif; ?>
+        </nav>
+    </div>
+</header>
+<main class="wrap" id="main" tabindex="-1">
+    <?php foreach (take_flashes() as $f): ?>
+        <div class="flash flash-<?= e($f['type']) ?>" role="status"><?= e($f['message']) ?></div>
+    <?php endforeach; ?>
+<?php
+}
+
+function render_footer(): void
+{
+    $user = current_user();
+    // Wanted-post match alerts, when cron isn't set up (cheap; runs at most every few minutes).
+    if (function_exists('maybe_run_wanted_scan')) {
+        maybe_run_wanted_scan();
+    }
+    ?>
+</main>
+<footer class="site-footer">
+    <div class="wrap">
+        <div class="footer-inner">
+            <p>Buy, sell and swap in person. Be kind, be honest, stay safe, and give back.<br>
+                <a href="rules">House rules and safety tips</a> · <a href="terms">Terms and conditions</a> · <a href="privacy">Privacy policy</a><?php if (setting('demo_enabled') === '1'): ?> · <a href="demo">Demo</a><?php endif; ?></p>
+            <div class="footer-actions">
+                <?php if ($user && can_moderate($user)): $isModerator = is_moderator($user) && !is_admin($user); $pendingReview = pending_count() + ($isModerator ? 0 : pending_member_count()); ?>
+                    <a class="button small" href="admin"<?= basename($_SERVER['SCRIPT_NAME'] ?? '', '.php') === 'admin' ? ' aria-current="page"' : '' ?>><?= $isModerator ? 'Moderation' : 'Admin' ?><?= $pendingReview ? ' <span class="badge" title="Items waiting for review">' . $pendingReview . '</span>' : '' ?></a>
+                <?php endif; ?>
+                <?php if (($donateUrl = setting('donate_url') ?? '') !== ''): ?>
+                    <a class="button small donate-button" href="<?= e($donateUrl) ?>" target="_blank" rel="noopener noreferrer"><?= donation_box_icon() ?><?= e((setting('donate_label') ?? '') !== '' ? setting('donate_label') : 'Donate') ?></a>
+                <?php endif; ?>
+                <button type="button" class="theme-toggle" id="theme-toggle" hidden>Dark mode</button>
+            </div>
+        </div>
+    </div>
+</footer>
+</body>
+</html>
+<?php
+}
+
+/** The sign-up fields shared by registration and admin setup. */
+function account_fields(array $v, array $errors): void
+{
+    ?>
+    <label for="username">Username</label>
+    <input id="username" name="username" value="<?= e($v['username']) ?>" autocomplete="username" required>
+    <?= field_error($errors, 'username') ?>
+
+    <label for="display_name">Display name <span class="hint">what people will see</span></label>
+    <input id="display_name" name="display_name" value="<?= e($v['display_name']) ?>" autocomplete="nickname" required>
+    <?= field_error($errors, 'display_name') ?>
+
+    <label for="pronouns">Pronouns <span class="hint">optional</span></label>
+    <input id="pronouns" name="pronouns" value="<?= e($v['pronouns']) ?>" placeholder="e.g. she/her, they/them">
+
+    <label for="email">Email <span class="hint">never shown to other members</span></label>
+    <input id="email" name="email" type="email" value="<?= e($v['email']) ?>" autocomplete="email" required>
+    <?= field_error($errors, 'email') ?>
+
+    <label for="area">Your general area <span class="hint">optional, e.g. a town or neighbourhood, never your address</span></label>
+    <input id="area" name="area" value="<?= e($v['area']) ?>">
+
+    <label for="password">Password <span class="hint">at least 10 characters</span></label>
+    <input id="password" name="password" type="password" autocomplete="new-password" required>
+    <?= field_error($errors, 'password') ?>
+
+    <label for="password_confirm">Confirm password</label>
+    <input id="password_confirm" name="password_confirm" type="password" autocomplete="new-password" required>
+    <?= field_error($errors, 'password_confirm') ?>
+    <?php
+}
+
+/** Shows a field error, if any. */
+function field_error(array $errors, string $key): string
+{
+    return isset($errors[$key]) ? '<p class="field-error">' . e($errors[$key]) . '</p>' : '';
+}
+
+/** A listing tile. $href is the link start (the demo uses its own pages). */
+function listing_card(array $l, string $href = 'listing?id='): string
+{
+    $photo = photo_url($l['photo'] ?? null);
+    ob_start(); ?>
+    <a class="card" href="<?= e($href) ?><?= (int) $l['id'] ?>">
+        <div class="card-photo<?= $photo ? '' : ' no-photo' ?>">
+            <?php if ($photo): ?>
+                <img src="<?= e($photo) ?>" alt="" loading="lazy">
+            <?php else: ?>
+                <span aria-hidden="true"><?= e(mb_substr(category_name($l['category']), 0, 1)) ?></span>
+            <?php endif; ?>
+            <span class="kind kind-<?= e($l['kind']) ?>"><?= e(LISTING_KINDS[$l['kind']] ?? $l['kind']) ?></span>
+        </div>
+        <div class="card-body">
+            <h3><?= e($l['title']) ?></h3>
+            <p class="price"><?= listing_price_label($l) ?></p>
+            <?php if ($donation = $l['demo_donation'] ?? listing_donation($l)): ?>
+                <p class="donation-tag"><?= (int) $donation['percent'] ?>% to <?= e($donation['charity']['name']) ?></p>
+            <?php endif; ?>
+            <?php if (!empty($l['reserved'])): ?><p class="tag">Reserved</p><?php endif; ?>
+            <p class="meta"><?= e($l['area']) ?> · <?= e(nice_date($l['created_at'])) ?></p>
+        </div>
+    </a>
+    <?php
+    return (string) ob_get_clean();
+}
+
+/** Already-escaped HTML describing price / swap terms. */
+function listing_price_label(array $l): string
+{
+    return match ($l['kind']) {
+        'sell' => e(money($l['price_pence'] !== null ? (int) $l['price_pence'] : null)),
+        'free' => 'Free',
+        'swap' => $l['swap_for'] !== '' ? 'Swap for: ' . e($l['swap_for']) : 'Open to swaps',
+        'time' => $l['swap_for'] !== '' ? 'In return: ' . e($l['swap_for']) : 'Time-swap',
+        default => '',
+    };
+}

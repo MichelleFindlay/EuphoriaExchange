@@ -1,0 +1,1336 @@
+<?php
+declare(strict_types=1);
+require __DIR__ . '/bootstrap.php';
+
+$admin = require_moderator();
+$adminId = (int) $admin['id'];
+$isSiteAdmin = is_admin($admin);
+
+const ADMIN_TABS = [
+    'review'   => 'Review',
+    'reports'  => 'Reports',
+    'activity' => 'Activity',
+    'users'    => 'Members',
+    'listings' => 'Listings',
+    'meetups'  => 'Events & places',
+    'charity'  => 'Charity',
+    'pages'    => 'Pages',
+    'email'    => 'E-mail',
+    'settings' => 'Settings',
+];
+$moderatorTabs = ['review' => ADMIN_TABS['review'], 'reports' => ADMIN_TABS['reports']];
+$visibleTabs = $isSiteAdmin ? ADMIN_TABS : $moderatorTabs;
+$requestedTab = input($_GET, 'tab', 20);
+if (!$isSiteAdmin && isset(ADMIN_TABS[$requestedTab]) && !isset($moderatorTabs[$requestedTab])) {
+    http_response_code(403);
+    exit('Moderators can only review listings and reports.');
+}
+$tab = isset($visibleTabs[$requestedTab]) ? $requestedTab : 'review';
+$q = input($_GET, 'q', 100);
+$editId = (int) ($_GET['edit'] ?? 0);
+
+// Add/edit forms re-show with these when validation fails.
+$formErrors = [];
+$formValues = null;
+
+/* ---------- Actions ---------- */
+if (is_post()) {
+    verify_csrf();
+    $action = input($_POST, 'action', 30);
+    if (!$isSiteAdmin && !in_array($action, ['approve', 'reject', 'resolve_report', 'dismiss_report'], true)) {
+        http_response_code(403);
+        exit('Moderators can only review listings and reports.');
+    }
+    $back = 'admin?tab=' . $tab . ($q !== '' ? '&q=' . urlencode($q) : '');
+    $postId = (int) ($_POST['id'] ?? 0);
+
+    switch ($action) {
+        /* --- Background tasks (cron) --- */
+        case 'cron_run_now':
+            $report = run_cron(!empty($_POST['daily']));
+            flash('success', 'Background tasks ran: ' . $report);
+            redirect('admin?tab=settings#cron');
+
+        case 'outbox_retry':
+            $n = db()->exec("UPDATE outbox SET status = 'queued', attempts = 0, run_after = UTC_TIMESTAMP(), last_error = '' WHERE status = 'failed'");
+            flash('success', (int) $n . ' failed message(s) will be tried again on the next run.');
+            redirect('admin?tab=settings#cron');
+
+        case 'outbox_clear_failed':
+            $n = db()->exec("DELETE FROM outbox WHERE status = 'failed'");
+            flash('success', (int) $n . ' failed message(s) removed.');
+            redirect('admin?tab=settings#cron');
+
+        case 'cron_new_key':
+            set_setting('cron_key', bin2hex(random_bytes(24)));
+            flash('success', 'New cron secret made. Update the web address in your cron job, or the old one will stop working.');
+            redirect('admin?tab=settings#cron');
+
+        case 'settings':
+            $allCategories = categories();
+            $selectedCategories = is_array($_POST['categories'] ?? null)
+                ? array_values(array_intersect(array_keys($allCategories), array_filter($_POST['categories'], 'is_string')))
+                : [];
+            $allSubcategories = [];
+            foreach ($allCategories as $cat => $category) {
+                foreach (array_keys($category['subs']) as $sub) {
+                    $allSubcategories[] = "$cat/$sub";
+                }
+            }
+            $selectedSubcategories = is_array($_POST['subcategories'] ?? null)
+                ? array_values(array_intersect($allSubcategories, array_filter($_POST['subcategories'], 'is_string')))
+                : [];
+            $hasEnabledSubcategory = false;
+            foreach ($selectedSubcategories as $key) {
+                [$cat] = explode('/', $key, 2);
+                if (in_array($cat, $selectedCategories, true)) {
+                    $hasEnabledSubcategory = true;
+                    break;
+                }
+            }
+            if (!$hasEnabledSubcategory) {
+                flash('error', 'At least one subcategory in an enabled category must stay switched on, so the category settings weren\'t changed.');
+            } else {
+                set_setting('disabled_categories', implode(',', array_diff(array_keys($allCategories), $selectedCategories)));
+                set_setting('disabled_subcategories', implode(',', array_diff($allSubcategories, $selectedSubcategories)));
+            }
+            set_setting('members_only', !empty($_POST['members_only']) ? '1' : '0');
+            set_setting('public_meetups', !empty($_POST['public_meetups']) ? '1' : '0');
+            set_setting('require_approval', !empty($_POST['require_approval']) ? '1' : '0');
+            set_setting('require_member_approval', !empty($_POST['require_member_approval']) ? '1' : '0');
+            set_setting('demo_enabled', !empty($_POST['demo_enabled']) ? '1' : '0');
+            set_setting('join_question', input($_POST, 'join_question', 300));
+            $exit = input($_POST, 'exit_url', 500);
+            if ($exit !== '' && (!preg_match('~^https://~i', $exit) || !filter_var($exit, FILTER_VALIDATE_URL))) {
+                flash('error', 'The quick exit address must be a full web address starting with https://, so it wasn\'t changed.');
+            } else {
+                set_setting('exit_url', $exit);
+            }
+            flash('success', $hasEnabledSubcategory ? 'Settings saved.' : 'Other settings saved.');
+            redirect($back);
+
+        case 'delete_listing':
+            $stmt = db()->prepare('SELECT id, title FROM listings WHERE id = ?');
+            $stmt->execute([$postId]);
+            if ($listing = $stmt->fetch()) {
+                delete_listing($postId);
+                record_admin_action($adminId, 'remove_listing', 'listing', $postId, $listing['title']);
+                flash('success', 'Listing removed. Existing message history is preserved.');
+            }
+            redirect($back);
+
+        case 'resolve_report':
+        case 'dismiss_report':
+            $reportStatus = $action === 'resolve_report' ? 'reviewed' : 'dismissed';
+            $stmt = db()->prepare(
+                'UPDATE member_reports SET status = ?, admin_note = ?, reviewed_by = ?, reviewed_at = UTC_TIMESTAMP()
+                 WHERE id = ? AND status = \'open\''
+            );
+            $note = input($_POST, 'admin_note', 500);
+            $stmt->execute([$reportStatus, $note, $adminId, $postId]);
+            if ($stmt->rowCount()) {
+                $reportStmt = db()->prepare('SELECT reason FROM member_reports WHERE id = ?');
+                $reportStmt->execute([$postId]);
+                record_admin_action($adminId, $action, 'report', $postId, 'Report: ' . (string) $reportStmt->fetchColumn(), $note);
+                flash('success', 'Report updated.');
+            } else {
+                flash('info', 'That report was already reviewed.');
+            }
+            redirect('admin?tab=reports');
+
+        /* --- Review --- */
+        /* --- Member approval --- */
+        case 'approve_member':
+        case 'reject_member':
+            $stmt = db()->prepare("SELECT * FROM users WHERE id = ? AND approval <> 'approved'");
+            $stmt->execute([(int) ($_POST['user_id'] ?? 0)]);
+            $member = $stmt->fetch();
+            if (!$member) {
+                flash('error', 'That member is no longer waiting for approval.');
+                redirect($back);
+            }
+            if ($action === 'approve_member') {
+                db()->prepare("UPDATE users SET approval = 'approved', approval_note = '' WHERE id = ?")->execute([$member['id']]);
+                record_admin_action($adminId, $action, 'member', (int) $member['id'], $member['username']);
+                $emailSent = send_approved_email($member);
+                flash('success', $member['username'] . ' is approved' . ($emailSent ? ' and has been sent an email.' : ' and can now take part.'));
+            } else {
+                $reason = input($_POST, 'reason', 500);
+                db()->prepare("UPDATE users SET approval = 'rejected', approval_note = ? WHERE id = ?")
+                    ->execute([$reason, $member['id']]);
+                record_admin_action($adminId, $action, 'member', (int) $member['id'], $member['username'], $reason);
+                flash('success', $member['username'] . ' was not approved. They\'ll see your reason when they log in.');
+            }
+            redirect($back);
+
+        case 'approve':
+        case 'reject':
+            $stmt = db()->prepare("SELECT * FROM listings WHERE id = ? AND status = 'pending'");
+            $stmt->execute([$postId]);
+            $listing = $stmt->fetch();
+            if (!$listing) {
+                flash('error', 'That listing is no longer waiting for review.');
+                redirect('admin?tab=review');
+            }
+            $ownerId = (int) $listing['user_id'];
+            if ($action === 'approve') {
+                db()->prepare("UPDATE listings SET status = 'active', review_note = '', created_at = CURRENT_TIMESTAMP,
+                    updated_at = CURRENT_TIMESTAMP, availability_confirmed_at = UTC_TIMESTAMP(), availability_reminder_at = NULL WHERE id = ?")
+                    ->execute([$postId]);
+                record_admin_action($adminId, 'approve_listing', 'listing', $postId, $listing['title']);
+                if ($ownerId !== $adminId) {
+                    send_message($postId, $adminId, $ownerId,
+                        "Good news: your listing \"{$listing['title']}\" has been approved and is now live.");
+                    $stmt = db()->prepare('SELECT * FROM users WHERE id = ?');
+                    $stmt->execute([$ownerId]);
+                    if ($owner = $stmt->fetch()) {
+                        send_listing_approved_email($owner, $listing);
+                    }
+                }
+                flash('success', 'Approved: "' . $listing['title'] . '" is live.');
+            } else {
+                $reason = input($_POST, 'reason', 500);
+                db()->prepare("UPDATE listings SET status = 'rejected', review_note = ? WHERE id = ?")
+                    ->execute([$reason, $postId]);
+                record_admin_action($adminId, 'reject_listing', 'listing', $postId, $listing['title'], $reason);
+                if ($ownerId !== $adminId) {
+                    send_message($postId, $adminId, $ownerId,
+                        "Your listing \"{$listing['title']}\" wasn't approved."
+                        . ($reason !== '' ? "\n\nReason: {$reason}" : '')
+                        . "\n\nYou can edit it and send it for review again, or reply here if you have a question.");
+                }
+                flash('success', 'Not approved. The lister has been sent a message.');
+            }
+            redirect('admin?tab=review');
+
+        /* --- Events & places --- */
+        case 'save_meetup':
+            [$data, $formErrors] = validate_meetup($_POST);
+            if (!$formErrors) {
+                // Column names come from validate_meetup(), never from the request.
+                $cols = array_keys($data);
+                if ($postId) {
+                    db()->prepare('UPDATE meetups SET ' . implode(', ', array_map(fn ($c) => "$c = ?", $cols)) . ' WHERE id = ?')
+                        ->execute([...array_values($data), $postId]);
+                    flash('success', 'Saved.');
+                } else {
+                    db()->prepare('INSERT INTO meetups (' . implode(', ', $cols) . ') VALUES (' . implode(', ', array_fill(0, count($cols), '?')) . ')')
+                        ->execute(array_values($data));
+                    flash('success', MEETUP_KINDS[$data['kind']] . ' added.');
+                }
+                redirect('admin?tab=meetups');
+            }
+            // Re-show exactly what was typed.
+            $formValues = ['id' => $postId];
+            foreach (array_keys(meetup_form_values(null)) as $k) {
+                if ($k !== 'id') {
+                    $formValues[$k] = input($_POST, $k, 3000);
+                }
+            }
+            break;
+
+        case 'toggle_meetup':
+            db()->prepare('UPDATE meetups SET active = 1 - active WHERE id = ?')->execute([$postId]);
+            flash('success', 'Updated.');
+            redirect('admin?tab=meetups');
+
+        case 'delete_meetup':
+            db()->prepare('DELETE FROM meetups WHERE id = ?')->execute([$postId]);
+            flash('success', 'Deleted. Listings that mentioned it are unchanged otherwise.');
+            redirect('admin?tab=meetups');
+
+        /* --- Charity --- */
+        /* --- Email (SMTP) --- */
+        case 'save_email':
+            $errorsFound = [];
+            $host = input($_POST, 'smtp_host', 255);
+            $port = (int) input($_POST, 'smtp_port', 5);
+            $security = input($_POST, 'smtp_security', 10);
+            $fromEmail = input($_POST, 'smtp_from_email', 254);
+            $siteUrl = rtrim(input($_POST, 'site_url', 500), '/');
+            if ($host !== '' && !preg_match('/^[A-Za-z0-9.\-]+$/', $host)) {
+                $errorsFound[] = 'The server name should look like smtp.example.org.';
+            }
+            if ($port < 1 || $port > 65535) {
+                $errorsFound[] = 'The port should be a number like 587 or 465.';
+            }
+            if ($fromEmail !== '' && !filter_var($fromEmail, FILTER_VALIDATE_EMAIL)) {
+                $errorsFound[] = 'The "from" email address doesn\'t look right.';
+            }
+            if ($siteUrl !== '' && (!preg_match('~^https?://~i', $siteUrl) || !filter_var($siteUrl, FILTER_VALIDATE_URL))) {
+                $errorsFound[] = 'The site address should be a full web address starting with https://';
+            }
+            if ($errorsFound) {
+                flash('error', implode(' ', $errorsFound) . ' Nothing was saved.');
+                redirect('admin?tab=email');
+            }
+            set_setting('smtp_enabled', !empty($_POST['smtp_enabled']) ? '1' : '0');
+            set_setting('smtp_host', $host);
+            set_setting('smtp_port', (string) $port);
+            set_setting('smtp_security', isset(SMTP_SECURITY[$security]) ? $security : 'tls');
+            set_setting('smtp_username', input($_POST, 'smtp_username', 255));
+            // The password is never shown again: blank keeps the saved one.
+            $password = is_string($_POST['smtp_password'] ?? null) ? $_POST['smtp_password'] : '';
+            if (!empty($_POST['clear_password'])) {
+                set_setting('smtp_password', '');
+            } elseif ($password !== '') {
+                set_setting('smtp_password', $password);
+            }
+            set_setting('smtp_from_email', $fromEmail);
+            set_setting('smtp_from_name', input($_POST, 'smtp_from_name', 100));
+            set_setting('site_url', $siteUrl === '' ? '' : $siteUrl . '/');
+            set_setting('require_email_verification', !empty($_POST['require_email_verification']) ? '1' : '0');
+            foreach (array_keys(EMAIL_NOTIFICATION_TYPES) as $type) {
+                set_setting('email_notify_' . $type, !empty($_POST['email_notify_' . $type]) ? '1' : '0');
+            }
+            flash('success', 'Email settings saved.' . (!empty($_POST['smtp_enabled']) && !mail_enabled()
+                ? ' Email is switched on, but it needs at least a server and a "from" address to send anything.' : ''));
+            redirect('admin?tab=email');
+
+        case 'test_email':
+            $to = input($_POST, 'test_to', 254);
+            if (!filter_var($to, FILTER_VALIDATE_EMAIL)) {
+                flash('error', 'Enter the email address to send the test to.');
+                redirect('admin?tab=email');
+            }
+            try {
+                $site = (string) config('site_name');
+                smtp_send(smtp_settings(), $to, "Test email from {$site}",
+                    "This is a test email from {$site}.\n\nIf you're reading this, the email settings work.\n\n" . site_url() . "\n");
+                flash('success', "Test email sent to {$to}. If it doesn't arrive in a few minutes, check the spam folder.");
+            } catch (Throwable $ex) {
+                flash('error', 'The test email failed: ' . $ex->getMessage());
+            }
+            redirect('admin?tab=email');
+
+        /* --- Terms and privacy pages --- */
+        case 'save_pages':
+            $email = input($_POST, 'contact_email', 254);
+            if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                flash('error', 'The contact email doesn\'t look right, so it wasn\'t saved.');
+            } else {
+                set_setting('contact_email', $email);
+            }
+            foreach (array_keys(POLICY_PAGES) as $page) {
+                $text = str_replace("\r\n", "\n", input($_POST, $page . '_text', 50000));
+                $isDefault = trim($text) === trim(default_policy_text($page));
+                // Store '' for the default wording, so future improvements to the default still apply.
+                $newValue = $isDefault ? '' : $text;
+                if ($newValue !== (setting($page . '_text') ?? '')) {
+                    set_setting($page . '_text', $newValue);
+                    set_setting($page . '_updated', date('Y-m-d'));
+                }
+            }
+            flash('success', 'Pages saved.');
+            redirect('admin?tab=pages');
+
+        case 'reset_page':
+            $page = input($_POST, 'page', 20);
+            if (isset(POLICY_PAGES[$page])) {
+                set_setting($page . '_text', '');
+                set_setting($page . '_updated', date('Y-m-d'));
+                flash('success', POLICY_PAGES[$page] . ' reset to the default wording.');
+            }
+            redirect('admin?tab=pages#' . $page);
+
+        case 'charity_settings':
+            set_setting('charity_enabled', !empty($_POST['charity_enabled']) ? '1' : '0');
+            set_setting('charity_info', input($_POST, 'charity_info', 2000));
+
+            // Footer donate button: blank link hides it.
+            $donateUrl = input($_POST, 'donate_url', 500);
+            if ($donateUrl !== '' && !preg_match('~^https?://~i', $donateUrl)) {
+                $donateUrl = 'https://' . $donateUrl;
+            }
+            if ($donateUrl !== '' && !filter_var($donateUrl, FILTER_VALIDATE_URL)) {
+                flash('error', 'The donate button link doesn\'t look like a web address, so it wasn\'t saved.');
+            } else {
+                set_setting('donate_url', $donateUrl);
+            }
+            set_setting('donate_label', input($_POST, 'donate_label', 40));
+            flash('success', 'Charity settings saved.');
+            redirect('admin?tab=charity');
+
+        case 'save_charity':
+            [$data, $formErrors] = validate_charity($_POST);
+            if (!$formErrors) {
+                if ($postId) {
+                    db()->prepare('UPDATE charities SET name = ?, number = ?, website = ?, description = ? WHERE id = ?')
+                        ->execute([...array_values($data), $postId]);
+                    flash('success', 'Charity saved.');
+                } else {
+                    db()->prepare('INSERT INTO charities (name, number, website, description) VALUES (?, ?, ?, ?)')
+                        ->execute(array_values($data));
+                    flash('success', 'Charity added.');
+                }
+                redirect('admin?tab=charity');
+            }
+            $formValues = ['id' => $postId] + $data;
+            break;
+
+        case 'toggle_charity':
+            db()->prepare('UPDATE charities SET active = 1 - active WHERE id = ?')->execute([$postId]);
+            flash('success', 'Updated. Listings only show a donation while its charity is active.');
+            redirect('admin?tab=charity');
+
+        case 'delete_charity':
+            db()->prepare('DELETE FROM charities WHERE id = ?')->execute([$postId]);
+            db()->prepare('UPDATE listings SET charity_percent = NULL WHERE charity_id IS NULL')->execute();
+            flash('success', 'Charity deleted. Listings that used it no longer show a donation.');
+            redirect('admin?tab=charity');
+
+        /* --- Members: email verification --- */
+        case 'reset_2fa':
+            $stmt = db()->prepare('SELECT * FROM users WHERE id = ?');
+            $stmt->execute([(int) ($_POST['user_id'] ?? 0)]);
+            if ($member = $stmt->fetch()) {
+                reset_two_factor((int) $member['id']);
+                security_email($member, 'An admin turned off two-factor sign-in on your account (authenticator app, passkeys and recovery codes), usually because you were locked out. You can set it up again from your Account page.');
+                flash('success', 'Two-factor sign-in is off for ' . $member['username'] . '. They can log in with just their password and set it up again.');
+            }
+            redirect($back);
+
+        case 'mark_verified':
+        case 'resend_verification':
+            $stmt = db()->prepare('SELECT * FROM users WHERE id = ?');
+            $stmt->execute([(int) ($_POST['user_id'] ?? 0)]);
+            if ($member = $stmt->fetch()) {
+                if ($action === 'mark_verified') {
+                    db()->prepare('UPDATE users SET email_verified_at = UTC_TIMESTAMP() WHERE id = ?')->execute([$member['id']]);
+                    flash('success', $member['username'] . '\'s email is marked as confirmed.');
+                } elseif (send_verification_email($member)) {
+                    flash('success', 'A new confirmation email was sent to ' . $member['email'] . '.');
+                } else {
+                    flash('error', 'The email couldn\'t be sent. Check the Email tab settings and error.log.');
+                }
+            }
+            redirect($back);
+
+        /* --- Members --- */
+        case 'make_admin':
+        case 'remove_admin':
+        case 'make_moderator':
+        case 'remove_moderator':
+        case 'ban':
+        case 'unban':
+        case 'delete':
+            $stmt = db()->prepare('SELECT * FROM users WHERE id = ?');
+            $stmt->execute([(int) ($_POST['user_id'] ?? 0)]);
+            $target = $stmt->fetch();
+            if (!$target) {
+                flash('error', 'Member not found.');
+                redirect($back);
+            }
+            $tid = (int) $target['id'];
+            $name = $target['username'];
+            if ($tid === $adminId) {
+                flash('error', 'You can\'t change your own account from here. Ask another admin.');
+                redirect($back);
+            }
+            if ($target['is_admin'] && in_array($action, ['ban', 'delete'], true)) {
+                flash('error', "Remove {$name}'s admin rights first.");
+                redirect($back);
+            }
+            if ($action === 'make_moderator'
+                && ($target['is_admin'] || $target['is_banned'] || !is_approved($target))) {
+                flash('error', 'Only active, approved members can be made moderators.');
+                redirect($back);
+            }
+            if ($action === 'remove_moderator' && empty($target['is_moderator'])) {
+                flash('info', "{$name} is not a moderator.");
+                redirect($back);
+            }
+            $wasUnapproved = $target['approval'] !== 'approved';
+            match ($action) {
+                'make_admin'       => db()->prepare("UPDATE users SET is_admin = 1, is_moderator = 0, approval = 'approved', email_verified_at = COALESCE(email_verified_at, UTC_TIMESTAMP()) WHERE id = ?")->execute([$tid]),
+                'remove_admin'     => db()->prepare('UPDATE users SET is_admin = 0, is_moderator = 0 WHERE id = ?')->execute([$tid]),
+                'make_moderator'   => db()->prepare('UPDATE users SET is_moderator = 1 WHERE id = ?')->execute([$tid]),
+                'remove_moderator' => db()->prepare('UPDATE users SET is_moderator = 0 WHERE id = ?')->execute([$tid]),
+                'ban'              => db()->prepare('UPDATE users SET is_banned = 1, is_moderator = 0 WHERE id = ?')->execute([$tid]),
+                'unban'        => db()->prepare('UPDATE users SET is_banned = 0 WHERE id = ?')->execute([$tid]),
+                'delete'       => delete_account($tid),
+            };
+            record_admin_action($adminId, $action . '_member', 'member', $tid, $name);
+            $approvalEmailSent = $action === 'make_admin' && $wasUnapproved ? send_approved_email($target) : false;
+            $message = match ($action) {
+                'make_admin'       => "{$name} is now an admin.",
+                'remove_admin'     => "{$name} is no longer an admin.",
+                'make_moderator'   => "{$name} is now a moderator.",
+                'remove_moderator' => "{$name} is no longer a moderator.",
+                'ban'              => "{$name} is suspended. They can't log in and their listings are hidden.",
+                'unban'            => "{$name} can log in again.",
+                'delete'           => "{$name}'s account, listings and messages were deleted.",
+            };
+            flash('success', $message . ($approvalEmailSent ? ' They have been sent an approval email.' : ''));
+            redirect($back);
+
+        default:
+            redirect($back);
+    }
+}
+
+/* ---------- Data for the page ---------- */
+$stats = db()->query(
+    "SELECT
+        (SELECT COUNT(*) FROM users) AS members,
+        (SELECT COUNT(*) FROM users WHERE is_banned = 1) AS suspended,
+        (SELECT COUNT(*) FROM listings WHERE status = 'active') AS live,
+        (SELECT COUNT(*) FROM messages) AS messages"
+)->fetch();
+
+$like = '%' . like_escape($q) . '%';
+$users = $listings = $meetups = $charities = $pending = $pendingMembers = $reports = $activity = [];
+
+if ($tab === 'review') {
+    if ($isSiteAdmin) {
+        $pendingMembers = db()->query(
+            "SELECT * FROM users WHERE approval = 'pending' AND is_banned = 0 ORDER BY created_at"
+        )->fetchAll();
+    }
+    $pending = db()->query(
+        "SELECT l.*, u.username, u.display_name, u.created_at AS member_since,
+            (SELECT COUNT(*) FROM listings x WHERE x.user_id = u.id AND x.status IN ('active','done')) AS approved_count
+         FROM listings l JOIN users u ON u.id = l.user_id
+         WHERE l.status = 'pending' ORDER BY l.updated_at"
+    )->fetchAll();
+} elseif ($tab === 'users') {
+    $sql = "SELECT u.*, (SELECT COUNT(*) FROM listings l WHERE l.user_id = u.id AND l.status <> 'removed') AS listing_count FROM users u";
+    $params = [];
+    if ($q !== '') {
+        $sql .= ' WHERE u.username LIKE ? OR u.display_name LIKE ? OR u.email LIKE ?';
+        $params = [$like, $like, $like];
+    }
+    $stmt = db()->prepare($sql . ' ORDER BY u.created_at DESC LIMIT 100');
+    $stmt->execute($params);
+    $users = $stmt->fetchAll();
+} elseif ($tab === 'listings') {
+    $sql = "SELECT l.id, l.title, l.status, l.category, l.subcategory, l.created_at, u.username, u.is_banned
+            FROM listings l JOIN users u ON u.id = l.user_id WHERE l.status <> 'removed'";
+    $params = [];
+    if ($q !== '') {
+        $sql .= ' AND (l.title LIKE ? OR l.description LIKE ? OR u.username LIKE ?)';
+        $params = [$like, $like, $like];
+    }
+    $stmt = db()->prepare($sql . ' ORDER BY l.created_at DESC LIMIT 100');
+    $stmt->execute($params);
+    $listings = $stmt->fetchAll();
+} elseif ($tab === 'meetups') {
+    $meetups = all_meetups();
+    if ($formValues === null) {
+        $formValues = meetup_form_values($editId ? find_meetup($editId) : null);
+    }
+} elseif ($tab === 'charity') {
+    $charities = all_charities();
+    if ($formValues === null) {
+        $formValues = ($editId ? find_charity($editId) : null)
+            ?? ['id' => 0, 'name' => '', 'number' => '', 'website' => '', 'description' => ''];
+    }
+} elseif ($tab === 'reports') {
+    $reports = db()->query(
+        'SELECT r.*, reporter.username AS reporter_username, reporter.display_name AS reporter_name,
+                target.username AS target_username, target.display_name AS target_name,
+                l.title AS listing_title, m.body AS message_body
+         FROM member_reports r
+         LEFT JOIN users reporter ON reporter.id = r.reporter_id
+         LEFT JOIN users target ON target.id = r.target_user_id
+         LEFT JOIN listings l ON l.id = r.listing_id
+         LEFT JOIN messages m ON m.id = r.message_id
+         ORDER BY FIELD(r.status, \'open\', \'reviewed\', \'dismissed\'), r.created_at DESC
+         LIMIT 200'
+    )->fetchAll();
+} elseif ($tab === 'activity') {
+    $activity = db()->query(
+        'SELECT a.*, u.username AS admin_username
+         FROM admin_audit_log a LEFT JOIN users u ON u.id = a.admin_id
+         ORDER BY a.created_at DESC, a.id DESC LIMIT 200'
+    )->fetchAll();
+}
+
+/** A small one-button POST form. */
+$button = function (string $action, array $fields, string $label, string $class = 'ghost', string $confirm = ''): string {
+    $html = '<form method="post" class="inline"' . ($confirm !== '' ? ' data-confirm="' . e($confirm) . '"' : '') . '>' . csrf_field()
+        . '<input type="hidden" name="action" value="' . e($action) . '">';
+    foreach ($fields as $k => $val) {
+        $html .= '<input type="hidden" name="' . e($k) . '" value="' . e($val) . '">';
+    }
+    return $html . '<button class="button small ' . e($class) . '">' . e($label) . '</button></form>';
+};
+
+render_header($isSiteAdmin ? 'Admin' : 'Moderation');
+?>
+<h1><?= $isSiteAdmin ? 'Admin' : 'Moderation' ?></h1>
+<?php if (!$isSiteAdmin): ?><p class="hint">Moderator access is limited to listing review and reports.</p><?php endif; ?>
+
+<div class="stats">
+    <div><strong><?= (int) $stats['members'] ?></strong> members</div>
+    <div><strong><?= (int) $stats['live'] ?></strong> live listings</div>
+    <div><strong><?= (int) $stats['messages'] ?></strong> messages</div>
+    <div><strong><?= (int) $stats['suspended'] ?></strong> suspended</div>
+</div>
+
+<nav class="tabs" aria-label="Admin sections">
+    <?php foreach ($visibleTabs as $t => $label): ?>
+        <a href="admin?tab=<?= e($t) ?>" <?= $tab === $t ? 'aria-current="page"' : '' ?>><?= e($label) ?><?php if ($t === 'review' && ($n = pending_count() + ($isSiteAdmin ? pending_member_count() : 0))): ?> <span class="badge"><?= $n ?></span><?php elseif ($t === 'reports' && ($n = (int) db()->query("SELECT COUNT(*) FROM member_reports WHERE status = 'open'")->fetchColumn())): ?> <span class="badge"><?= $n ?></span><?php endif; ?></a>
+    <?php endforeach; ?>
+</nav>
+
+<?php if ($tab === 'review'): ?>
+    <?php if ($isSiteAdmin && ($pendingMembers || member_approval_on())): ?>
+        <h2>New members</h2>
+        <?php if (!member_approval_on()): ?>
+            <p class="flash flash-info">Member approval is switched off, so new members can take part straight away. These signed up while it was on.</p>
+        <?php endif; ?>
+        <?php if (!$pendingMembers): ?>
+            <div class="empty"><p>No new members waiting.</p></div>
+        <?php endif; ?>
+        <?php foreach ($pendingMembers as $u): ?>
+            <article class="review-card member-card">
+                <div class="review-body">
+                    <p class="meta">Signed up <?= e(nice_date($u['created_at'])) ?></p>
+                    <h3><?= e($u['display_name']) ?> <span class="meta">@<?= e($u['username']) ?></span>
+                        <?php if ($u['pronouns'] !== ''): ?><span class="pronouns">(<?= e($u['pronouns']) ?>)</span><?php endif; ?></h3>
+                    <dl class="facts">
+                        <dt>Email</dt><dd><?= e($u['email']) ?> <?= is_email_verified($u) ? '<span class="tag">confirmed</span>' : '<span class="tag">not confirmed yet</span>' ?></dd>
+                        <?php if ($u['area'] !== ''): ?><dt>Area</dt><dd><?= e($u['area']) ?></dd><?php endif; ?>
+                    </dl>
+                    <?php if ($u['join_note'] !== ''): ?>
+                        <p class="meta"><?= e(join_question()) ?></p>
+                        <div class="description"><?= nl2br(e($u['join_note'])) ?></div>
+                    <?php else: ?>
+                        <p class="meta">They didn't answer the joining question.</p>
+                    <?php endif; ?>
+                    <div class="review-actions">
+                        <?= $button('approve_member', ['user_id' => $u['id']], 'Approve', '') ?>
+                        <form method="post" class="reject-form">
+                            <?= csrf_field() ?>
+                            <input type="hidden" name="action" value="reject_member">
+                            <input type="hidden" name="user_id" value="<?= (int) $u['id'] ?>">
+                            <label class="sr-only" for="mreason-<?= (int) $u['id'] ?>">Reason</label>
+                            <input id="mreason-<?= (int) $u['id'] ?>" name="reason" maxlength="500" placeholder="Reason (they'll see this when they log in)">
+                            <button class="button small danger">Reject</button>
+                        </form>
+                    </div>
+                </div>
+            </article>
+        <?php endforeach; ?>
+    <?php endif; ?>
+
+    <?php if (setting('require_approval') !== '1'): ?>
+        <p class="flash flash-info">Review is switched off, so new listings go live straight away.<?= $isSiteAdmin ? ' Turn it on in <a href="admin?tab=settings">Settings</a>.' : '' ?><?= $pending ? ' The listings below were submitted while it was on.' : '' ?></p>
+    <?php endif; ?>
+    <h2>Listings</h2>
+    <?php if (!$pending): ?>
+        <div class="empty"><p>Nothing waiting for review.</p></div>
+    <?php endif; ?>
+    <?php foreach ($pending as $l): $photo = photo_url($l['photo']); $donation = listing_donation($l); $lm = listing_meetups((int) $l['id']); $detailValues = listing_detail_values($l); $detailFields = listing_detail_fields($l['category'], $l['subcategory']); ?>
+        <article class="review-card">
+            <div class="review-photo<?= $photo ? '' : ' no-photo' ?>">
+                <?php if ($photo): ?><a href="<?= e($photo) ?>" target="_blank"><img src="<?= e($photo) ?>" alt="Photo of <?= e($l['title']) ?>"></a>
+                <?php else: ?><span aria-hidden="true"><?= e(mb_substr(category_name($l['category']), 0, 1)) ?></span><?php endif; ?>
+            </div>
+            <div class="review-body">
+                <p class="meta"><?= e(category_name($l['category'])) ?> › <?= e(subcategory_name($l['category'], $l['subcategory'])) ?>
+                    · submitted <?= e(nice_date($l['updated_at'])) ?></p>
+                <h2><a href="listing?id=<?= (int) $l['id'] ?>"><?= e($l['title']) ?></a></h2>
+                <p><span class="kind kind-<?= e($l['kind']) ?>"><?= e(LISTING_KINDS[$l['kind']]) ?></span> <strong><?= listing_price_label($l) ?></strong>
+                    <?php if ($donation): ?> · <span class="donation-tag"><?= (int) $donation['percent'] ?>% to <?= e($donation['charity']['name']) ?></span><?php endif; ?></p>
+                <dl class="facts">
+                    <?php if ($l['item_condition']): ?><dt>Condition</dt><dd><?= e(CONDITIONS[$l['item_condition']] ?? $l['item_condition']) ?></dd><?php endif; ?>
+                    <?php if ($l['washed']): ?><dt>Washed</dt><dd>Confirmed</dd><?php endif; ?>
+                    <?php if ($l['size'] !== ''): ?><dt>Size</dt><dd><?= e($l['size']) ?></dd><?php endif; ?>
+                    <?php foreach ($detailFields as $key => $field): ?>
+                        <?php if (($value = $detailValues[$key] ?? '') !== ''): ?>
+                            <dt><?= e($field['label']) ?></dt><dd><?= nl2br(e($value)) ?></dd>
+                        <?php endif; ?>
+                    <?php endforeach; ?>
+                    <dt>Area</dt><dd><?= e($l['area']) ?></dd>
+                    <?php if ($lm): ?><dt>Can bring to</dt><dd><?= e(implode(', ', array_map('meetup_label', $lm))) ?></dd><?php endif; ?>
+                    <dt>Lister</dt><dd><?= e($l['display_name']) ?> (@<?= e($l['username']) ?>), joined <?= e(nice_date($l['member_since'])) ?>, <?= (int) $l['approved_count'] ?> approved before</dd>
+                </dl>
+                <div class="description"><?= nl2br(e($l['description'])) ?></div>
+                <?php $allPhotos = listing_photos((int) $l['id']); if (count($allPhotos) > 1): ?>
+                    <div class="thumbs" aria-label="All photos">
+                        <?php foreach ($allPhotos as $i => $p): ?>
+                            <a class="thumb" href="<?= e(photo_url($p['file'])) ?>" target="_blank"><img src="<?= e(photo_url($p['file'])) ?>" alt="Photo <?= $i + 1 ?>"></a>
+                        <?php endforeach; ?>
+                    </div>
+                <?php endif; ?>
+                <?php if ($flags = find_banned_terms($l['title'] . ' ' . $l['description'])): ?>
+                    <p class="field-error">Flagged words: <?= e(implode(', ', $flags)) ?></p>
+                <?php endif; ?>
+                <div class="review-actions">
+                    <?= $button('approve', ['id' => $l['id']], 'Approve', '') ?>
+                    <form method="post" class="reject-form">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="reject">
+                        <input type="hidden" name="id" value="<?= (int) $l['id'] ?>">
+                        <label class="sr-only" for="reason-<?= (int) $l['id'] ?>">Reason</label>
+                        <input id="reason-<?= (int) $l['id'] ?>" name="reason" maxlength="500" placeholder="Reason for not approving (sent to the lister)">
+                        <button class="button small danger">Reject</button>
+                    </form>
+                </div>
+            </div>
+        </article>
+    <?php endforeach; ?>
+
+<?php elseif ($tab === 'reports'): ?>
+    <h2>Member reports</h2>
+    <?php if (!$reports): ?><div class="empty"><p>No reports yet.</p></div><?php endif; ?>
+    <?php foreach ($reports as $report): ?>
+        <article class="review-card member-card">
+            <div class="review-body">
+                <p class="meta"><?= e(ucfirst($report['status'])) ?> · reported <?= e(nice_date($report['created_at'])) ?>
+                    <?php if ($report['reporter_username']): ?> · by @<?= e($report['reporter_username']) ?><?php endif; ?></p>
+                <h3><?= e(ucfirst($report['reason'])) ?></h3>
+                <?php if ($report['details'] !== ''): ?><div class="description"><?= nl2br(e($report['details'])) ?></div><?php endif; ?>
+                <?php if ($report['target_name']): ?><p>Member: <?= e($report['target_name']) ?> (@<?= e($report['target_username']) ?>)</p><?php endif; ?>
+                <?php if ($report['listing_title']): ?><p>Listing: <a href="listing?id=<?= (int) $report['listing_id'] ?>"><?= e($report['listing_title']) ?></a></p><?php endif; ?>
+                <?php if ($report['message_body'] !== null): ?><div class="description"><?= nl2br(e($report['message_body'])) ?></div><?php endif; ?>
+                <?php if ($report['status'] === 'open'): ?>
+                    <form method="post" class="report-review-form">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="id" value="<?= (int) $report['id'] ?>">
+                        <label class="sr-only" for="report-note-<?= (int) $report['id'] ?>">Admin note</label>
+                        <input id="report-note-<?= (int) $report['id'] ?>" name="admin_note" maxlength="500" placeholder="Optional admin note">
+                        <button class="button small" name="action" value="resolve_report">Mark reviewed</button>
+                        <button class="button small danger" name="action" value="dismiss_report">Dismiss</button>
+                    </form>
+                <?php elseif ($report['admin_note'] !== ''): ?>
+                    <p class="meta">Admin note: <?= e($report['admin_note']) ?></p>
+                <?php endif; ?>
+            </div>
+        </article>
+    <?php endforeach; ?>
+
+<?php elseif ($tab === 'activity'): ?>
+    <h2>Moderation history</h2>
+    <p class="hint">Recent moderation decisions are recorded here. Entries are retained if their target account or listing is later deleted.</p>
+    <?php if (!$activity): ?><div class="empty"><p>No moderation actions have been recorded yet.</p></div><?php else: ?>
+        <div class="table-wrap">
+            <table class="list-table">
+                <thead><tr><th>When</th><th>Reviewed by</th><th>Action</th><th>Target</th><th>Note</th></tr></thead>
+                <tbody>
+                <?php foreach ($activity as $entry):
+                    $actionLabel = match ($entry['action']) {
+                        'resolve_report' => 'Reviewed report',
+                        'dismiss_report' => 'Dismissed report',
+                        'approve_member' => 'Approved member',
+                        'reject_member' => 'Rejected member',
+                        'approve_listing' => 'Approved listing',
+                        'reject_listing' => 'Rejected listing',
+                        'remove_listing' => 'Removed listing',
+                        'make_admin_member' => 'Made member admin',
+                        'remove_admin_member' => 'Removed admin rights',
+                        'make_moderator_member' => 'Made member moderator',
+                        'remove_moderator_member' => 'Removed moderator rights',
+                        'ban_member' => 'Suspended member',
+                        'unban_member' => 'Unsuspended member',
+                        'delete_member' => 'Deleted member',
+                        default => ucfirst(str_replace('_', ' ', $entry['action'])),
+                    };
+                    ?>
+                    <tr>
+                        <td><?= e(nice_date($entry['created_at'])) ?></td>
+                        <td><?= e($entry['admin_username'] ?? 'Deleted admin') ?></td>
+                        <td><?= e($actionLabel) ?></td>
+                        <td><?= e($entry['target_label']) ?> <span class="meta">(<?= e($entry['target_type']) ?> #<?= (int) $entry['target_id'] ?>)</span></td>
+                        <td><?= e($entry['note']) ?></td>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+    <?php endif; ?>
+
+<?php elseif ($tab === 'settings'): ?>
+    <form method="post" class="admin-panel">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="settings">
+        <label class="check">
+            <input type="checkbox" name="members_only" value="1" <?= members_only() ? 'checked' : '' ?>>
+            <span><strong>Members only</strong><br>
+            <span class="hint">Only logged-in members can browse, see listings, and see events &amp; places. Visitors can still read the house rules, log in and join.</span></span>
+        </label>
+        <label class="check">
+            <input type="checkbox" name="public_meetups" value="1" <?= public_meetups_enabled() ? 'checked' : '' ?>>
+            <span><strong>Show events &amp; places to visitors</strong><br>
+            <span class="hint">Turn this off to hide meetup pages and details from visitors. Approved members can still see them and use them on listings.</span></span>
+        </label>
+        <label class="check">
+            <input type="checkbox" name="require_approval" value="1" <?= setting('require_approval') === '1' ? 'checked' : '' ?>>
+            <span><strong>Review new listings before they go live</strong><br>
+            <span class="hint">New listings, and changes to live ones, wait in the Review tab until an admin or moderator approves them. Listers get a message when you approve or reject. Admins' own listings go live straight away.</span></span>
+        </label>
+        <label class="check">
+            <input type="checkbox" name="require_member_approval" value="1" <?= member_approval_on() ? 'checked' : '' ?>>
+            <span><strong>Approve new members before they can take part</strong><br>
+            <span class="hint">New sign-ups wait in the Review tab. Until you approve them they can log in but can't browse a members-only site, list things or send messages. Existing members aren't affected.</span></span>
+        </label>
+        <label class="check">
+            <input type="checkbox" name="demo_enabled" value="1" <?= setting('demo_enabled') === '1' ? 'checked' : '' ?>>
+            <span><strong>Enable the demo</strong><br>
+            <span class="hint">Show example listings and people to visitors. The demo is off by default.</span></span>
+        </label>
+        <label for="exit_url">Quick exit address <span class="hint">where the "Exit site" button and pressing Esc twice go</span></label>
+        <input id="exit_url" name="exit_url" maxlength="500" value="<?= e(setting('exit_url') ?? '') ?>" placeholder="<?= e(exit_url()) ?>">
+        <p class="hint">Pick an everyday site that won't draw attention, such as a weather or news page. Leave blank for BBC Weather.</p>
+
+        <label for="join_question">Question for new members <span class="hint">shown on the join form when member approval is on; answering is optional</span></label>
+        <input id="join_question" name="join_question" maxlength="300" value="<?= e(setting('join_question') ?? '') ?>" placeholder="<?= e(join_question()) ?>">
+        <fieldset class="category-toggles">
+            <legend>Categories and subcategories</legend>
+            <p class="hint">Untick a category or subcategory to hide it from browsing, the list-something form and the house rules page. Existing listings are kept, not deleted, and come back if you tick it again.</p>
+            <?php $disabled = disabled_categories(); ?>
+            <?php $disabledSubcategories = disabled_subcategories(); ?>
+            <div class="category-grid">
+                <?php foreach (categories() as $slug => $c): ?>
+                    <div class="category-group">
+                        <label class="check">
+                            <input type="checkbox" name="categories[]" value="<?= e($slug) ?>" <?= in_array($slug, $disabled, true) ? '' : 'checked' ?>>
+                            <strong><?= e($c['name']) ?></strong>
+                        </label>
+                        <div class="subcategory-toggles">
+                            <?php foreach ($c['subs'] as $subSlug => $sub): $key = "$slug/$subSlug"; ?>
+                                <label class="check">
+                                    <input type="checkbox" name="subcategories[]" value="<?= e($key) ?>" <?= in_array($key, $disabledSubcategories, true) ? '' : 'checked' ?>>
+                                    <span><?= e($sub['name']) ?></span>
+                                </label>
+                            <?php endforeach; ?>
+                        </div>
+                    </div>
+                <?php endforeach; ?>
+            </div>
+        </fieldset>
+
+        <button type="submit" class="button">Save settings</button>
+    </form>
+
+    <section class="admin-panel">
+        <h2>Database backup</h2>
+        <p class="hint">Download a complete SQL backup for restoring into a newly created empty database. It includes email addresses, password hashes, authentication keys, messages and SMTP settings; store it securely. The file is streamed to your device and isn't saved on this server.</p>
+        <form method="post" action="database-backup">
+            <?= csrf_field() ?>
+            <button type="submit" class="button">Download database backup</button>
+        </form>
+    </section>
+
+    <?php
+    $cronLast = setting('cron_last_run') ?? '';
+    $outbox = outbox_stats();
+    $failedJobs = db()->query("SELECT id, kind, payload, attempts, last_error, created_at FROM outbox WHERE status = 'failed' ORDER BY id DESC LIMIT 10")->fetchAll();
+    $cronUrl = site_url('cron?key=' . cron_key());
+    ?>
+    <section class="admin-panel wide-panel" id="cron">
+        <h2>Background tasks (cron)</h2>
+        <p class="hint">Cron is a scheduler on your web host that runs <code>cron.php</code> regularly. It sends emails and push alerts in the background, so pages stay fast and failed sends are retried. It also runs the daily notifications (saved-search digests and "is this still available?" reminders) once a day from <?= DAILY_JOB_HOUR ?>:00, and tidies up old records.</p>
+
+        <p class="flash <?= cron_running() ? 'flash-success' : 'flash-info' ?>">
+            <?php if (cron_running()): ?>
+                Cron is running. Last run <?= e(nice_date($cronLast)) ?>. Emails and push alerts are being sent in the background.
+            <?php elseif ($cronLast !== ''): ?>
+                Cron hasn't run since <?= e(nice_date($cronLast)) ?>. Until it does, emails and push alerts are sent straight away instead, so nothing is lost.
+            <?php else: ?>
+                Cron isn't set up yet. Emails and push alerts are sent straight away instead, so everything still works. Setting cron up makes pages faster and retries failed sends.
+            <?php endif; ?>
+        </p>
+        <?php if (($r = setting('cron_last_report') ?? '') !== ''): ?><p class="meta">Last report: <?= e($r) ?></p><?php endif; ?>
+
+        <div class="stats">
+            <div><strong><?= $outbox['queued'] ?></strong> waiting to send</div>
+            <div><strong><?= $outbox['sent_today'] ?></strong> sent in the last 24 hours</div>
+            <div><strong><?= $outbox['failed'] ?></strong> failed</div>
+        </div>
+
+        <h3>Set it up</h3>
+        <p>In your hosting control panel, look for <strong>Cron jobs</strong> (often under "Advanced"), choose <strong>every minute</strong> (or every 5 minutes if that's the shortest allowed), and paste <strong>one</strong> of these:</p>
+        <p class="meta">If your host lets you run commands (most cPanel and Plesk hosts):</p>
+        <pre class="cron-line"><code>php <?= e(__DIR__ . '/cron.php') ?> &gt; /dev/null 2&gt;&amp;1</code></pre>
+        <p class="meta">If your host only lets you visit a web address on a schedule:</p>
+        <pre class="cron-line"><code><?= e($cronUrl) ?></code></pre>
+        <p class="hint">Keep that address private: it contains a secret. Some hosts need the full path to PHP instead of just <code>php</code>, e.g. <code>/usr/local/bin/php</code>. Their help pages will say.</p>
+
+        <div class="review-actions">
+            <?= $button('cron_run_now', [], 'Run now', '') ?>
+            <?= $button('cron_run_now', ['daily' => '1'], 'Run now, including the daily job', 'ghost', 'Run the daily notifications now? Members may get their digest and reminders today instead of tomorrow.') ?>
+            <?= $button('cron_new_key', [], 'Make a new secret', 'ghost', 'Make a new cron secret? The current web address will stop working until you update your cron job.') ?>
+        </div>
+
+        <?php if ($failedJobs): ?>
+            <h3>Failed messages</h3>
+            <p class="hint">These were tried <?= OUTBOX_MAX_ATTEMPTS ?> times. Check the E-mail settings, then try them again.</p>
+            <div class="table-wrap">
+                <table class="list-table">
+                    <thead><tr><th>Type</th><th>To</th><th>Reason</th><th>Queued</th></tr></thead>
+                    <tbody>
+                    <?php foreach ($failedJobs as $j): $p = json_decode((string) $j['payload'], true) ?: []; ?>
+                        <tr>
+                            <td><?= $j['kind'] === 'email' ? 'Email' : 'Push' ?></td>
+                            <td><?= e($j['kind'] === 'email' ? (string) ($p['to'] ?? '') : 'Member #' . (int) ($p['user_id'] ?? 0)) ?><br>
+                                <span class="meta"><?= e((string) ($p['subject'] ?? $p['title'] ?? '')) ?></span></td>
+                            <td><?= e($j['last_error']) ?></td>
+                            <td><?= e(nice_date($j['created_at'])) ?></td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+            <div class="review-actions">
+                <?= $button('outbox_retry', [], 'Try all failed messages again', '') ?>
+                <?= $button('outbox_clear_failed', [], 'Remove failed messages', 'danger', 'Remove all failed messages? They won\'t be sent.') ?>
+            </div>
+        <?php endif; ?>
+    </section>
+
+<?php elseif ($tab === 'users' || $tab === 'listings'): ?>
+    <form class="filters" method="get" action="admin">
+        <input type="hidden" name="tab" value="<?= e($tab) ?>">
+        <label class="sr-only" for="q">Search</label>
+        <input id="q" name="q" type="search" value="<?= e($q) ?>"
+               placeholder="<?= $tab === 'users' ? 'Search username, name or email' : 'Search title, description or username' ?>">
+        <button type="submit" class="button">Search</button>
+    </form>
+<?php endif; ?>
+
+<?php if ($tab === 'users'): ?>
+    <div class="table-wrap">
+        <table class="list-table">
+            <thead><tr><th>Member</th><th>Email</th><th>Joined</th><th>Listings</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody>
+            <?php foreach ($users as $u): $self = (int) $u['id'] === $adminId; ?>
+                <tr class="<?= $u['is_banned'] ? 'is-done' : '' ?>">
+                    <td><strong><?= e($u['display_name']) ?></strong><br><span class="meta">@<?= e($u['username']) ?></span></td>
+                    <td><?= e($u['email']) ?></td>
+                    <td><?= e(nice_date($u['created_at'])) ?></td>
+                    <td><?= (int) $u['listing_count'] ?></td>
+                    <td>
+                        <?php if ($u['is_admin']): ?><span class="tag">admin</span><?php endif; ?>
+                        <?php if ($u['is_moderator']): ?><span class="tag">moderator</span><?php endif; ?>
+                        <?php if ($u['is_banned']): ?><span class="tag">suspended</span><?php endif; ?>
+                        <?php if ($u['approval'] === 'pending'): ?><a class="tag" href="admin?tab=review">waiting for approval</a><?php endif; ?>
+                        <?php if ($u['approval'] === 'rejected'): ?><span class="tag">not approved</span><?php endif; ?>
+                        <?php if (!is_email_verified($u)): ?><span class="tag">email not confirmed</span><?php endif; ?>
+                        <?php if (has_two_factor($u)): ?><span class="tag">2FA on</span><?php endif; ?>
+                    </td>
+                    <td class="actions">
+                        <?php if (!$self && has_two_factor($u)): ?>
+                            <?= $button('reset_2fa', ['user_id' => $u['id']], 'Reset 2FA', 'ghost', 'Turn off two-factor sign-in for ' . $u['username'] . '? Only do this if you\'re sure it\'s really them asking (they\'ll get an email).') ?>
+                        <?php endif; ?>
+                        <?php if ($self): ?>
+                            <span class="meta">You</span>
+                        <?php elseif ($u['is_admin']): ?>
+                            <?= $button('remove_admin', ['user_id' => $u['id']], 'Remove admin') ?>
+                        <?php else: ?>
+                            <?php if ($u['is_moderator']): ?>
+                                <?= $button('remove_moderator', ['user_id' => $u['id']], 'Remove moderator') ?>
+                            <?php elseif (!$u['is_banned'] && is_approved($u)): ?>
+                                <?= $button('make_moderator', ['user_id' => $u['id']], 'Make moderator', 'ghost', 'Give ' . $u['username'] . ' access to listing review and reports only?') ?>
+                            <?php endif; ?>
+                            <?php if (!$u['is_banned']): ?>
+                                <?php if ($u['approval'] !== 'approved'): ?>
+                                    <?= $button('approve_member', ['user_id' => $u['id']], 'Approve') ?>
+                                <?php endif; ?>
+                                <?php if (!is_email_verified($u)): ?>
+                                    <?php if (mail_enabled()): ?><?= $button('resend_verification', ['user_id' => $u['id']], 'Resend email') ?><?php endif; ?>
+                                    <?= $button('mark_verified', ['user_id' => $u['id']], 'Mark email confirmed', 'ghost', 'Mark ' . $u['username'] . '\'s email as confirmed without them clicking the link?') ?>
+                                <?php endif; ?>
+                                <?= $button('make_admin', ['user_id' => $u['id']], 'Make admin', 'ghost', 'Give ' . $u['username'] . ' full admin rights?') ?>
+                                <?= $button('ban', ['user_id' => $u['id']], 'Suspend', 'ghost', 'Suspend ' . $u['username'] . '? They won\'t be able to log in and their listings will be hidden.') ?>
+                            <?php else: ?>
+                                <?= $button('unban', ['user_id' => $u['id']], 'Unsuspend') ?>
+                            <?php endif; ?>
+                            <?= $button('delete', ['user_id' => $u['id']], 'Delete', 'danger', 'Permanently delete ' . $u['username'] . ' with all their listings and messages?') ?>
+                        <?php endif; ?>
+                    </td>
+                </tr>
+            <?php endforeach; ?>
+            <?php if (!$users): ?><tr><td colspan="6" class="meta">No members found.</td></tr><?php endif; ?>
+            </tbody>
+        </table>
+    </div>
+
+<?php elseif ($tab === 'listings'): ?>
+    <div class="table-wrap">
+        <table class="list-table">
+            <thead><tr><th>Listing</th><th>Category</th><th>Lister</th><th>Status</th><th>Listed</th><th></th></tr></thead>
+            <tbody>
+            <?php foreach ($listings as $l): ?>
+                <tr class="<?= $l['status'] === 'done' ? 'is-done' : '' ?>">
+                    <td><a href="listing?id=<?= (int) $l['id'] ?>"><?= e($l['title']) ?></a></td>
+                    <td><?= e(subcategory_name($l['category'], $l['subcategory'])) ?></td>
+                    <td>@<?= e($l['username']) ?><?= $l['is_banned'] ? ' <span class="tag">suspended</span>' : '' ?></td>
+                    <td><?= e(LISTING_STATUSES[$l['status']] ?? $l['status']) ?></td>
+                    <td><?= e(nice_date($l['created_at'])) ?></td>
+                    <td><?= $button('delete_listing', ['id' => $l['id']], 'Remove', 'danger', 'Remove this listing from the site? Existing conversations and messages will be kept.') ?></td>
+                </tr>
+            <?php endforeach; ?>
+            <?php if (!$listings): ?><tr><td colspan="6" class="meta">No listings found.</td></tr><?php endif; ?>
+            </tbody>
+        </table>
+    </div>
+
+<?php elseif ($tab === 'meetups'): $f = $formValues; ?>
+    <p>Swap events and regular places appear on the <a href="meetups">Events &amp; places</a> page. Listers can tick which ones they'll bring an item to, and people can filter listings by them. Past events drop off automatically.</p>
+
+    <div class="table-wrap">
+        <table class="list-table">
+            <thead><tr><th>Name</th><th>Type</th><th>When / where</th><th>Items</th><th>Going</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody>
+            <?php foreach ($meetups as $m):
+                $rsvpDate = null;
+                if ($m['kind'] === 'event') {
+                    $nextOccurrence = meetup_next($m);
+                    if ($nextOccurrence && meetup_occurrence($m, $nextOccurrence->format('Y-m-d'))) {
+                        $rsvpDate = $nextOccurrence->format('Y-m-d');
+                    } else {
+                        $rsvpDate = meetup_latest_rsvp_date((int) $m['id']);
+                    }
+                }
+                $rsvpAttendees = $rsvpDate ? meetup_rsvp_attendees((int) $m['id'], $rsvpDate) : [];
+            ?>
+                <tr class="<?= $m['is_current'] ? '' : 'is-done' ?>">
+                    <td><strong><?= e($m['name']) ?></strong></td>
+                    <td><?= e(MEETUP_KINDS[$m['kind']]) ?></td>
+                    <td><?php if ($m['kind'] === 'event'): ?><?= e(meetup_when($m)) ?><br><?php endif; ?><span class="meta"><?= e($m['location']) ?></span></td>
+                    <td><?= (int) $m['listing_count'] ?></td>
+                    <td>
+                        <?php if ($rsvpDate): ?>
+                            <details>
+                                <summary><?= count($rsvpAttendees) ?> going · <?= e(date('D j M Y', strtotime($rsvpDate))) ?></summary>
+                                <?php if ($rsvpAttendees): ?>
+                                    <ul><?php foreach ($rsvpAttendees as $attendee): ?><li><?= e($attendee['display_name']) ?> (@<?= e($attendee['username']) ?>)</li><?php endforeach; ?></ul>
+                                <?php else: ?>
+                                    <span class="meta">No RSVPs.</span>
+                                <?php endif; ?>
+                            </details>
+                        <?php else: ?>—<?php endif; ?>
+                    </td>
+                    <td><?= !$m['active'] ? 'Hidden' : ($m['is_current'] ? 'Showing' : 'Finished') ?></td>
+                    <td class="actions">
+                        <a class="button small ghost" href="admin?tab=meetups&amp;edit=<?= (int) $m['id'] ?>#meetup-form">Edit</a>
+                        <?= $button('toggle_meetup', ['id' => $m['id']], $m['active'] ? 'Hide' : 'Show') ?>
+                        <?= $button('delete_meetup', ['id' => $m['id']], 'Delete', 'danger', 'Delete ' . $m['name'] . '?') ?>
+                    </td>
+                </tr>
+            <?php endforeach; ?>
+            <?php if (!$meetups): ?><tr><td colspan="7" class="meta">No events or places yet. Add one below.</td></tr><?php endif; ?>
+            </tbody>
+        </table>
+    </div>
+
+    <form method="post" class="admin-panel" id="meetup-form" action="admin?tab=meetups" novalidate>
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="save_meetup">
+        <input type="hidden" name="id" value="<?= (int) $f['id'] ?>">
+        <h2><?= $f['id'] ? 'Edit ' . e($f['name']) : 'Add an event or place' ?></h2>
+
+        <fieldset>
+            <legend>Type</legend>
+            <div class="radio-row">
+                <?php foreach (MEETUP_KINDS as $k => $label): ?>
+                    <label class="radio"><input type="radio" name="kind" value="<?= e($k) ?>" <?= $f['kind'] === $k ? 'checked' : '' ?>> <?= e($label) ?></label>
+                <?php endforeach; ?>
+            </div>
+            <p class="hint">An event can be one-off or repeating, with or without set dates. A regular place is somewhere members can always meet, such as a community centre during opening hours.</p>
+            <?= field_error($formErrors, 'kind') ?>
+        </fieldset>
+
+        <label for="m-name">Name</label>
+        <input id="m-name" name="name" maxlength="120" value="<?= e($f['name']) ?>" placeholder="e.g. Winter Clothes Swap">
+        <?= field_error($formErrors, 'name') ?>
+
+        <label for="m-location">Where</label>
+        <input id="m-location" name="location" maxlength="200" value="<?= e($f['location']) ?>" placeholder="e.g. Gloucester Library, Brunswick Road, Gloucester">
+        <?= field_error($formErrors, 'location') ?>
+
+        <div id="meetup-schedule">
+            <label for="m-repeat-rule">Repeats</label>
+            <select id="m-repeat-rule" name="repeat_rule"><?php foreach (REPEAT_RULES as $k => $label): ?><option value="<?= e((string) $k) ?>" <?= (string) $f['repeat_rule'] === (string) $k ? 'selected' : '' ?>><?= e($label) ?></option><?php endforeach; ?></select>
+
+            <div id="schedule-once" class="charity-row">
+                <div>
+                    <label for="m-starts">Starts <span class="hint">optional</span></label>
+                    <input id="m-starts" name="starts_at" type="datetime-local" value="<?= e($f['starts_at']) ?>">
+                    <?= field_error($formErrors, 'starts_at') ?>
+                </div>
+                <div>
+                    <label for="m-ends">Ends <span class="hint">optional</span></label>
+                    <input id="m-ends" name="ends_at" type="datetime-local" value="<?= e($f['ends_at']) ?>">
+                    <?= field_error($formErrors, 'ends_at') ?>
+                </div>
+                <p class="hint full">Leave both empty if the date isn't fixed yet. It will show as "Date to be confirmed" until you add one or hide it.</p>
+            </div>
+
+            <div id="schedule-repeat">
+                <div class="charity-row">
+                    <div id="m-week-field">
+                        <label for="m-repeat-week">Which week</label>
+                        <select id="m-repeat-week" name="repeat_week"><option value="">Choose…</option><?php foreach (MONTH_WEEKS as $k => $label): ?><option value="<?= e((string) $k) ?>" <?= (string) $f['repeat_week'] === (string) $k ? 'selected' : '' ?>><?= e($label) ?></option><?php endforeach; ?></select>
+                        <?= field_error($formErrors, 'repeat_week') ?>
+                    </div>
+                    <div>
+                        <label for="m-repeat-weekday">Day</label>
+                        <select id="m-repeat-weekday" name="repeat_weekday"><option value="">Choose…</option><?php foreach (WEEKDAYS as $k => $label): ?><option value="<?= e((string) $k) ?>" <?= (string) $f['repeat_weekday'] === (string) $k ? 'selected' : '' ?>><?= e($label) ?></option><?php endforeach; ?></select>
+                        <?= field_error($formErrors, 'repeat_weekday') ?>
+                    </div>
+                </div>
+                <div class="charity-row">
+                    <div>
+                        <label for="m-start-time">From <span class="hint">optional</span></label>
+                        <input id="m-start-time" name="start_time" type="time" value="<?= e($f['start_time']) ?>">
+                        <?= field_error($formErrors, 'start_time') ?>
+                    </div>
+                    <div>
+                        <label for="m-end-time">To <span class="hint">optional</span></label>
+                        <input id="m-end-time" name="end_time" type="time" value="<?= e($f['end_time']) ?>">
+                        <?= field_error($formErrors, 'end_time') ?>
+                    </div>
+                </div>
+                <div class="charity-row">
+                    <div>
+                        <label for="m-repeat-from">Starting on <span class="hint">optional</span></label>
+                        <input id="m-repeat-from" name="repeat_from" type="date" value="<?= e($f['repeat_from']) ?>">
+                        <?= field_error($formErrors, 'repeat_from') ?>
+                    </div>
+                    <div>
+                        <label for="m-repeat-until">Until <span class="hint">optional</span></label>
+                        <input id="m-repeat-until" name="repeat_until" type="date" value="<?= e($f['repeat_until']) ?>">
+                        <?= field_error($formErrors, 'repeat_until') ?>
+                    </div>
+                </div>
+                <p class="hint">For "every two weeks", the first session is the first matching day on or after the starting date (or the day you add it).</p>
+            </div>
+
+            <label for="m-schedule-note">Schedule note <span class="hint">optional, e.g. "Except bank holidays" or "Dates announced on our Discord"</span></label>
+            <input id="m-schedule-note" name="schedule_note" maxlength="200" value="<?= e($f['schedule_note']) ?>">
+        </div>
+
+        <label for="m-desc">Details <span class="hint">optional: opening times, access, what to bring</span></label>
+        <textarea id="m-desc" name="description" rows="4" maxlength="3000"><?= e($f['description']) ?></textarea>
+
+        <button type="submit" class="button"><?= $f['id'] ? 'Save changes' : 'Add' ?></button>
+        <?php if ($f['id']): ?><a class="button ghost" href="admin?tab=meetups">Cancel</a><?php endif; ?>
+    </form>
+
+<?php elseif ($tab === 'charity'): $f = $formValues; ?>
+    <form method="post" class="admin-panel" action="admin?tab=charity">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="charity_settings">
+        <label class="check">
+            <input type="checkbox" name="charity_enabled" value="1" <?= charity_enabled() ? 'checked' : '' ?>>
+            <span><strong>Let sellers donate part of a sale to charity</strong><br>
+            <span class="hint">Sellers of items for sale can pick one of the active charities below and a percentage, which is shown on their listing. Switching this off hides all donation details.</span></span>
+        </label>
+        <label for="charity_info">Note for sellers <span class="hint">optional, shown on the listing form</span></label>
+        <textarea id="charity_info" name="charity_info" rows="3" maxlength="2000" placeholder="e.g. Please donate through the charity's website after the sale and keep the receipt."><?= e(charity_info()) ?></textarea>
+
+        <h3>Donate button</h3>
+        <p class="hint">Shows a button in the footer of every page, next to the light/dark switch. Leave the link empty to hide it.</p>
+        <div class="charity-row">
+            <div>
+                <label for="donate_url">Link to the donation page</label>
+                <input id="donate_url" name="donate_url" maxlength="500" value="<?= e(setting('donate_url') ?? '') ?>" placeholder="https://">
+            </div>
+            <div>
+                <label for="donate_label">Button text</label>
+                <input id="donate_label" name="donate_label" maxlength="40" value="<?= e(setting('donate_label') ?? '') ?>" placeholder="Donate">
+            </div>
+        </div>
+        <button type="submit" class="button">Save</button>
+        <?php if (charity_enabled() && !array_filter($charities, fn ($c) => $c['active'])): ?>
+            <p class="field-error">Donations are switched on, but sellers won't see the option until you add an active charity.</p>
+        <?php endif; ?>
+    </form>
+
+    <h2>Charities</h2>
+    <div class="table-wrap">
+        <table class="list-table">
+            <thead><tr><th>Charity</th><th>Number</th><th>Live listings</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody>
+            <?php foreach ($charities as $c): ?>
+                <tr class="<?= $c['active'] ? '' : 'is-done' ?>">
+                    <td><strong><?= e($c['name']) ?></strong>
+                        <?php if ($c['website'] !== ''): ?><br><a class="meta" href="<?= e($c['website']) ?>" rel="noopener noreferrer" target="_blank"><?= e(preg_replace('~^https?://~', '', $c['website'])) ?></a><?php endif; ?></td>
+                    <td><?= e($c['number']) ?></td>
+                    <td><?= (int) $c['listing_count'] ?></td>
+                    <td><?= $c['active'] ? 'Active' : 'Hidden' ?></td>
+                    <td class="actions">
+                        <a class="button small ghost" href="admin?tab=charity&amp;edit=<?= (int) $c['id'] ?>#charity-form">Edit</a>
+                        <?= $button('toggle_charity', ['id' => $c['id']], $c['active'] ? 'Hide' : 'Show') ?>
+                        <?= $button('delete_charity', ['id' => $c['id']], 'Delete', 'danger', 'Delete ' . $c['name'] . '? Listings using it will stop showing a donation.') ?>
+                    </td>
+                </tr>
+            <?php endforeach; ?>
+            <?php if (!$charities): ?><tr><td colspan="5" class="meta">No charities yet. Add one below.</td></tr><?php endif; ?>
+            </tbody>
+        </table>
+    </div>
+
+    <form method="post" class="admin-panel" id="charity-form" action="admin?tab=charity" novalidate>
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="save_charity">
+        <input type="hidden" name="id" value="<?= (int) $f['id'] ?>">
+        <h2><?= $f['id'] ? 'Edit ' . e($f['name']) : 'Add a charity' ?></h2>
+
+        <label for="c-name">Name</label>
+        <input id="c-name" name="name" maxlength="120" value="<?= e($f['name']) ?>">
+        <?= field_error($formErrors, 'name') ?>
+
+        <label for="c-number">Registered charity number <span class="hint">optional</span></label>
+        <input id="c-number" name="number" maxlength="40" value="<?= e($f['number']) ?>">
+
+        <label for="c-website">Website <span class="hint">optional</span></label>
+        <input id="c-website" name="website" maxlength="255" value="<?= e($f['website']) ?>" placeholder="https://">
+        <?= field_error($formErrors, 'website') ?>
+
+        <label for="c-desc">Short description <span class="hint">optional, shown on listings</span></label>
+        <textarea id="c-desc" name="description" rows="3" maxlength="2000"><?= e($f['description']) ?></textarea>
+
+        <button type="submit" class="button"><?= $f['id'] ? 'Save changes' : 'Add charity' ?></button>
+        <?php if ($f['id']): ?><a class="button ghost" href="admin?tab=charity">Cancel</a><?php endif; ?>
+    </form>
+
+<?php elseif ($tab === 'pages'): ?>
+    <p>These pages are linked in the footer of every page, and new members agree to them when they join. The default wording is a starting point for a UK community site, not legal advice. Please read it and adjust it to how you actually run things.</p>
+
+    <form method="post" class="admin-panel wide-panel" action="admin?tab=pages">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="save_pages">
+
+        <label for="contact_email">Contact email <span class="hint">shown wherever the pages say {contact_email}</span></label>
+        <input id="contact_email" name="contact_email" type="email" maxlength="254" value="<?= e(contact_email()) ?>" placeholder="e.g. hello@example.org">
+        <?php if (contact_email() === ''): ?>
+            <p class="field-error">No contact email yet. The privacy policy needs one so people can ask about their data.</p>
+        <?php endif; ?>
+
+        <details class="hint format-help">
+            <summary>How to format the text</summary>
+            <ul>
+                <li><code>## Heading</code> for a heading, <code>### Smaller heading</code> for a subheading</li>
+                <li><code>- item</code> for a bullet point</li>
+                <li>A blank line starts a new paragraph</li>
+                <li>Web addresses and email addresses become links automatically</li>
+                <li><code>{site_name}</code> and <code>{contact_email}</code> are filled in for you</li>
+            </ul>
+        </details>
+
+        <?php foreach (POLICY_PAGES as $page => $title): $updated = policy_updated($page); ?>
+            <h2 id="<?= e($page) ?>"><?= e($title) ?></h2>
+            <p class="meta">
+                <?= (setting($page . '_text') ?? '') === '' ? 'Using the default wording.' : 'Customised.' ?>
+                <?php if ($updated): ?>Last changed <?= e((new DateTimeImmutable($updated))->format('j M Y')) ?>.<?php endif; ?>
+                <a href="<?= e($page) ?>" target="_blank">View page</a>
+            </p>
+            <label class="sr-only" for="<?= e($page) ?>_text"><?= e($title) ?></label>
+            <textarea id="<?= e($page) ?>_text" name="<?= e($page) ?>_text" rows="18" class="policy-editor"><?= e(policy_text($page)) ?></textarea>
+        <?php endforeach; ?>
+
+        <button type="submit" class="button">Save pages</button>
+    </form>
+
+    <div class="admin-panel wide-panel">
+        <strong>Start again</strong>
+        <p class="hint">Replace a page with the default wording. Your changes to that page will be lost.</p>
+        <?php foreach (POLICY_PAGES as $page => $title): ?>
+            <?= $button('reset_page', ['page' => $page], 'Reset ' . strtolower($title), 'danger', 'Replace your ' . strtolower($title) . ' with the default wording? Your changes will be lost.') ?>
+        <?php endforeach; ?>
+    </div>
+<?php elseif ($tab === 'email'): $smtp = smtp_settings(); ?>
+    <p>Set up an email server so the site can send emails, such as "confirm your email" links for new members and "you're approved" messages. Your hosting control panel usually lists these details under Email accounts, or use a service like Brevo, Mailgun or your email provider's SMTP settings.</p>
+
+    <p class="flash <?= mail_enabled() ? 'flash-success' : 'flash-info' ?>">
+        <?= mail_enabled() ? 'Email is switched on.' : 'Email is switched off, so the site doesn\'t send any emails and new members don\'t need to confirm their address.' ?>
+    </p>
+
+    <form method="post" class="admin-panel wide-panel" action="admin?tab=email" autocomplete="off">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="save_email">
+
+        <label class="check">
+            <input type="checkbox" name="smtp_enabled" value="1" <?= $smtp['enabled'] ? 'checked' : '' ?>>
+            <span><strong>Send email</strong><br><span class="hint">Tip: fill in the details, save, and send a test email below before switching this on.</span></span>
+        </label>
+
+        <h2>Server</h2>
+        <div class="charity-row">
+            <div>
+                <label for="smtp_host">SMTP server</label>
+                <input id="smtp_host" name="smtp_host" maxlength="255" value="<?= e($smtp['host']) ?>" placeholder="e.g. smtp.example.org">
+            </div>
+            <div>
+                <label for="smtp_port">Port</label>
+                <input id="smtp_port" name="smtp_port" inputmode="numeric" maxlength="5" value="<?= (int) $smtp['port'] ?>">
+            </div>
+        </div>
+        <label for="smtp_security">Security</label>
+        <select id="smtp_security" name="smtp_security">
+            <?php foreach (SMTP_SECURITY as $k => $label): ?>
+                <option value="<?= e($k) ?>" <?= $smtp['security'] === $k ? 'selected' : '' ?>><?= e($label) ?></option>
+            <?php endforeach; ?>
+        </select>
+        <div class="charity-row">
+            <div>
+                <label for="smtp_username">Username <span class="hint">often your full email address</span></label>
+                <input id="smtp_username" name="smtp_username" maxlength="255" value="<?= e($smtp['username']) ?>" autocomplete="off">
+            </div>
+            <div>
+                <label for="smtp_password">Password</label>
+                <input id="smtp_password" name="smtp_password" type="password" autocomplete="new-password"
+                       placeholder="<?= $smtp['password'] !== '' ? 'Saved. Leave blank to keep it' : '' ?>">
+                <?php if ($smtp['password'] !== ''): ?>
+                    <label class="check"><input type="checkbox" name="clear_password" value="1"> Remove the saved password</label>
+                <?php endif; ?>
+            </div>
+        </div>
+
+        <h2>Sender</h2>
+        <div class="charity-row">
+            <div>
+                <label for="smtp_from_email">"From" email address</label>
+                <input id="smtp_from_email" name="smtp_from_email" type="email" maxlength="254" value="<?= e($smtp['from_email']) ?>" placeholder="e.g. noreply@example.org">
+            </div>
+            <div>
+                <label for="smtp_from_name">"From" name</label>
+                <input id="smtp_from_name" name="smtp_from_name" maxlength="100" value="<?= e(setting('smtp_from_name') ?? '') ?>" placeholder="<?= e((string) config('site_name')) ?>">
+            </div>
+        </div>
+        <p class="hint">Use an address your email server is allowed to send from, or emails may be rejected or land in spam.</p>
+
+        <h2>Links in emails</h2>
+        <label for="site_url">Site address</label>
+        <input id="site_url" name="site_url" maxlength="500" value="<?= e(setting('site_url') ?? '') ?>" placeholder="<?= e(site_url()) ?>">
+        <p class="hint">The full address of this site, used for links in emails. Leave blank to use <code><?= e(site_url()) ?></code>, but setting it is safer.</p>
+
+        <h2>New members</h2>
+        <label class="check">
+            <input type="checkbox" name="require_email_verification" value="1" <?= setting('require_email_verification') !== '0' ? 'checked' : '' ?>>
+            <span><strong>New members must confirm their email address</strong><br>
+            <span class="hint">They're sent a link when they join and can't take part until they click it. Only applies while email is switched on. Existing members aren't affected.</span></span>
+        </label>
+
+        <h2>Email notifications</h2>
+        <p class="hint">These notifications are sent only when the SMTP email service above is enabled. They're on by default and can be switched off individually.</p>
+        <?php foreach (EMAIL_NOTIFICATION_TYPES as $type => $label): ?>
+            <label class="check">
+                <input type="checkbox" name="email_notify_<?= e($type) ?>" value="1" <?= email_notification_enabled($type) ? 'checked' : '' ?>>
+                <span><strong><?= e($label) ?></strong>
+                    <?php if ($type === 'listing_submitted'): ?><br><span class="hint">When admin review is required, the email immediately says the listing is pending and not yet visible.</span><?php endif; ?>
+                </span>
+            </label>
+        <?php endforeach; ?>
+
+        <button type="submit" class="button">Save email settings</button>
+    </form>
+
+    <form method="post" class="admin-panel wide-panel" action="admin?tab=email">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="test_email">
+        <strong>Send a test email</strong>
+        <p class="hint">Uses the saved settings, even if sending is switched off, and shows the mail server's reply if it fails.</p>
+        <div class="reject-form">
+            <label class="sr-only" for="test_to">Send to</label>
+            <input id="test_to" name="test_to" type="email" value="<?= e($admin['email']) ?>">
+            <button class="button small">Send test</button>
+        </div>
+    </form>
+<?php endif; ?>
+<?php render_footer();

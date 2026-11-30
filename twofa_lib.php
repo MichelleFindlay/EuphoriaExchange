@@ -1,0 +1,232 @@
+<?php
+declare(strict_types=1);
+
+/*
+ * Two-factor sign-in: authenticator app codes (TOTP, RFC 6238), recovery codes,
+ * and the "second step" of logging in. Passkeys live in webauthn_lib.php.
+ */
+
+const TOTP_PERIOD = 30;
+const TOTP_DIGITS = 6;
+const RECOVERY_CODE_COUNT = 10;
+const TWOFA_LOGIN_MINUTES = 10;   // how long the second step stays open after the password
+const TWOFA_MAX_TRIES = 5;
+
+/* ---------- Base32 (authenticator app secrets) ---------- */
+
+function base32_encode(string $bin): string
+{
+    $alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+    $bits = '';
+    foreach (str_split($bin) as $c) {
+        $bits .= str_pad(decbin(ord($c)), 8, '0', STR_PAD_LEFT);
+    }
+    $bits .= str_repeat('0', (5 - strlen($bits) % 5) % 5);
+    $out = '';
+    foreach (str_split($bits, 5) as $chunk) {
+        $out .= $alphabet[bindec($chunk)];
+    }
+    return $out;
+}
+
+function base32_decode(string $s): string
+{
+    $alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+    $s = rtrim(strtoupper(str_replace([' ', '-'], '', $s)), '=');
+    $bits = '';
+    foreach (str_split($s) as $c) {
+        $i = strpos($alphabet, $c);
+        if ($i === false) {
+            return '';
+        }
+        $bits .= str_pad(decbin($i), 5, '0', STR_PAD_LEFT);
+    }
+    $out = '';
+    for ($i = 0; $i + 8 <= strlen($bits); $i += 8) {
+        $out .= chr(bindec(substr($bits, $i, 8)));
+    }
+    return $out;
+}
+
+/* ---------- Authenticator app codes ---------- */
+
+/** The code for one 30-second time step (checked against the RFC 6238 test values). */
+function totp_code(string $secretBase32, int $step): string
+{
+    $hash = hash_hmac('sha1', pack('J', $step), base32_decode($secretBase32), true);
+    $offset = ord($hash[19]) & 0x0F;
+    $value = unpack('N', substr($hash, $offset, 4))[1] & 0x7FFFFFFF;
+    return str_pad((string) ($value % (10 ** TOTP_DIGITS)), TOTP_DIGITS, '0', STR_PAD_LEFT);
+}
+
+function new_totp_secret(): string
+{
+    return base32_encode(random_bytes(20));
+}
+
+/**
+ * Checks a code against the current time step and one either side (for clock drift).
+ * Returns the matching time step, or null. Callers must reject steps already used.
+ */
+function totp_match(string $secretBase32, string $code, ?int $lastUsedStep = null): ?int
+{
+    $code = preg_replace('/\D/', '', $code);
+    if (strlen((string) $code) !== TOTP_DIGITS) {
+        return null;
+    }
+    $now = intdiv(time(), TOTP_PERIOD);
+    foreach ([$now - 1, $now, $now + 1] as $step) {
+        if ($lastUsedStep !== null && $step <= $lastUsedStep) {
+            continue; // already used: stops a code being replayed
+        }
+        if (hash_equals(totp_code($secretBase32, $step), (string) $code)) {
+            return $step;
+        }
+    }
+    return null;
+}
+
+/** The otpauth:// link authenticator apps understand (also shown as a QR code). */
+function totp_uri(array $user, string $secret): string
+{
+    $issuer = (string) config('site_name');
+    return 'otpauth://totp/' . rawurlencode($issuer) . ':' . rawurlencode($user['username'])
+        . '?secret=' . $secret . '&issuer=' . rawurlencode($issuer);
+}
+
+/* ---------- Recovery codes ---------- */
+
+function normalise_recovery_code(string $code): string
+{
+    return strtolower((string) preg_replace('/[^a-z0-9]/i', '', $code));
+}
+
+/** Replaces a member's recovery codes and returns the new ones (shown once). */
+function new_recovery_codes(int $userId): array
+{
+    $alphabet = 'abcdefghjkmnpqrstuvwxyz23456789'; // no look-alikes (0/o, 1/l/i)
+    $codes = [];
+    for ($i = 0; $i < RECOVERY_CODE_COUNT; $i++) {
+        $raw = '';
+        for ($j = 0; $j < 10; $j++) {
+            $raw .= $alphabet[random_int(0, strlen($alphabet) - 1)];
+        }
+        $codes[] = substr($raw, 0, 5) . '-' . substr($raw, 5);
+    }
+    db()->prepare('DELETE FROM recovery_codes WHERE user_id = ?')->execute([$userId]);
+    $insert = db()->prepare('INSERT INTO recovery_codes (user_id, code_hash) VALUES (?, ?)');
+    foreach ($codes as $c) {
+        $insert->execute([$userId, hash('sha256', normalise_recovery_code($c))]);
+    }
+    return $codes;
+}
+
+function recovery_codes_left(int $userId): int
+{
+    $stmt = db()->prepare('SELECT COUNT(*) FROM recovery_codes WHERE user_id = ? AND used_at IS NULL');
+    $stmt->execute([$userId]);
+    return (int) $stmt->fetchColumn();
+}
+
+/** Uses up a recovery code. Returns true if it was valid and unused. */
+function use_recovery_code(int $userId, string $code): bool
+{
+    $stmt = db()->prepare('UPDATE recovery_codes SET used_at = UTC_TIMESTAMP()
+                           WHERE user_id = ? AND code_hash = ? AND used_at IS NULL LIMIT 1');
+    $stmt->execute([$userId, hash('sha256', normalise_recovery_code($code))]);
+    return $stmt->rowCount() === 1;
+}
+
+/* ---------- Status ---------- */
+
+function passkey_count(int $userId): int
+{
+    $stmt = db()->prepare('SELECT COUNT(*) FROM passkeys WHERE user_id = ?');
+    $stmt->execute([$userId]);
+    return (int) $stmt->fetchColumn();
+}
+
+/** True when this member must complete a second step after their password. */
+function has_two_factor(array $user): bool
+{
+    return !empty($user['totp_secret']) || passkey_count((int) $user['id']) > 0;
+}
+
+/** Removes every second-step method (used by admins when someone is locked out). */
+function reset_two_factor(int $userId): void
+{
+    db()->prepare('UPDATE users SET totp_secret = NULL, totp_last_step = NULL WHERE id = ?')->execute([$userId]);
+    db()->prepare('DELETE FROM passkeys WHERE user_id = ?')->execute([$userId]);
+    db()->prepare('DELETE FROM recovery_codes WHERE user_id = ?')->execute([$userId]);
+}
+
+/** Emails a member about a security change on their account (if email is set up). */
+function security_email(array $user, string $what): void
+{
+    if (!function_exists('mail_enabled') || !mail_enabled()) {
+        return;
+    }
+    $site = (string) config('site_name');
+    send_email($user['email'], "Security change on your {$site} account",
+        "Hi {$user['display_name']},\n\n{$what}\n\n"
+        . "If this wasn't you, change your password straight away and contact the site admins.\n\n"
+        . site_url('account') . "\n\n{$site}\n");
+}
+
+/* ---------- Logging in ---------- */
+
+/** Starts the second step after a correct password. */
+function begin_two_factor(array $user, string $next): never
+{
+    session_regenerate_id(true);
+    unset($_SESSION['user_id']);
+    $_SESSION['twofa'] = ['uid' => (int) $user['id'], 'next' => $next, 'at' => time(), 'tries' => 0];
+    redirect('login-verify');
+}
+
+/** The member waiting at the second step, or null if there isn't one (or it timed out). */
+function pending_two_factor_user(): ?array
+{
+    $p = $_SESSION['twofa'] ?? null;
+    if (!is_array($p) || time() - (int) $p['at'] > TWOFA_LOGIN_MINUTES * 60 || (int) $p['tries'] >= TWOFA_MAX_TRIES) {
+        unset($_SESSION['twofa']);
+        return null;
+    }
+    $stmt = db()->prepare('SELECT * FROM users WHERE id = ?');
+    $stmt->execute([$p['uid']]);
+    return $stmt->fetch() ?: null;
+}
+
+/** Fully logs a member in and returns where to send them next. */
+function complete_login(array $user, string $next): string
+{
+    unset($_SESSION['twofa']);
+    db()->prepare('DELETE FROM login_attempts WHERE ip = ?')->execute([$_SERVER['REMOTE_ADDR'] ?? 'unknown']);
+    log_in($user);
+    if (!is_approved($user)) {
+        return 'account-status';
+    }
+    flash('success', 'Welcome back, ' . $user['display_name'] . '.');
+    return safe_next($next);
+}
+
+/** Fully logs a member in and sends them on (used after the password or the second step). */
+function finish_login(array $user, string $next): never
+{
+    redirect(complete_login($user, $next));
+}
+
+/** True when this IP has had too many failed sign-in attempts recently. */
+function too_many_login_attempts(): bool
+{
+    $window = (int) config('login_window_minutes');
+    db()->prepare('DELETE FROM login_attempts WHERE attempted_at < NOW() - INTERVAL ? MINUTE')->execute([$window]);
+    $stmt = db()->prepare('SELECT COUNT(*) FROM login_attempts WHERE ip = ?');
+    $stmt->execute([$_SERVER['REMOTE_ADDR'] ?? 'unknown']);
+    return (int) $stmt->fetchColumn() >= (int) config('login_max_attempts');
+}
+
+function record_failed_login(): void
+{
+    db()->prepare('INSERT INTO login_attempts (ip) VALUES (?)')->execute([$_SERVER['REMOTE_ADDR'] ?? 'unknown']);
+}

@@ -1,0 +1,9 @@
+# Never execute anything uploaded here.
+<FilesMatch "\.(php|phtml|phar|php\d|pht|cgi|pl|py|sh)$">
+    Require all denied
+</FilesMatch>
+
+# Photos must never appear in image search.
+<IfModule mod_headers.c>
+    Header set X-Robots-Tag "noindex, nofollow, noarchive, noimageindex, noai, noimageai"
+</IfModule>
