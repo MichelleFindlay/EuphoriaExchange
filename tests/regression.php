@@ -187,4 +187,16 @@ if (function_exists('sodium_crypto_sign_keypair')) {
     $assert(!app_update_signature_valid('manifest', 'not base64!', $publicKey), 'a malformed signature fails verification');
 }
 
+/* Email messages (shared by SMTP and PHP mail()). */
+$mailParts = email_message_parts(
+    ['from_email' => 'noreply@example.org', 'from_name' => "Site\r\nBcc: victim@example.org"],
+    "Hello\nBcc: victim@example.org",
+    "Line one\nLine two"
+);
+$assert(!str_contains(implode("\n", $mailParts['headers']) . $mailParts['subject'], "\nBcc:")
+    && !preg_grep('/^Bcc:/i', $mailParts['headers']), 'line breaks in names and subjects cannot add email headers');
+$assert(str_starts_with($mailParts['subject'], '=?UTF-8?B?'), 'email subjects are UTF-8 encoded');
+$assert(base64_decode(str_replace("\r\n", '', $mailParts['body'])) === "Line one\r\nLine two", 'email bodies are base64 with CRLF line endings');
+$assert(max(array_map('strlen', explode("\r\n", $mailParts['body']))) <= 76, 'encoded email body lines stay within 76 characters');
+
 fwrite(STDOUT, "Passed {$checks} regression checks.\n");

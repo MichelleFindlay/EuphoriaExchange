@@ -72,7 +72,7 @@ function deliver_job(array $job): void
             throw new RuntimeException('Email is switched off in admin → E-mail');
         }
         [$cfg, $subject, $body] = prepare_email((string) $p['to'], (string) $p['subject'], (string) $p['body']);
-        smtp_send($cfg, (string) $p['to'], $subject, $body);
+        send_with_transport($cfg, (string) $p['to'], $subject, $body);
         return;
     }
     // Push: "nothing to send to" (the member turned push off) counts as done, not a failure.

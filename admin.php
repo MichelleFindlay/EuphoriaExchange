@@ -360,6 +360,8 @@ if (is_post()) {
                 redirect('admin?tab=email');
             }
             set_setting('smtp_enabled', !empty($_POST['smtp_enabled']) ? '1' : '0');
+            $transport = input($_POST, 'mail_transport', 10);
+            set_setting('mail_transport', isset(MAIL_TRANSPORTS[$transport]) ? $transport : 'smtp');
             set_setting('smtp_host', $host);
             set_setting('smtp_port', (string) $port);
             set_setting('smtp_security', isset(SMTP_SECURITY[$security]) ? $security : 'tls');
@@ -378,10 +380,15 @@ if (is_post()) {
             foreach (array_keys(EMAIL_NOTIFICATION_TYPES) as $type) {
                 set_setting('email_notify_' . $type, !empty($_POST['email_notify_' . $type]) ? '1' : '0');
             }
+            $usesPhpMail = setting('mail_transport') === 'phpmail';
             record_admin_action($adminId, 'save_email_settings', 'setting', null, 'Email settings',
-                'Server: ' . ($host !== '' ? $host : 'none') . '; site address: ' . ($siteUrl !== '' ? $siteUrl : 'not set'));
+                'Sending: ' . ($usesPhpMail ? 'PHP mail()' : 'SMTP ' . ($host !== '' ? $host : '(no server)'))
+                . '; site address: ' . ($siteUrl !== '' ? $siteUrl : 'not set'));
+            $missing = $usesPhpMail
+                ? (function_exists('mail') ? 'a "from" address' : 'PHP\'s mail() function, which this server has switched off')
+                : 'at least a server and a "from" address';
             flash('success', 'Email settings saved.' . (!empty($_POST['smtp_enabled']) && !mail_enabled()
-                ? ' Email is switched on, but it needs at least a server and a "from" address to send anything.' : ''));
+                ? ' Email is switched on, but it needs ' . $missing . ' to send anything.' : ''));
             redirect('admin?tab=email');
 
         case 'test_email':
@@ -392,7 +399,7 @@ if (is_post()) {
             }
             try {
                 $site = site_name();
-                smtp_send(smtp_settings(), $to, "Test email from {$site}",
+                send_with_transport(smtp_settings(), $to, "Test email from {$site}",
                     "This is a test email from {$site}.\n\nIf you're reading this, the email settings work.\n\n" . site_url() . "\n");
                 flash('success', "Test email sent to {$to}. If it doesn't arrive in a few minutes, check the spam folder.");
             } catch (Throwable $ex) {
@@ -1441,7 +1448,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
         <?php endforeach; ?>
     </div>
 <?php elseif ($tab === 'email'): $smtp = smtp_settings(); ?>
-    <p>Set up an email server so the site can send emails, such as "confirm your email" links for new members and "you're approved" messages. Your hosting control panel usually lists these details under Email accounts, or use a service like Brevo, Mailgun or your email provider's SMTP settings.</p>
+    <p>Set up email so the site can send messages, such as "confirm your email" links for new members and "you're approved" messages. Use an SMTP server (your hosting control panel usually lists the details under Email accounts, or use a service like Brevo, Mailgun or your email provider's SMTP settings), or PHP's built-in mail() if your host supports it.</p>
 
     <p class="flash <?= mail_enabled() ? 'flash-success' : 'flash-info' ?>">
         <?= mail_enabled() ? 'Email is switched on.' : 'Email is switched off, so the site doesn\'t send any emails and new members don\'t need to confirm their address.' ?>
@@ -1456,7 +1463,21 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
             <span><strong>Send email</strong><br><span class="hint">Tip: fill in the details, save, and send a test email below before switching this on.</span></span>
         </label>
 
-        <h2>Server</h2>
+        <h2>How to send email</h2>
+        <?php foreach (MAIL_TRANSPORTS as $k => $label): ?>
+            <label class="check">
+                <input type="radio" name="mail_transport" value="<?= e($k) ?>" <?= $smtp['transport'] === $k ? 'checked' : '' ?>>
+                <span><strong><?= e($label) ?></strong><br><span class="hint"><?= $k === 'smtp'
+                    ? 'Sends through an email server you log in to. Most reliable, and less likely to land in spam.'
+                    : 'No server details needed: the web server sends it. Works on many shared hosts, but emails are more likely to land in spam, and some hosts switch it off.' ?></span></span>
+            </label>
+        <?php endforeach; ?>
+        <?php if (!function_exists('mail')): ?>
+            <p class="flash flash-info">This server has PHP's mail() function switched off, so use an SMTP server.</p>
+        <?php endif; ?>
+
+        <h2>SMTP server</h2>
+        <p class="hint">Only used when sending through an SMTP server.</p>
         <div class="charity-row">
             <div>
                 <label for="smtp_host">SMTP server</label>
@@ -1499,7 +1520,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                 <input id="smtp_from_name" name="smtp_from_name" maxlength="100" value="<?= e(setting('smtp_from_name') ?? '') ?>" placeholder="<?= e(site_name()) ?>">
             </div>
         </div>
-        <p class="hint">Use an address your email server is allowed to send from, or emails may be rejected or land in spam.</p>
+        <p class="hint">Use an address your email server (or, with PHP mail(), your web host) is allowed to send from, or emails may be rejected or land in spam.</p>
 
         <h2>Links in emails</h2>
         <label for="site_url">Site address</label>
@@ -1514,7 +1535,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
         </label>
 
         <h2>Email notifications</h2>
-        <p class="hint">These notifications are sent only when the SMTP email service above is enabled. They're on by default and can be switched off individually.</p>
+        <p class="hint">These notifications are sent only when email above is switched on. They're on by default and can be switched off individually.</p>
         <?php foreach (EMAIL_NOTIFICATION_TYPES as $type => $label): ?>
             <label class="check">
                 <input type="checkbox" name="email_notify_<?= e($type) ?>" value="1" <?= email_notification_enabled($type) ? 'checked' : '' ?>>

@@ -5,10 +5,18 @@ declare(strict_types=1);
  * Sending email through an SMTP server (set up in admin → Email), and
  * email verification, sign-in and password-reset links.
  *
- * The SMTP client is built in so the site needs no extra libraries. It supports
- * STARTTLS (usually port 587), SSL/TLS (usually port 465) or no encryption, with
- * AUTH LOGIN. Messages are plain text, UTF-8.
+ * Two ways to send, chosen in admin → Email:
+ *   - SMTP: the built-in client (no extra libraries). It supports STARTTLS (usually
+ *     port 587), SSL/TLS (usually port 465) or no encryption, with AUTH LOGIN.
+ *   - PHP mail(): hands messages to the server's own mail system (sendmail). Simplest
+ *     on shared hosting where the host has set that up; no server details needed.
+ * Messages are plain text, UTF-8, and built the same way for both.
  */
+
+const MAIL_TRANSPORTS = [
+    'smtp'    => 'SMTP server (recommended)',
+    'phpmail' => 'PHP mail(): the web server\'s own mail system',
+];
 
 const SMTP_SECURITY = [
     'tls'  => 'STARTTLS (usually port 587)',
@@ -34,6 +42,7 @@ function smtp_settings(): array
 {
     return [
         'enabled'    => setting('smtp_enabled') === '1',
+        'transport'  => setting('mail_transport') === 'phpmail' ? 'phpmail' : 'smtp',
         'host'       => setting('smtp_host') ?? '',
         'port'       => (int) (setting('smtp_port') ?: 587),
         'security'   => setting('smtp_security') ?: 'tls',
@@ -48,7 +57,11 @@ function smtp_settings(): array
 function mail_enabled(): bool
 {
     $s = smtp_settings();
-    return $s['enabled'] && $s['host'] !== '' && $s['from_email'] !== '';
+    if (!$s['enabled'] || $s['from_email'] === '') {
+        return false;
+    }
+    // With PHP mail(), there's no server to fill in, but the host must not have disabled mail().
+    return $s['transport'] === 'phpmail' ? function_exists('mail') : $s['host'] !== '';
 }
 
 /** New members must confirm their email before taking part (only when email works). */
@@ -125,7 +138,7 @@ function deliver_email_now(string $to, string $subject, string $body): bool
     try {
         // Discreet mode (neutral sender, subject and body) is applied here, at sending time.
         [$cfg, $subject, $body] = function_exists('prepare_email') ? prepare_email($to, $subject, $body) : [smtp_settings(), $subject, $body];
-        smtp_send($cfg, $to, $subject, $body);
+        send_with_transport($cfg, $to, $subject, $body);
         return true;
     } catch (Throwable $ex) {
         error_log('Euphoria Exchange: email to ' . mask_email($to) . ' failed: ' . $ex->getMessage());
@@ -133,7 +146,68 @@ function deliver_email_now(string $to, string $subject, string $body): bool
     }
 }
 
-/** Throws RuntimeException with a readable message if sending fails. */
+/** Sends with the chosen method (SMTP or PHP mail()). Throws RuntimeException with a readable message if it fails. */
+function send_with_transport(array $cfg, string $to, string $subject, string $body): void
+{
+    if (($cfg['transport'] ?? 'smtp') === 'phpmail') {
+        php_mail_send($cfg, $to, $subject, $body);
+    } else {
+        smtp_send($cfg, $to, $subject, $body);
+    }
+}
+
+/**
+ * The headers and encoded body shared by both sending methods. Names and subjects are
+ * UTF-8 encoded words with line breaks removed, so nothing typed can add a header.
+ * Returns ['subject' => encoded subject, 'headers' => [...], 'body' => base64 body].
+ * The SMTP client adds Date, To and Subject itself; PHP mail() adds To and Subject.
+ */
+function email_message_parts(array $cfg, string $subject, string $body): array
+{
+    $encode = static fn (string $s): string => '=?UTF-8?B?' . base64_encode(str_replace(["\r", "\n"], ' ', $s)) . '?=';
+    $domain = substr(strrchr($cfg['from_email'], '@') ?: '@localhost', 1);
+    $body = str_replace(["\r\n", "\r"], "\n", $body);
+    return [
+        'subject' => $encode($subject),
+        'headers' => [
+            'From: ' . $encode($cfg['from_name']) . ' <' . $cfg['from_email'] . '>',
+            'Message-ID: <' . bin2hex(random_bytes(16)) . '@' . $domain . '>',
+            'MIME-Version: 1.0',
+            'Content-Type: text/plain; charset=UTF-8',
+            'Content-Transfer-Encoding: base64',
+            'Auto-Submitted: auto-generated',
+        ],
+        'body' => rtrim(chunk_split(base64_encode(str_replace("\n", "\r\n", $body)), 76, "\r\n")),
+    ];
+}
+
+/** Sends through PHP's mail(). Throws RuntimeException with a readable message if it fails. */
+function php_mail_send(array $cfg, string $to, string $subject, string $body): void
+{
+    if (!function_exists('mail')) {
+        throw new RuntimeException('PHP\'s mail() function is switched off on this server. Use an SMTP server instead.');
+    }
+    if (!filter_var($to, FILTER_VALIDATE_EMAIL)) {
+        throw new RuntimeException('Invalid recipient address.');
+    }
+    if (!filter_var($cfg['from_email'], FILTER_VALIDATE_EMAIL)) {
+        throw new RuntimeException('The "from" email address isn\'t valid.');
+    }
+    $message = email_message_parts($cfg, $subject, $body);
+    $headers = implode("\r\n", $message['headers']);
+    // Set the envelope sender (-f) so bounces go to the "from" address. It's passed to the
+    // sendmail command line, so only plain addresses are used; anything unusual is left out.
+    $sent = preg_match('/^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+$/', $cfg['from_email'])
+        ? @mail($to, $message['subject'], $message['body'], $headers, '-f' . $cfg['from_email'])
+        : @mail($to, $message['subject'], $message['body'], $headers);
+    if (!$sent) {
+        $error = error_get_last()['message'] ?? '';
+        throw new RuntimeException('PHP\'s mail() couldn\'t hand the message to the server\'s mail system'
+            . ($error !== '' ? ' (' . $error . ')' : '') . '. Check with your host that sending mail from PHP is allowed, or use an SMTP server.');
+    }
+}
+
+/** Sends through an SMTP server. Throws RuntimeException with a readable message if sending fails. */
 function smtp_send(array $cfg, string $to, string $subject, string $body): void
 {
     if (!filter_var($to, FILTER_VALIDATE_EMAIL)) {
@@ -205,23 +279,9 @@ function smtp_send(array $cfg, string $to, string $subject, string $body): void
         $cmd('RCPT TO:<' . $to . '>', [250, 251], 'the recipient address');
         $cmd('DATA', [354]);
 
-        $clean = fn (string $s): string => str_replace(["\r", "\n"], ' ', $s);
-        $encode = fn (string $s): string => '=?UTF-8?B?' . base64_encode($clean($s)) . '?=';
-        $domain = substr(strrchr($cfg['from_email'], '@') ?: '@localhost', 1);
-        $headers = [
-            'Date: ' . date(DATE_RFC2822),
-            'From: ' . $encode($cfg['from_name']) . ' <' . $cfg['from_email'] . '>',
-            'To: <' . $to . '>',
-            'Subject: ' . $encode($subject),
-            'Message-ID: <' . bin2hex(random_bytes(16)) . '@' . $domain . '>',
-            'MIME-Version: 1.0',
-            'Content-Type: text/plain; charset=UTF-8',
-            'Content-Transfer-Encoding: base64',
-            'Auto-Submitted: auto-generated',
-        ];
-        $body = str_replace(["\r\n", "\r"], "\n", $body);
-        $message = implode("\r\n", $headers) . "\r\n\r\n"
-            . rtrim(chunk_split(base64_encode(str_replace("\n", "\r\n", $body)), 76, "\r\n"));
+        $parts = email_message_parts($cfg, $subject, $body);
+        $headers = ['Date: ' . date(DATE_RFC2822), 'To: <' . $to . '>', 'Subject: ' . $parts['subject'], ...$parts['headers']];
+        $message = implode("\r\n", $headers) . "\r\n\r\n" . $parts['body'];
         fwrite($fp, $message . "\r\n.\r\n");
         [$code, $reply] = $read();
         if ($code !== 250) {
