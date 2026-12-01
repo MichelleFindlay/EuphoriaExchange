@@ -18,8 +18,12 @@ $error = '';
 
 if (is_post()) {
     verify_csrf();
-    $step = totp_match($secret, input($_POST, 'code', 20));
-    if ($step === null) {
+    // Turning this on can lock the real owner out, so it needs the password, not just a session.
+    $passwordProblem = current_password_problem($user, is_string($_POST['current_password'] ?? null) ? $_POST['current_password'] : '');
+    $step = $passwordProblem === '' ? totp_match($secret, input($_POST, 'code', 20)) : null;
+    if ($passwordProblem !== '') {
+        $error = $passwordProblem;
+    } elseif ($step === null) {
         $error = 'That code didn\'t match. Check you scanned the right code, and that the time on your phone is set automatically.';
     } else {
         $hadTwoFactor = has_two_factor($user);
@@ -55,12 +59,14 @@ render_header('Set up an authenticator app');
             <p class="hint">Account: <?= e($user['username']) ?> · type: time-based</p>
         </li>
         <li>
-            <strong>Enter the 6-digit code the app shows</strong> to finish:
+            <strong>Enter the 6-digit code the app shows and your current password</strong> to finish:
             <?php if ($error): ?><div class="flash flash-error" role="alert"><?= e($error) ?></div><?php endif; ?>
             <form method="post" autocomplete="off" class="code-form">
                 <?= csrf_field() ?>
                 <label for="code" class="sr-only">6-digit code</label>
                 <input id="code" name="code" inputmode="numeric" pattern="[0-9 ]*" maxlength="7" autocomplete="one-time-code" class="code-input" required>
+                <label for="current_password" class="sr-only">Current password</label>
+                <input id="current_password" name="current_password" type="password" autocomplete="current-password" placeholder="Current password" required>
                 <button type="submit" class="button">Turn on</button>
             </form>
         </li>

@@ -14,7 +14,6 @@ $l = $stmt->fetch();
 
 // Listings waiting for review (or not approved) are only visible to their owner and moderators.
 $viewer = current_user();
-$private = $l && (in_array($l['status'], ['pending', 'rejected', 'stale', 'removed'], true) || $l['owner_banned']);
 $blocked = $l && $viewer && !can_moderate($viewer)
     && (int) $viewer['id'] !== (int) $l['owner_id']
     && member_blocked_between((int) $viewer['id'], (int) $l['owner_id']);
@@ -26,7 +25,7 @@ if (!listing_visible_to($l ?: null, $viewer, (bool) $blocked)) {
     exit;
 }
 
-$user = current_user();
+$user = $viewer;
 $waiting = $user !== null && !is_approved($user); // signed up, waiting for approval or email confirmation
 if ($waiting) {
     $user = null;

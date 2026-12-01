@@ -62,5 +62,4 @@ $calendar = implode('', array_map($foldLine, $lines));
 header('Content-Type: text/calendar; charset=utf-8');
 header('Content-Disposition: attachment; filename="euphoria-event-' . $id . '-' . $date . '.ics"');
 header('Cache-Control: no-store, private');
-header('X-Content-Type-Options: nosniff');
 echo $calendar;

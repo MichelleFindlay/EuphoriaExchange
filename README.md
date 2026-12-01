@@ -33,7 +33,7 @@ A small PHP community marketplace for selling, swapping and giving away items in
 - **Quick exit**: a red *Exit site* button fixed to the right of every page (bottom-right on phones). It blanks the page and replaces it with a neutral site (BBC Weather by default, changeable in admin Settings) so *Back* doesn't return here. Pressing Esc twice does the same. Without JavaScript it's still a plain link off the site.
 - **Accessibility**: an *Accessibility* button under the exit button opens options for larger text, high contrast (light and dark), an easier-to-read font, underlined links, more line spacing and reduced motion. Choices are remembered on the device and applied as the page loads. There's also a *Skip to main content* link for keyboard users, clear focus outlines, and the device's reduce-motion setting is respected. [ACCESSIBILITY.md](ACCESSIBILITY.md) covers what's supported, known gaps and how to test changes.
 - **Terms and conditions and privacy policy**: public pages linked in every footer, which new members must agree to when they join. Admins edit both in the *Pages* tab using simple formatting (`## headings`, `- bullets`, blank lines between paragraphs), set the contact email they mention, and can reset either page to the default wording. The defaults are a starting template for a UK community site, not legal advice.
-- **Email** (optional, admin *Email* tab): send email through any SMTP server (STARTTLS on port 587 or SSL/TLS on port 465, with username and password), with a *Send a test email* button that shows the server's reply if something's wrong. When SMTP email is enabled, members can request a one-time sign-in link from the login page; links expire after 15 minutes, and accounts with two-factor sign-in still require their second step. The *Forgot your password?* option sends a single-use reset link that expires after 30 minutes. Admins can separately switch notifications on or off for new messages, account approval, listing submission, listing approval, weekly listing digests and availability reminders; members choose which to receive on their *Account* page. A pending listing gets an immediate email saying it is waiting for review, followed by another when approved. Notifications are on by default and only send when SMTP email is enabled. The SMTP client is built in, so there's nothing extra to install. The SMTP password is stored in the database and is never shown again after saving.
+- **Email** (optional, admin *Email* tab): send email through any SMTP server (STARTTLS on port 587 or SSL/TLS on port 465, with username and password) or through PHP's built-in `mail()` on hosts that support it, with a *Send a test email* button that shows the server's reply if something's wrong. When email is switched on, members can request a one-time sign-in link from the login page; links expire after 15 minutes, and accounts with two-factor sign-in still require their second step. The *Forgot your password?* option sends a single-use reset link that expires after 30 minutes. Admins can separately switch notifications on or off for new messages, account approval, listing submission, listing approval, weekly listing digests and availability reminders; members choose which to receive on their *Account* page. A pending listing gets an immediate email saying it is waiting for review, followed by another when approved. Notifications are on by default and only send when email is switched on. The SMTP client is built in, so there's nothing extra to install. The SMTP password is stored in the database and is never shown again after saving.
 - **Background tasks (cron)**: point **one** host cron job at `cron.php`, every minute (or every 5 minutes): `* * * * * php /path/to/EuphoriaExchange/cron.php > /dev/null 2>&1`. Hosts that can only fetch a web address can use `https://your-site/cron?key=SECRET` instead. Admin → Settings → *Background tasks* shows both lines with your path and secret filled in, plus when cron last ran, what's waiting, and failed messages with a *Try again* button. Each run:
   - sends queued **emails and push alerts**, retrying failures (after 2, 4, 8 and 16 minutes) before giving up
   - runs the **daily notifications** once a day from 08:00 site time: saved-search and saved-listing digests (at most weekly, only when there's something new), availability reminders and hiding stale listings
@@ -88,7 +88,9 @@ Everything lives in one folder (plus `lib/` for shared code, `database/` for the
 
 **Pretty links:** pages have clean addresses such as `listing?id=3` and `login`, with no `.php`. This relies on the rewrite rules in `.htaccess`, so Apache needs `mod_rewrite` enabled (it almost always is on shared hosting, and LiteSpeed supports it too). Old `.php` links are permanently redirected to the clean ones. If pages show "Not Found" after uploading, ask your host to enable `mod_rewrite` and `AllowOverride` for your site. On a few hosts you also need to add `RewriteBase /your-folder/` under `RewriteEngine On`.
 
-The `.htaccess` files stop direct access to `database/`, `lib/` and `tests/`, and block all direct requests to `uploads/`; photos are served through `photo.php`, which only shows a photo to people who can see its listing. If your host uses nginx rather than Apache, `.htaccess` files are ignored, so configure it to block `/database/`, `/lib/`, `/tests/`, `*.sql` files and all direct requests to `/uploads/`, and add the header `Service-Worker-Allowed: /` to `js/service-worker.js`.
+The `.htaccess` files stop direct access to `database/`, `lib/`, `tests/` and `tools/`, and block all direct requests to `uploads/`; photos are served through `photo.php`, which only shows a photo to people who can see its listing. If your host uses nginx rather than Apache, `.htaccess` files are ignored, so configure it to block `/database/`, `/lib/`, `/tests/`, `/tools/`, `*.sql` and `*.log` files (including `error.log`, which holds server paths and error details), `config.php`, `bootstrap.php`, `.update-in-progress`, `.ee-update-*` and all direct requests to `/uploads/`, and add the header `Service-Worker-Allowed: /` to `js/service-worker.js`.
+
+**Behind a reverse proxy or CDN** (such as Cloudflare): set `trusted_proxies` in `config.php` to the proxy's addresses, so sign-in limits count each visitor's real address. Otherwise every visitor appears to come from the proxy, and a few wrong passwords can block sign-in for everyone.
 
 **Security:** to report a vulnerability, see [SECURITY.md](SECURITY.md), which also lists the settings that matter most on a live site.
 
@@ -105,7 +107,7 @@ Well-behaved crawlers follow these rules, but they can't stop a scraper that ign
 
 ## Configuration
 
-`config.php` holds your database details and is ignored by git, so passwords never get committed. Start from `config.example.php`. It also sets the timezone used for event times (default `Europe/London`), the setup key, the default for members-only mode, the site name, currency, minimum age, upload size limit, login throttling (`login_max_attempts` failures per IP address within `login_window_minutes`, and twice that per account, so rotating addresses doesn't allow unlimited guesses at one account) and the binders/gaffs policy, which you can change. The categories are defined in `lib/categories.php`.
+`config.php` holds your database details and is ignored by git, so passwords never get committed. Start from `config.example.php`. It also sets the timezone used for event times (default `Europe/London`), the setup key, the default for members-only mode, the site name, currency, minimum age, upload size limit, login throttling (`login_max_attempts` failures per IP address, or per /64 for IPv6, within `login_window_minutes`, and twice that per account, so rotating addresses doesn't allow unlimited guesses at one account; sign-in and reset email requests have their own limit), `trusted_proxies` (see above) and the binders/gaffs policy, which you can change. The categories are defined in `lib/categories.php`.
 
 ## Files
 
@@ -124,12 +126,16 @@ bootstrap.php    root entry point for shared initialization
 lib/             shared PHP libraries and include-only code
 database/        database schema and upgrade source
 tests/           regression, routing and full smoke tests
+tools/           release signing (command line only)
+release-manifest.json, release-manifest.sig    file hashes and signature for the updater
 images/demo/     illustrations for the read-only demo
 uploads/         listing and profile photos (created automatically)
 ```
 
 
 ## Tests
+
+Every push and pull request runs all of these on GitHub Actions (`.github/workflows/tests.yml`), on PHP 8.1 and 8.4 with a throwaway MariaDB database, so you can also just push and check the Actions tab. To run them yourself:
 
 You need PHP 8.1+ (with pdo_mysql, mbstring, gd, exif and zip) on the command line.
 
@@ -142,3 +148,19 @@ You need PHP 8.1+ (with pdo_mysql, mbstring, gd, exif and zip) on the command li
 To try the site locally against the test database: `EUPHORIA_CONFIG=tests/test-config.php php -S 127.0.0.1:8080 -t . tests/router.php`
 
 To contribute changes, see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Releasing
+
+Sites update themselves from GitHub releases (admin → Updates). Each release carries `release-manifest.json` (the SHA-256 of every file, and the version) and `release-manifest.sig` (an Ed25519 signature). The updater checks every file against the manifest, and removes files an older release shipped that the new one doesn't. Once `APP_UPDATE_PUBLIC_KEY` is set in `lib/updates_lib.php`, sites only install releases signed with the matching key, so someone who takes over the GitHub account can't push code to them.
+
+One-time setup (needs PHP with the sodium extension):
+
+1. `php tools/release-manifest.php keygen ~/.config/euphoria-release.key`. Keep that file private and backed up, and never commit it. Losing it means sites can't take signed updates until they're updated by hand.
+2. Paste the printed public key into `APP_UPDATE_PUBLIC_KEY` and release that version as below. From then on, unsigned releases are refused.
+
+For each release:
+
+1. Set `APP_VERSION` in `lib/updates_lib.php`, then commit everything.
+2. `php tools/release-manifest.php build v1.2.0 --key ~/.config/euphoria-release.key`
+3. `git add release-manifest.json release-manifest.sig`, commit, tag `v1.2.0` and push the tag, then publish the GitHub release.
+4. Optionally check with `php tools/release-manifest.php verify`.

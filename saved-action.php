@@ -16,13 +16,7 @@ $ajax = ($_POST['ajax'] ?? '') === '1';
 
 function favourite_json(bool $favourite, string $error = ''): never
 {
-    header('Content-Type: application/json; charset=utf-8');
-    header('Cache-Control: no-store');
-    if ($error !== '') {
-        http_response_code(400);
-    }
-    echo json_encode($error !== '' ? ['error' => $error] : ['ok' => true, 'favourite' => $favourite]);
-    exit;
+    json_response($error !== '' ? ['error' => $error] : ['ok' => true, 'favourite' => $favourite], $error !== '' ? 400 : 200);
 }
 
 switch ($action) {

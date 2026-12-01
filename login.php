@@ -18,10 +18,10 @@ if (is_post()) {
     verify_csrf();
     if (input($_POST, 'action', 30) === 'magic-link') {
         $magicEmail = input($_POST, 'magic_email', 254);
-        if (too_many_login_attempts()) {
+        if (too_many_email_requests()) {
             $magicError = 'Too many sign-in requests. Please wait ' . (int) config('login_window_minutes') . ' minutes and try again.';
         } else {
-            record_failed_login();
+            record_email_request();
             if (filter_var($magicEmail, FILTER_VALIDATE_EMAIL)) {
                 $stmt = db()->prepare('SELECT * FROM users WHERE email = ?');
                 $stmt->execute([$magicEmail]);

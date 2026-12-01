@@ -1,17 +1,33 @@
 <?php
 declare(strict_types=1);
 
-const APP_VERSION = 'v1.0.0';
+const APP_VERSION = 'v1.1.0';
 const APP_UPDATE_REPOSITORY = 'MichelleFindlay/EuphoriaExchange';
 const APP_UPDATE_CHECK_INTERVAL = 21600;
 const APP_UPDATE_MAX_ARCHIVE_BYTES = 52428800;
 const APP_UPDATE_MAX_UNPACKED_BYTES = 157286400;
 const APP_UPDATE_MAX_FILES = 4000;
+const APP_UPDATE_TAG_PATTERN = '/^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/';
+
+/*
+ * Release signing. Each release commits release-manifest.json (the SHA-256 of every
+ * shipped file, and the version it belongs to) and release-manifest.sig (an Ed25519
+ * signature of the manifest), made with tools/release-manifest.php. Both arrive inside
+ * the GitHub archive.
+ *
+ * APP_UPDATE_PUBLIC_KEY is the base64 public key from "php tools/release-manifest.php keygen".
+ * Once it is set, only signed releases install, so someone who takes over the GitHub
+ * account can't push code to sites. While it is empty, unsigned releases still install
+ * (so older sites keep updating), and a manifest, if present, is still checked.
+ */
+const APP_UPDATE_PUBLIC_KEY = 'YNhjU0My1BOs7cYWuEguHBiWAmZ+QiJHx//N41ZyOCU=';
+const APP_UPDATE_MANIFEST = 'release-manifest.json';
+const APP_UPDATE_SIGNATURE = 'release-manifest.sig';
 
 function app_version(): string
 {
     $version = setting('updates_installed_release') ?? '';
-    return preg_match('/^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/', $version) ? $version : APP_VERSION;
+    return preg_match(APP_UPDATE_TAG_PATTERN, $version) ? $version : APP_VERSION;
 }
 
 function app_update_root(): string
@@ -22,7 +38,7 @@ function app_update_root(): string
 function app_update_is_newer(array $release): bool
 {
     $tag = (string) ($release['tag_name'] ?? '');
-    if (!preg_match('/^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/', $tag)) {
+    if (!preg_match(APP_UPDATE_TAG_PATTERN, $tag)) {
         return false;
     }
     return version_compare(ltrim($tag, 'v'), ltrim(app_version(), 'v')) > 0;
@@ -36,7 +52,7 @@ function app_update_cached_release(): ?array
     }
     $release = json_decode($json, true);
     $tag = is_array($release) ? (string) ($release['tag_name'] ?? '') : '';
-    if (!preg_match('/^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/', $tag)) {
+    if (!preg_match(APP_UPDATE_TAG_PATTERN, $tag)) {
         return null;
     }
     return [
@@ -139,7 +155,7 @@ function app_update_fetch_latest(): ?array
         throw new RuntimeException('GitHub returned unreadable release information.');
     }
     $tag = trim((string) ($data['tag_name'] ?? ''));
-    if (!preg_match('/^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/', $tag)) {
+    if (!preg_match(APP_UPDATE_TAG_PATTERN, $tag)) {
         throw new RuntimeException('The latest GitHub release has an unsupported version tag.');
     }
     $zipballUrl = 'https://api.github.com/repos/' . APP_UPDATE_REPOSITORY . '/zipball/' . rawurlencode($tag);
@@ -265,10 +281,10 @@ function app_update_stage_archive(string $archivePath, string $stageDirectory): 
                 throw new RuntimeException('The release archive contains an unsafe path.');
             }
             $trimmed = rtrim($entryName, '/');
-            $parts = explode('/', $trimmed);
-            if (in_array('', $parts, true) || in_array('.', $parts, true) || in_array('..', $parts, true)) {
+            if (!app_update_safe_relative_path($trimmed)) {
                 throw new RuntimeException('The release archive contains an unsafe path.');
             }
+            $parts = explode('/', $trimmed);
             $entryRoot = array_shift($parts);
             if ($root !== null && $entryRoot !== $root) {
                 throw new RuntimeException('The release archive has an unexpected directory structure.');
@@ -341,6 +357,130 @@ function app_update_stage_archive(string $archivePath, string $stageDirectory): 
     }
 }
 
+/** True for a safe relative file path: no absolute paths, backslashes, empty, "." or ".." parts. */
+function app_update_safe_relative_path(string $path): bool
+{
+    if ($path === '' || str_starts_with($path, '/') || str_contains($path, '\\') || str_contains($path, "\0")) {
+        return false;
+    }
+    $parts = explode('/', $path);
+    return !in_array('', $parts, true) && !in_array('.', $parts, true) && !in_array('..', $parts, true);
+}
+
+/** Reads a release manifest. Returns ['version' => tag, 'files' => [path => sha256]] or null if malformed. */
+function app_update_parse_manifest(string $json): ?array
+{
+    $data = json_decode($json, true, 8);
+    if (!is_array($data) || !is_string($data['version'] ?? null) || !preg_match(APP_UPDATE_TAG_PATTERN, $data['version'])
+        || !is_array($data['files'] ?? null) || !$data['files'] || count($data['files']) > APP_UPDATE_MAX_FILES) {
+        return null;
+    }
+    $files = [];
+    foreach ($data['files'] as $path => $hash) {
+        $path = (string) $path;
+        if (!app_update_safe_relative_path($path) || !is_string($hash) || !preg_match('/^[a-f0-9]{64}$/', $hash)
+            || $path === APP_UPDATE_MANIFEST || $path === APP_UPDATE_SIGNATURE) {
+            return null;
+        }
+        $files[$path] = $hash;
+    }
+    return ['version' => $data['version'], 'files' => $files];
+}
+
+/** Checks an Ed25519 signature (both values base64). */
+function app_update_signature_valid(string $message, string $signatureBase64, string $publicKeyBase64): bool
+{
+    if (!function_exists('sodium_crypto_sign_verify_detached')) {
+        throw new RuntimeException('Checking release signatures needs the PHP sodium extension.');
+    }
+    $signature = base64_decode(trim($signatureBase64), true);
+    $publicKey = base64_decode(trim($publicKeyBase64), true);
+    if ($signature === false || $publicKey === false
+        || strlen($signature) !== SODIUM_CRYPTO_SIGN_BYTES || strlen($publicKey) !== SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES) {
+        return false;
+    }
+    return sodium_crypto_sign_verify_detached($signature, $message, $publicKey);
+}
+
+/**
+ * Checks the unpacked release against its manifest (and signature, when a public key is set).
+ * Every unpacked file must be listed with a matching hash, every listed file must be present,
+ * and the manifest must be for this exact version. Returns the manifest, or null for an
+ * unsigned release without one (only allowed while no public key is set).
+ */
+function app_update_verify_manifest(array $staged, string $tag, string $publicKey = APP_UPDATE_PUBLIC_KEY): ?array
+{
+    $manifestPath = $staged[APP_UPDATE_MANIFEST] ?? null;
+    $signaturePath = $staged[APP_UPDATE_SIGNATURE] ?? null;
+    if ($manifestPath === null) {
+        if ($publicKey !== '') {
+            throw new RuntimeException('This release isn\'t signed, so it wasn\'t installed.');
+        }
+        return null;
+    }
+    $manifestJson = (string) file_get_contents($manifestPath);
+    if ($publicKey !== '') {
+        if ($signaturePath === null
+            || !app_update_signature_valid($manifestJson, (string) file_get_contents($signaturePath), $publicKey)) {
+            throw new RuntimeException('The release signature didn\'t check out, so it wasn\'t installed.');
+        }
+    }
+    $manifest = app_update_parse_manifest($manifestJson);
+    if ($manifest === null) {
+        throw new RuntimeException('The release manifest is unreadable.');
+    }
+    if ($manifest['version'] !== $tag) {
+        throw new RuntimeException('The release manifest is for ' . $manifest['version'] . ', not ' . $tag . '.');
+    }
+    foreach ($staged as $relative => $path) {
+        if ($relative === APP_UPDATE_MANIFEST || $relative === APP_UPDATE_SIGNATURE) {
+            continue;
+        }
+        $expected = $manifest['files'][$relative] ?? null;
+        if ($expected === null || !hash_equals($expected, (string) hash_file('sha256', $path))) {
+            throw new RuntimeException('A release file doesn\'t match the release manifest (' . $relative . ').');
+        }
+    }
+    foreach (array_keys($manifest['files']) as $relative) {
+        if (!isset($staged[$relative]) && !app_update_preserves($relative)) {
+            throw new RuntimeException('A file listed in the release manifest is missing (' . $relative . ').');
+        }
+    }
+    return $manifest;
+}
+
+/**
+ * Files the installed release shipped that the new one no longer has, so they can be
+ * removed (a deleted page shouldn't stay reachable). Needs a manifest from both releases.
+ */
+function app_update_obsolete_files(?array $installedManifest, ?array $newManifest): array
+{
+    if ($installedManifest === null || $newManifest === null) {
+        return [];
+    }
+    $obsolete = [];
+    foreach (array_keys(array_diff_key($installedManifest['files'], $newManifest['files'])) as $relative) {
+        if (!app_update_preserves($relative)) {
+            $obsolete[] = $relative;
+        }
+    }
+    sort($obsolete);
+    return $obsolete;
+}
+
+/** The absolute path for a release file, refusing paths that go through a symbolic link. */
+function app_update_target_path(string $root, string $relative): string
+{
+    $target = $root;
+    foreach (explode('/', $relative) as $segment) {
+        $target .= DIRECTORY_SEPARATOR . $segment;
+        if (is_link($target)) {
+            throw new RuntimeException('The update would change a symbolic link; installation was stopped.');
+        }
+    }
+    return $target;
+}
+
 function app_update_install(array $release): void
 {
     if (!app_update_is_newer($release)) {
@@ -378,19 +518,21 @@ function app_update_install(array $release): void
         }
         app_update_download($expectedZipball, $archivePath);
         $staged = app_update_stage_archive($archivePath, $stageDirectory);
+        $newManifest = app_update_verify_manifest($staged, $tag);
+        $installedManifestPath = $root . DIRECTORY_SEPARATOR . APP_UPDATE_MANIFEST;
+        $installedManifest = is_file($installedManifestPath) && !is_link($installedManifestPath)
+            ? app_update_parse_manifest((string) file_get_contents($installedManifestPath))
+            : null;
+        $obsolete = app_update_obsolete_files($installedManifest, $newManifest);
 
-        foreach ($staged as $relative => $_source) {
-            $segments = explode('/', $relative);
-            $target = $root;
-            foreach ($segments as $segment) {
-                $target .= DIRECTORY_SEPARATOR . $segment;
-                if (is_link($target)) {
-                    throw new RuntimeException('The update would overwrite a symbolic link; installation was stopped.');
-                }
-            }
+        foreach (array_keys($staged) as $relative) {
+            $target = app_update_target_path($root, $relative);
             if (file_exists($target) && !is_file($target)) {
                 throw new RuntimeException('The update file conflicts with an existing directory.');
             }
+        }
+        foreach ($obsolete as $relative) {
+            app_update_target_path($root, $relative);
         }
         if (file_put_contents($marker, gmdate('Y-m-d H:i:s') . "\n", LOCK_EX) === false) {
             throw new RuntimeException('The server could not enter maintenance mode for the update.');
@@ -431,6 +573,25 @@ function app_update_install(array $release): void
                     throw new RuntimeException('The server could not replace an application file.');
                 }
                 $applied[] = [$target, $backup, $hadOriginal];
+            }
+            // Remove files this release no longer ships (backed up first, like replaced files).
+            foreach ($obsolete as $relative) {
+                $target = $root . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relative);
+                if (!is_file($target)) {
+                    continue;
+                }
+                $backup = $backupDirectory . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relative);
+                $backupParent = dirname($backup);
+                if (!is_dir($backupParent) && !mkdir($backupParent, 0700, true)) {
+                    throw new RuntimeException('The server could not create a rollback copy.');
+                }
+                if (!copy($target, $backup)) {
+                    throw new RuntimeException('The server could not save a rollback copy.');
+                }
+                if (!@unlink($target)) {
+                    throw new RuntimeException('The server could not remove an old application file (' . $relative . ').');
+                }
+                $applied[] = [$target, $backup, true]; // rollback copies it back
             }
             $pdo = db();
             $pdo->beginTransaction();

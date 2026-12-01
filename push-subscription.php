@@ -2,32 +2,20 @@
 declare(strict_types=1);
 require __DIR__ . '/bootstrap.php';
 
-header('Content-Type: application/json; charset=utf-8');
-header('Cache-Control: no-store');
-
+// Members waiting for approval may turn push on (account-status.php offers it), so they
+// hear when they're approved; refused accounts may not.
 $user = current_user();
 if ($user === null) {
-    http_response_code(401);
-    echo json_encode(['error' => 'Sign in to manage push notifications.']);
-    exit;
+    json_response(['error' => 'Sign in to manage push notifications.'], 401);
 }
 if ($user['approval'] === 'rejected') {
-    http_response_code(403);
-    echo json_encode(['error' => 'This account cannot receive notifications.']);
-    exit;
+    json_response(['error' => 'This account cannot receive notifications.'], 403);
 }
 if (!is_post()) {
-    http_response_code(405);
     header('Allow: POST');
-    echo json_encode(['error' => 'Use POST for push subscription changes.']);
-    exit;
+    json_response(['error' => 'Use POST for push subscription changes.'], 405);
 }
-$csrf = $_POST['csrf'] ?? '';
-if (!is_string($csrf) || !hash_equals(csrf_token(), $csrf)) {
-    http_response_code(400);
-    echo json_encode(['error' => 'Your session expired. Refresh the page and try again.']);
-    exit;
-}
+verify_csrf_json();
 
 $action = input($_POST, 'action', 20);
 try {
@@ -38,8 +26,7 @@ try {
             throw new InvalidArgumentException('The browser subscription could not be read.');
         }
         save_push_subscription((int) $user['id'], $subscription);
-        echo json_encode(['ok' => true]);
-        exit;
+        json_response(['ok' => true]);
     }
     if ($action === 'unsubscribe') {
         $endpoint = input($_POST, 'endpoint', 4096);
@@ -47,11 +34,9 @@ try {
             throw new InvalidArgumentException('The browser subscription is invalid.');
         }
         delete_push_subscription((int) $user['id'], $endpoint);
-        echo json_encode(['ok' => true]);
-        exit;
+        json_response(['ok' => true]);
     }
     throw new InvalidArgumentException('Unknown push subscription action.');
 } catch (InvalidArgumentException $ex) {
-    http_response_code(400);
-    echo json_encode(['error' => $ex->getMessage()], JSON_UNESCAPED_UNICODE);
+    json_response(['error' => $ex->getMessage()], 400);
 }

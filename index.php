@@ -148,6 +148,7 @@ $orderSql = match ($sort) {
 $stmt = db()->prepare("SELECT l.* FROM listings l JOIN users u ON u.id = l.user_id WHERE $whereSql ORDER BY $orderSql, l.id DESC LIMIT $perPage OFFSET $offset");
 $stmt->execute($params);
 $listings = $stmt->fetchAll();
+favourite_counts(array_column($listings, 'id')); // one query for every card's heart
 
 $countSql = "SELECT l.category, COUNT(*) AS n FROM listings l JOIN users u ON u.id = l.user_id WHERE l.status = 'active' AND u.is_banned = 0 AND $availableSql";
 if ($blockSql !== '') {

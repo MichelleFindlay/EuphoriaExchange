@@ -20,6 +20,13 @@ const ADMIN_TABS = [
     'settings' => 'Settings',
 ];
 $moderatorTabs = ['review' => ADMIN_TABS['review'], 'reports' => ADMIN_TABS['reports']];
+/*
+ * Changes that could hand someone else the site (where sign-in emails go, new admins,
+ * turning off someone's 2FA, deleting accounts, installing code) need the admin's
+ * password again within the last ADMIN_REAUTH_MINUTES. Backups check this too.
+ */
+const ADMIN_REAUTH_ACTIONS = ['save_email', 'make_admin', 'reset_2fa', 'delete', 'updates_install', 'updates_auto_save'];
+const ADMIN_REAUTH_TABS = ['users', 'email', 'updates', 'settings'];
 $visibleTabs = $isSiteAdmin ? ADMIN_TABS : $moderatorTabs;
 $requestedTab = input($_GET, 'tab', 20);
 if (!$isSiteAdmin && isset(ADMIN_TABS[$requestedTab]) && !isset($moderatorTabs[$requestedTab])) {
@@ -45,6 +52,21 @@ if (is_post()) {
     $back = 'admin?tab=' . $tab . ($q !== '' ? '&q=' . urlencode($q) : '');
     $postId = (int) ($_POST['id'] ?? 0);
 
+    if ($action === 'reauth') {
+        $problem = current_password_problem($admin, is_string($_POST['current_password'] ?? null) ? $_POST['current_password'] : '');
+        if ($problem === '') {
+            admin_mark_confirmed($admin);
+            flash('success', 'Password confirmed. You can make sensitive changes for the next ' . ADMIN_REAUTH_MINUTES . ' minutes.');
+        } else {
+            flash('error', $problem);
+        }
+        redirect($back);
+    }
+    if (in_array($action, ADMIN_REAUTH_ACTIONS, true) && !admin_recently_confirmed($admin)) {
+        flash('error', 'That change needs your password again. Confirm it below, then try again.');
+        redirect($back . '#admin-reauth');
+    }
+
     switch ($action) {
         /* --- Background tasks (cron) --- */
         case 'cron_run_now':
@@ -64,11 +86,13 @@ if (is_post()) {
 
         case 'cron_new_key':
             set_setting('cron_key', bin2hex(random_bytes(24)));
+            record_admin_action($adminId, 'new_cron_key', 'setting', null, 'Cron secret');
             flash('success', 'New cron secret made. Update the web address in your cron job, or the old one will stop working.');
             redirect('admin?tab=settings#cron');
 
         case 'updates_auto_save':
             set_setting('auto_updates', !empty($_POST['auto_updates']) ? '1' : '0');
+            record_admin_action($adminId, !empty($_POST['auto_updates']) ? 'auto_updates_on' : 'auto_updates_off', 'setting', null, 'Automatic updates');
             flash('success', !empty($_POST['auto_updates'])
                 ? 'Automatic updates enabled. They run when cron is configured.'
                 : 'Automatic updates disabled.');
@@ -92,6 +116,9 @@ if (is_post()) {
         case 'updates_install':
             try {
                 $version = app_update_install_latest();
+                if ($version !== null) {
+                    record_admin_action($adminId, 'install_update', 'release', null, $version);
+                }
                 flash($version === null ? 'info' : 'success', $version === null
                     ? 'No newer stable release is available.'
                     : 'Updated successfully to ' . $version . '.');
@@ -169,6 +196,7 @@ if (is_post()) {
             } else {
                 set_setting('exit_url', $exit);
             }
+            record_admin_action($adminId, 'save_settings', 'setting', null, 'Site settings');
             flash('success', $hasEnabledSubcategory ? 'Settings saved.' : 'Other settings saved.');
             redirect($back);
 
@@ -236,6 +264,10 @@ if (is_post()) {
                 redirect('admin?tab=review');
             }
             $ownerId = (int) $listing['user_id'];
+            if ($ownerId === $adminId && !$isSiteAdmin) {
+                flash('error', 'Your own listings need reviewing by another moderator or an admin.');
+                redirect('admin?tab=review');
+            }
             if ($action === 'approve') {
                 db()->prepare("UPDATE listings SET status = 'active', review_note = '', created_at = CURRENT_TIMESTAMP,
                     updated_at = CURRENT_TIMESTAMP, availability_confirmed_at = UTC_TIMESTAMP(), availability_reminder_at = NULL WHERE id = ?")
@@ -328,6 +360,8 @@ if (is_post()) {
                 redirect('admin?tab=email');
             }
             set_setting('smtp_enabled', !empty($_POST['smtp_enabled']) ? '1' : '0');
+            $transport = input($_POST, 'mail_transport', 10);
+            set_setting('mail_transport', isset(MAIL_TRANSPORTS[$transport]) ? $transport : 'smtp');
             set_setting('smtp_host', $host);
             set_setting('smtp_port', (string) $port);
             set_setting('smtp_security', isset(SMTP_SECURITY[$security]) ? $security : 'tls');
@@ -346,8 +380,15 @@ if (is_post()) {
             foreach (array_keys(EMAIL_NOTIFICATION_TYPES) as $type) {
                 set_setting('email_notify_' . $type, !empty($_POST['email_notify_' . $type]) ? '1' : '0');
             }
+            $usesPhpMail = setting('mail_transport') === 'phpmail';
+            record_admin_action($adminId, 'save_email_settings', 'setting', null, 'Email settings',
+                'Sending: ' . ($usesPhpMail ? 'PHP mail()' : 'SMTP ' . ($host !== '' ? $host : '(no server)'))
+                . '; site address: ' . ($siteUrl !== '' ? $siteUrl : 'not set'));
+            $missing = $usesPhpMail
+                ? (function_exists('mail') ? 'a "from" address' : 'PHP\'s mail() function, which this server has switched off')
+                : 'at least a server and a "from" address';
             flash('success', 'Email settings saved.' . (!empty($_POST['smtp_enabled']) && !mail_enabled()
-                ? ' Email is switched on, but it needs at least a server and a "from" address to send anything.' : ''));
+                ? ' Email is switched on, but it needs ' . $missing . ' to send anything.' : ''));
             redirect('admin?tab=email');
 
         case 'test_email':
@@ -358,7 +399,7 @@ if (is_post()) {
             }
             try {
                 $site = site_name();
-                smtp_send(smtp_settings(), $to, "Test email from {$site}",
+                send_with_transport(smtp_settings(), $to, "Test email from {$site}",
                     "This is a test email from {$site}.\n\nIf you're reading this, the email settings work.\n\n" . site_url() . "\n");
                 flash('success', "Test email sent to {$to}. If it doesn't arrive in a few minutes, check the spam folder.");
             } catch (Throwable $ex) {
@@ -448,6 +489,7 @@ if (is_post()) {
             $stmt->execute([(int) ($_POST['user_id'] ?? 0)]);
             if ($member = $stmt->fetch()) {
                 reset_two_factor((int) $member['id']);
+                record_admin_action($adminId, 'reset_2fa', 'member', (int) $member['id'], $member['username']);
                 bump_session_version((int) $member['id']); // sign them out everywhere
                 security_email($member, 'An admin turned off two-factor sign-in on your account (authenticator app, passkeys and recovery codes), usually because you were locked out. You can set it up again from your Account page.');
                 flash('success', 'Two-factor sign-in is off for ' . $member['username'] . '. They can log in with just their password and set it up again.');
@@ -461,6 +503,7 @@ if (is_post()) {
             if ($member = $stmt->fetch()) {
                 if ($action === 'mark_verified') {
                     db()->prepare('UPDATE users SET email_verified_at = UTC_TIMESTAMP() WHERE id = ?')->execute([$member['id']]);
+                    record_admin_action($adminId, 'mark_verified', 'member', (int) $member['id'], $member['username']);
                     flash('success', $member['username'] . '\'s email is marked as confirmed.');
                 } elseif (send_verification_email($member)) {
                     flash('success', 'A new confirmation email was sent to ' . $member['email'] . '.');
@@ -639,6 +682,17 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
     <?php endforeach; ?>
 </nav>
 
+<?php if ($isSiteAdmin && in_array($tab, ADMIN_REAUTH_TABS, true) && !admin_recently_confirmed($admin)): ?>
+    <form method="post" class="admin-panel inline-confirm" id="admin-reauth">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="reauth">
+        <p>Some changes on this page (email settings, making admins, turning off two-factor sign-in, deleting members, updates and backups) need your password again. It stays confirmed for <?= ADMIN_REAUTH_MINUTES ?> minutes.</p>
+        <label class="sr-only" for="admin-reauth-password">Your password</label>
+        <input id="admin-reauth-password" name="current_password" type="password" autocomplete="current-password" placeholder="Your password" required>
+        <button type="submit" class="button small">Confirm password</button>
+    </form>
+<?php endif; ?>
+
 <?php if ($tab === 'review'): ?>
     <?php if ($isSiteAdmin && ($pendingMembers || member_approval_on())): ?>
         <h2>New members</h2>
@@ -769,7 +823,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
 
 <?php elseif ($tab === 'activity'): ?>
     <h2>Moderation history</h2>
-    <p class="hint">Recent moderation decisions are recorded here. Entries are retained if their target account or listing is later deleted.</p>
+    <p class="hint">Recent moderation decisions and security-related admin changes are recorded here. Entries are retained if their target account or listing is later deleted.</p>
     <?php if (!$activity): ?><div class="empty"><p>No moderation actions have been recorded yet.</p></div><?php else: ?>
         <div class="table-wrap">
             <table class="list-table">
@@ -791,6 +845,15 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                         'ban_member' => 'Suspended member',
                         'unban_member' => 'Unsuspended member',
                         'delete_member' => 'Deleted member',
+                        'reset_2fa' => 'Turned off two-factor sign-in',
+                        'mark_verified' => 'Marked email confirmed',
+                        'save_settings' => 'Changed site settings',
+                        'save_email_settings' => 'Changed email settings',
+                        'new_cron_key' => 'Made a new cron secret',
+                        'auto_updates_on' => 'Turned on automatic updates',
+                        'auto_updates_off' => 'Turned off automatic updates',
+                        'install_update' => 'Installed update',
+                        'download_backup' => 'Downloaded database backup',
                         default => ucfirst(str_replace('_', ' ', $entry['action'])),
                     };
                     ?>
@@ -798,7 +861,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                         <td><?= e(nice_date($entry['created_at'])) ?></td>
                         <td><?= e($entry['admin_username'] ?? 'Deleted admin') ?></td>
                         <td><?= e($actionLabel) ?></td>
-                        <td><?= e($entry['target_label']) ?> <span class="meta">(<?= e($entry['target_type']) ?> #<?= (int) $entry['target_id'] ?>)</span></td>
+                        <td><?= e($entry['target_label']) ?> <span class="meta">(<?= e($entry['target_type']) ?><?= $entry['target_id'] !== null ? ' #' . (int) $entry['target_id'] : '' ?>)</span></td>
                         <td><?= e($entry['note']) ?></td>
                     </tr>
                 <?php endforeach; ?>
@@ -968,6 +1031,14 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
         <p class="hint">Updates are downloaded from the latest stable release published by
             <a href="https://github.com/<?= e(APP_UPDATE_REPOSITORY) ?>" target="_blank" rel="noopener noreferrer"><?= e(APP_UPDATE_REPOSITORY) ?></a>.
             The updater preserves <code>config.php</code>, uploaded files and <code>error.log</code>. Database schema changes run automatically when the updated site next starts.</p>
+        <?php if (APP_UPDATE_PUBLIC_KEY !== ''): ?>
+            <p class="hint">Releases are signature-checked: only releases signed with the project's key install.</p>
+        <?php else: ?>
+            <p class="hint">This version doesn't check release signatures yet, so updates trust the GitHub account above.</p>
+        <?php endif; ?>
+        <?php if (APP_UPDATE_PUBLIC_KEY !== '' && !function_exists('sodium_crypto_sign_verify_detached')): ?>
+            <p class="flash flash-info">Your server needs the PHP sodium extension to check release signatures, so updates can't be installed.</p>
+        <?php endif; ?>
         <?php if (!class_exists(ZipArchive::class)): ?>
             <p class="flash flash-info">Your server needs the PHP ZIP extension to install releases.</p>
         <?php endif; ?>
@@ -1377,7 +1448,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
         <?php endforeach; ?>
     </div>
 <?php elseif ($tab === 'email'): $smtp = smtp_settings(); ?>
-    <p>Set up an email server so the site can send emails, such as "confirm your email" links for new members and "you're approved" messages. Your hosting control panel usually lists these details under Email accounts, or use a service like Brevo, Mailgun or your email provider's SMTP settings.</p>
+    <p>Set up email so the site can send messages, such as "confirm your email" links for new members and "you're approved" messages. Use an SMTP server (your hosting control panel usually lists the details under Email accounts, or use a service like Brevo, Mailgun or your email provider's SMTP settings), or PHP's built-in mail() if your host supports it.</p>
 
     <p class="flash <?= mail_enabled() ? 'flash-success' : 'flash-info' ?>">
         <?= mail_enabled() ? 'Email is switched on.' : 'Email is switched off, so the site doesn\'t send any emails and new members don\'t need to confirm their address.' ?>
@@ -1392,7 +1463,21 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
             <span><strong>Send email</strong><br><span class="hint">Tip: fill in the details, save, and send a test email below before switching this on.</span></span>
         </label>
 
-        <h2>Server</h2>
+        <h2>How to send email</h2>
+        <?php foreach (MAIL_TRANSPORTS as $k => $label): ?>
+            <label class="check">
+                <input type="radio" name="mail_transport" value="<?= e($k) ?>" <?= $smtp['transport'] === $k ? 'checked' : '' ?>>
+                <span><strong><?= e($label) ?></strong><br><span class="hint"><?= $k === 'smtp'
+                    ? 'Sends through an email server you log in to. Most reliable, and less likely to land in spam.'
+                    : 'No server details needed: the web server sends it. Works on many shared hosts, but emails are more likely to land in spam, and some hosts switch it off.' ?></span></span>
+            </label>
+        <?php endforeach; ?>
+        <?php if (!function_exists('mail')): ?>
+            <p class="flash flash-info">This server has PHP's mail() function switched off, so use an SMTP server.</p>
+        <?php endif; ?>
+
+        <h2>SMTP server</h2>
+        <p class="hint">Only used when sending through an SMTP server.</p>
         <div class="charity-row">
             <div>
                 <label for="smtp_host">SMTP server</label>
@@ -1435,7 +1520,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                 <input id="smtp_from_name" name="smtp_from_name" maxlength="100" value="<?= e(setting('smtp_from_name') ?? '') ?>" placeholder="<?= e(site_name()) ?>">
             </div>
         </div>
-        <p class="hint">Use an address your email server is allowed to send from, or emails may be rejected or land in spam.</p>
+        <p class="hint">Use an address your email server (or, with PHP mail(), your web host) is allowed to send from, or emails may be rejected or land in spam.</p>
 
         <h2>Links in emails</h2>
         <label for="site_url">Site address</label>
@@ -1450,7 +1535,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
         </label>
 
         <h2>Email notifications</h2>
-        <p class="hint">These notifications are sent only when the SMTP email service above is enabled. They're on by default and can be switched off individually.</p>
+        <p class="hint">These notifications are sent only when email above is switched on. They're on by default and can be switched off individually.</p>
         <?php foreach (EMAIL_NOTIFICATION_TYPES as $type => $label): ?>
             <label class="check">
                 <input type="checkbox" name="email_notify_<?= e($type) ?>" value="1" <?= email_notification_enabled($type) ? 'checked' : '' ?>>

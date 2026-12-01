@@ -4,30 +4,18 @@ require __DIR__ . '/bootstrap.php';
 
 /*
  * JSON endpoint used by js/app.js for passkeys:
- *   register-options / register        add a passkey to your account (logged in)
+ *   register-options / register        add a passkey to your account (logged in, needs the password)
  *   second-step-options / second-step  use a passkey after your password
  *   sign-in-options / sign-in          sign in with a passkey alone
  * Every request is a POST with the CSRF token.
  */
 
-function json_out(array $data, int $status = 200): never
-{
-    http_response_code($status);
-    header('Content-Type: application/json; charset=utf-8');
-    header('Cache-Control: no-store');
-    echo json_encode($data, JSON_UNESCAPED_SLASHES);
-    exit;
-}
-
 if (!is_post()) {
-    json_out(['error' => 'Method not allowed'], 405);
+    json_response(['error' => 'Method not allowed'], 405);
 }
-$sent = $_POST['csrf'] ?? '';
-if (!is_string($sent) || !hash_equals(csrf_token(), $sent)) {
-    json_out(['error' => 'Your session expired. Please reload the page and try again.'], 400);
-}
+verify_csrf_json();
 if (!passkeys_available()) {
-    json_out(['error' => 'Passkeys need the site to be on HTTPS. Check the site address in admin → Email.'], 400);
+    json_response(['error' => 'Passkeys need the site to be on HTTPS. Check the site address in admin → Email.'], 400);
 }
 
 $action = input($_POST, 'action', 30);
@@ -40,14 +28,21 @@ try {
         case 'register-options':
             $user = current_user();
             if (!$user || !is_approved($user)) {
-                json_out(['error' => 'Please log in first.'], 403);
+                json_response(['error' => 'Please log in first.'], 403);
             }
-            json_out(passkey_registration_options($user));
+            // Adding a passkey gives a way in without the password, so it needs the password.
+            // The challenge made here is single-use and tied to this account, so 'register'
+            // below only works after this check.
+            $problem = current_password_problem($user, is_string($_POST['current_password'] ?? null) ? $_POST['current_password'] : '');
+            if ($problem !== '') {
+                json_response(['error' => $problem], 403);
+            }
+            json_response(passkey_registration_options($user));
 
         case 'register':
             $user = current_user();
             if (!$user || !is_approved($user)) {
-                json_out(['error' => 'Please log in first.'], 403);
+                json_response(['error' => 'Please log in first.'], 403);
             }
             $hadTwoFactor = has_two_factor($user);
             passkey_register($user, $credential, input($_POST, 'name', 60));
@@ -56,23 +51,23 @@ try {
             }
             security_email($user, 'A passkey was added to your account.');
             flash('success', 'Passkey added. You can now use it to sign in.');
-            json_out(['ok' => true, 'redirect' => 'account#two-factor']);
+            json_response(['ok' => true, 'redirect' => 'account#two-factor']);
 
         /* --- Second step after a password --- */
         case 'second-step-options':
             $user = pending_two_factor_user();
             if (!$user) {
-                json_out(['error' => 'Please start again by entering your password.', 'redirect' => 'login'], 403);
+                json_response(['error' => 'Please start again by entering your password.', 'redirect' => 'login'], 403);
             }
-            json_out(passkey_login_options($user));
+            json_response(passkey_login_options($user));
 
         case 'second-step':
             $user = pending_two_factor_user();
             if (!$user) {
-                json_out(['error' => 'Please start again by entering your password.', 'redirect' => 'login'], 403);
+                json_response(['error' => 'Please start again by entering your password.', 'redirect' => 'login'], 403);
             }
             if (too_many_login_attempts((int) $user['id'])) {
-                json_out(['error' => 'Too many failed attempts. Please wait a few minutes and try again.'], 429);
+                json_response(['error' => 'Too many failed attempts. Please wait a few minutes and try again.'], 429);
             }
             try {
                 $verified = passkey_verify_login($credential, 'second-step');
@@ -81,18 +76,18 @@ try {
                 $_SESSION['twofa']['tries'] = (int) ($_SESSION['twofa']['tries'] ?? 0) + 1;
                 throw $ex;
             }
-            json_out(['ok' => true, 'redirect' => complete_login($verified, (string) $_SESSION['twofa']['next'])]);
+            json_response(['ok' => true, 'redirect' => complete_login($verified, (string) $_SESSION['twofa']['next'])]);
 
         /* --- Signing in with a passkey alone --- */
         case 'sign-in-options':
             if (too_many_login_attempts()) {
-                json_out(['error' => 'Too many failed attempts. Please wait a few minutes and try again.'], 429);
+                json_response(['error' => 'Too many failed attempts. Please wait a few minutes and try again.'], 429);
             }
-            json_out(passkey_login_options(null));
+            json_response(passkey_login_options(null));
 
         case 'sign-in':
             if (too_many_login_attempts()) {
-                json_out(['error' => 'Too many failed attempts. Please wait a few minutes and try again.'], 429);
+                json_response(['error' => 'Too many failed attempts. Please wait a few minutes and try again.'], 429);
             }
             try {
                 $user = passkey_verify_login($credential, 'sign-in');
@@ -101,11 +96,11 @@ try {
                 throw $ex;
             }
             if ($user['is_banned']) {
-                json_out(['error' => 'This account has been suspended. If you think this is a mistake, contact the site admins.'], 403);
+                json_response(['error' => 'This account has been suspended. If you think this is a mistake, contact the site admins.'], 403);
             }
-            json_out(['ok' => true, 'redirect' => complete_login($user, input($_POST, 'next', 500))]);
+            json_response(['ok' => true, 'redirect' => complete_login($user, input($_POST, 'next', 500))]);
     }
-    json_out(['error' => 'Unknown action'], 400);
+    json_response(['error' => 'Unknown action'], 400);
 } catch (RuntimeException $ex) {
-    json_out(['error' => $ex->getMessage()], 400);
+    json_response(['error' => $ex->getMessage()], 400);
 }

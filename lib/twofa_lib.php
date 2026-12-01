@@ -223,11 +223,77 @@ function finish_login(array $user, string $next): never
  * being tried, per account too (stored as "u:<id>" in the same column), so rotating IP
  * addresses doesn't give unlimited guesses at one account. The account limit is higher
  * than the IP limit so strangers can't easily lock a member out; passkey and email-link
- * sign-in are only limited per IP.
+ * sign-in are only limited per IP. Requests for sign-in and reset emails are counted
+ * separately ("m:<ip>"), so asking for a few emails never blocks password sign-in.
  */
+
+/** True when $ip is inside one of $ranges (single addresses or CIDR ranges, IPv4 or IPv6). */
+function ip_in_ranges(string $ip, array $ranges): bool
+{
+    $bin = @inet_pton($ip);
+    if ($bin === false) {
+        return false;
+    }
+    $maxBits = strlen($bin) * 8;
+    foreach ($ranges as $range) {
+        if (!is_string($range)) {
+            continue;
+        }
+        $parts = explode('/', trim($range), 2);
+        $netBin = @inet_pton($parts[0]);
+        if ($netBin === false || strlen($netBin) !== strlen($bin)) {
+            continue;
+        }
+        $bits = isset($parts[1]) ? (int) $parts[1] : $maxBits;
+        if ($bits < 0 || $bits > $maxBits) {
+            continue;
+        }
+        $bytes = intdiv($bits, 8);
+        $rem = $bits % 8;
+        if (substr($bin, 0, $bytes) !== substr($netBin, 0, $bytes)) {
+            continue;
+        }
+        if ($rem > 0 && ((ord($bin[$bytes]) ^ ord($netBin[$bytes])) & (0xFF << (8 - $rem)) & 0xFF) !== 0) {
+            continue;
+        }
+        return true;
+    }
+    return false;
+}
+
+/**
+ * The visitor's IP address. Behind a reverse proxy or CDN listed in config.php's
+ * trusted_proxies, it's read from X-Forwarded-For (right to left, skipping our own
+ * proxies). The header is ignored otherwise, because anyone can send it.
+ */
+function client_ip(): string
+{
+    $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
+    $trusted = config('trusted_proxies');
+    if (is_array($trusted) && $trusted && ip_in_ranges($ip, $trusted)) {
+        $hops = array_reverse(array_map('trim', explode(',', (string) ($_SERVER['HTTP_X_FORWARDED_FOR'] ?? ''))));
+        foreach ($hops as $hop) {
+            if (filter_var($hop, FILTER_VALIDATE_IP) === false) {
+                break;
+            }
+            $ip = $hop;
+            if (!ip_in_ranges($hop, $trusted)) {
+                break;
+            }
+        }
+    }
+    return $ip !== '' ? $ip : 'unknown';
+}
+
+/** The address attempts are counted against. IPv6 counts per /64, as one home or server usually has a whole /64. */
 function login_attempt_ip(): string
 {
-    return substr((string) ($_SERVER['REMOTE_ADDR'] ?? 'unknown'), 0, 45);
+    $ip = client_ip();
+    $bin = @inet_pton($ip);
+    if ($bin !== false && strlen($bin) === 16 && !str_starts_with($bin, str_repeat("\0", 10) . "\xff\xff")) {
+        $ip = inet_ntop(substr($bin, 0, 8) . str_repeat("\0", 8)) . '/64';
+    }
+    return substr($ip, 0, 45);
 }
 
 function login_attempt_account_key(int $userId): string
@@ -235,12 +301,17 @@ function login_attempt_account_key(int $userId): string
     return 'u:' . $userId;
 }
 
+function email_request_key(): string
+{
+    return substr('m:' . login_attempt_ip(), 0, 45);
+}
+
 /** True when this IP (or, given $userId, that account) has had too many failed attempts recently. */
 function too_many_login_attempts(?int $userId = null): bool
 {
     $window = (int) config('login_window_minutes');
     $max = (int) config('login_max_attempts');
-    db()->prepare('DELETE FROM login_attempts WHERE attempted_at < NOW() - INTERVAL ? MINUTE')->execute([$window]);
+    db()->prepare('DELETE FROM login_attempts WHERE attempted_at < UTC_TIMESTAMP() - INTERVAL ? MINUTE')->execute([$window]);
     $stmt = db()->prepare('SELECT COUNT(*) FROM login_attempts WHERE ip = ?');
     $stmt->execute([login_attempt_ip()]);
     if ((int) $stmt->fetchColumn() >= $max) {
@@ -266,4 +337,17 @@ function record_failed_login(?int $userId = null): void
 function clear_account_login_failures(int $userId): void
 {
     db()->prepare('DELETE FROM login_attempts WHERE ip = ?')->execute([login_attempt_account_key($userId)]);
+}
+
+/** True when this address has asked for too many sign-in or password-reset emails recently. */
+function too_many_email_requests(): bool
+{
+    $stmt = db()->prepare('SELECT COUNT(*) FROM login_attempts WHERE ip = ? AND attempted_at >= UTC_TIMESTAMP() - INTERVAL ? MINUTE');
+    $stmt->execute([email_request_key(), (int) config('login_window_minutes')]);
+    return (int) $stmt->fetchColumn() >= (int) config('login_max_attempts');
+}
+
+function record_email_request(): void
+{
+    db()->prepare('INSERT INTO login_attempts (ip) VALUES (?)')->execute([email_request_key()]);
 }

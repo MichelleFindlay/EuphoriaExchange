@@ -2,28 +2,18 @@
 declare(strict_types=1);
 require __DIR__ . '/bootstrap.php';
 
-function messages_poll_json(array $data, int $status = 200): never
-{
-    http_response_code($status);
-    header('Content-Type: application/json; charset=utf-8');
-    header('Cache-Control: no-store');
-    header('X-Content-Type-Options: nosniff');
-    echo json_encode($data, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
-    exit;
-}
-
 if (!is_post()) {
-    messages_poll_json(['error' => 'Method not allowed.'], 405);
+    json_response(['error' => 'Method not allowed.'], 405);
 }
-
-$csrf = $_POST['csrf'] ?? '';
-if (!is_string($csrf) || !hash_equals(csrf_token(), $csrf)) {
-    messages_poll_json(['error' => 'Your session expired. Please reload the page.'], 400);
-}
+verify_csrf_json();
 
 $user = current_user();
 if (!$user) {
-    messages_poll_json(['error' => 'Please sign in again to check for messages.'], 401);
+    json_response(['error' => 'Please sign in again to check for messages.'], 401);
+}
+// Same rule as messages.php: accounts waiting for approval (or refused) can't use messages.
+if (!is_approved($user)) {
+    json_response(['error' => 'Messages are available once your account is ready.', 'redirect' => 'account-status'], 403);
 }
 $me = (int) $user['id'];
 $integer = static fn (string $key): int => is_scalar($_POST[$key] ?? null) ? max(0, (int) $_POST[$key]) : 0;
@@ -32,7 +22,7 @@ $withId = $integer('with');
 
 if ($listingId || $withId) {
     if (!$listingId || !$withId || $withId === $me) {
-        messages_poll_json(['error' => 'That conversation could not be found.'], 404);
+        json_response(['error' => 'That conversation could not be found.'], 404);
     }
 
     $stmt = db()->prepare('SELECT user_id, status, reserved FROM listings WHERE id = ?');
@@ -42,7 +32,7 @@ if ($listingId || $withId) {
     $stmt = db()->prepare('SELECT id FROM users WHERE id = ?');
     $stmt->execute([$withId]);
     if (!$ownerId || !$stmt->fetchColumn() || ($ownerId !== $me && $ownerId !== $withId)) {
-        messages_poll_json(['error' => 'That conversation could not be found.'], 404);
+        json_response(['error' => 'That conversation could not be found.'], 404);
     }
 
     $after = $integer('after');
@@ -84,7 +74,7 @@ if ($listingId || $withId) {
         'feedback_given' => in_array((int) $proposal['id'], $feedbackGiven, true),
     ], $threadProposals);
 
-    messages_poll_json([
+    json_response([
         'mode' => 'thread',
         'item_status' => [
             'status' => $listing['status'],
@@ -130,7 +120,7 @@ $threads = array_map(static fn (array $thread): array => [
     'display_name' => $thread['display_name'],
 ], $stmt->fetchAll());
 
-messages_poll_json([
+json_response([
     'mode' => 'inbox',
     'threads' => $threads,
     'unread_count' => unread_count($me),

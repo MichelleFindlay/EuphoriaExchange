@@ -26,14 +26,22 @@ if (!$target) {
 }
 
 if ($action === 'block') {
-    db()->beginTransaction();
-    db()->prepare('INSERT IGNORE INTO member_blocks (blocker_id, blocked_id) VALUES (?, ?)')
-        ->execute([$me, $targetId]);
-    db()->prepare(
-        'DELETE FROM member_follows
-         WHERE (follower_id = ? AND followed_id = ?) OR (follower_id = ? AND followed_id = ?)'
-    )->execute([$me, $targetId, $targetId, $me]);
-    db()->commit();
+    $pdo = db();
+    $pdo->beginTransaction();
+    try {
+        $pdo->prepare('INSERT IGNORE INTO member_blocks (blocker_id, blocked_id) VALUES (?, ?)')
+            ->execute([$me, $targetId]);
+        $pdo->prepare(
+            'DELETE FROM member_follows
+             WHERE (follower_id = ? AND followed_id = ?) OR (follower_id = ? AND followed_id = ?)'
+        )->execute([$me, $targetId, $targetId, $me]);
+        $pdo->commit();
+    } catch (Throwable $ex) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $ex;
+    }
     flash('success', 'Member blocked. You will no longer see each other’s listings or send messages, and any follow between you has been removed.');
 } elseif ($action === 'unblock') {
     db()->prepare('DELETE FROM member_blocks WHERE blocker_id = ? AND blocked_id = ?')

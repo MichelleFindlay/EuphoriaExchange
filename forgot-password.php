@@ -13,10 +13,10 @@ $error = '';
 if (is_post()) {
     verify_csrf();
     $email = input($_POST, 'email', 254);
-    if (too_many_login_attempts()) {
+    if (too_many_email_requests()) {
         $error = 'Too many password reset requests. Please wait ' . (int) config('login_window_minutes') . ' minutes and try again.';
     } else {
-        record_failed_login();
+        record_email_request();
         if (filter_var($email, FILTER_VALIDATE_EMAIL)) {
             $stmt = db()->prepare('SELECT * FROM users WHERE email = ?');
             $stmt->execute([$email]);

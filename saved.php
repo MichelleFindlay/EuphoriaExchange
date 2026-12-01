@@ -20,6 +20,7 @@ $stmt = db()->prepare(
 );
 $stmt->execute([$uid, $uid, $uid]);
 $savedListings = $stmt->fetchAll();
+favourite_counts(array_column($savedListings, 'id')); // one query for every card's heart
 
 $stmt = db()->prepare('SELECT * FROM saved_searches WHERE user_id = ? ORDER BY created_at DESC');
 $stmt->execute([$uid]);

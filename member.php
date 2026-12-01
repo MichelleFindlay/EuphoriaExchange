@@ -67,6 +67,7 @@ if ($tab === 'listings') {
     );
     $stmt->execute([$memberId, ...$listingVisibilityParams]);
     $listings = $stmt->fetchAll();
+    favourite_counts(array_column($listings, 'id')); // one query for every card's heart
 } else {
     $relation = $tab === 'followers' ? 'f.followed_id' : 'f.follower_id';
     $otherSide = $tab === 'followers' ? 'f.follower_id' : 'f.followed_id';

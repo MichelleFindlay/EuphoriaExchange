@@ -14,7 +14,7 @@ if ($listingId && $withId) {
     $stmt->execute([$listingId]);
     $listing = $stmt->fetch();
 
-    $stmt = db()->prepare('SELECT id, email, display_name, pronouns, email_notify_new_message FROM users WHERE id = ?');
+    $stmt = db()->prepare('SELECT id, email, display_name, pronouns, email_notify_new_message, is_banned, approval, email_verified_at FROM users WHERE id = ?');
     $stmt->execute([$withId]);
     $other = $stmt->fetch();
 
@@ -39,6 +39,9 @@ if ($listingId && $withId) {
             $error = 'Write a message first.';
         } elseif (($listing['status'] !== 'active' || $listing['reserved']) && $ownerId !== $me && !thread_exists($listingId, $me, $withId)) {
             $error = 'This listing is no longer available.';
+        } elseif (($other['is_banned'] || !is_approved($other)) && !thread_exists($listingId, $me, $withId)) {
+            // A lister can't use a listing to cold-message suspended or not-yet-approved accounts.
+            $error = 'This member can\'t receive new messages right now.';
         } elseif (($problem = message_send_problem($user, $listingId, $withId, $body, !thread_exists($listingId, $me, $withId))) !== '') {
             $error = $problem; // brand-new account limits (see lib/scam_lib.php)
         } else {

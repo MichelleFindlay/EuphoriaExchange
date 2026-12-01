@@ -314,7 +314,6 @@ function field_error(array $errors, string $key): string
     return isset($errors[$key]) ? '<p class="field-error">' . e($errors[$key]) . '</p>' : '';
 }
 
-/** A listing tile. $href is the link start (the demo uses its own pages). */
 /** Listing ids the current member has favourited (one query per page). */
 function favourite_ids(): array
 {
@@ -337,16 +336,33 @@ function heart_svg(): string
         . '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8Z"/></svg>';
 }
 
-/** How many members have favourited a listing (cached per page). */
-function favourite_count(int $listingId): int
+/**
+ * Favourite counts for these listings, loaded in one query and cached for the page.
+ * Pages showing a grid of cards call this with all their ids first, so each card
+ * doesn't need its own query.
+ */
+function favourite_counts(array $listingIds): array
 {
     static $counts = [];
-    if (!isset($counts[$listingId])) {
-        $stmt = db()->prepare('SELECT COUNT(*) FROM saved_listings WHERE listing_id = ?');
-        $stmt->execute([$listingId]);
-        $counts[$listingId] = (int) $stmt->fetchColumn();
+    $missing = array_values(array_diff(array_unique(array_map('intval', $listingIds)), array_keys($counts)));
+    if ($missing) {
+        foreach ($missing as $id) {
+            $counts[$id] = 0;
+        }
+        $stmt = db()->prepare('SELECT listing_id, COUNT(*) FROM saved_listings WHERE listing_id IN ('
+            . implode(',', array_fill(0, count($missing), '?')) . ') GROUP BY listing_id');
+        $stmt->execute($missing);
+        foreach ($stmt->fetchAll(PDO::FETCH_KEY_PAIR) as $id => $n) {
+            $counts[(int) $id] = (int) $n;
+        }
     }
-    return $counts[$listingId];
+    return $counts;
+}
+
+/** How many members have favourited a listing. */
+function favourite_count(int $listingId): int
+{
+    return favourite_counts([$listingId])[$listingId];
 }
 
 /**
