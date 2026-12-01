@@ -1,0 +1,214 @@
+<?php
+declare(strict_types=1);
+require __DIR__ . '/bootstrap.php';
+require_member_if_locked();
+if (!wanted_enabled()) {
+    wanted_unavailable();
+}
+
+/*
+ * The wanted board (?id= shows one post). See lib/wanted_lib.php.
+ */
+$user = current_user();
+$uid = $user && is_approved($user) ? (int) $user['id'] : 0;
+$isAdmin = is_admin($user);
+$cats = enabled_categories();
+
+/* ---------- One wanted post ---------- */
+$id = (int) ($_GET['id'] ?? 0);
+if ($id) {
+    $w = find_wanted($id);
+    $isOwner = $w && (int) $w['user_id'] === $uid;
+    $hidden = !$w
+        || ($w['status'] === 'removed' && !$isAdmin)
+        || ($w['is_banned'] && !$isAdmin)
+        || ($uid && !$isOwner && member_blocked_between($uid, (int) $w['user_id']));
+    if ($hidden) {
+        http_response_code(404);
+        render_header('Not found');
+        echo '<div class="empty"><h1>Wanted post not found</h1><p>It may have been removed. <a href="wanted">Back to the wanted board</a>.</p></div>';
+        render_footer();
+        exit;
+    }
+    $offers = wanted_offers($id);
+    $myListings = [];
+    if ($uid && !$isOwner && $w['status'] === 'open') {
+        $stmt = db()->prepare(
+            "SELECT id, title FROM listings WHERE user_id = ? AND status = 'active'
+             AND id NOT IN (SELECT listing_id FROM wanted_offers WHERE wanted_id = ?) ORDER BY created_at DESC LIMIT 50"
+        );
+        $stmt->execute([$uid, $id]);
+        $myListings = $stmt->fetchAll();
+    }
+    $catLabel = category_name($w['category']) . ($w['subcategory'] !== '' ? ' › ' . subcategory_name($w['category'], $w['subcategory']) : '');
+    $action = fn (string $a, string $label, string $class = 'ghost', string $confirm = ''): string =>
+        '<form method="post" action="wanted-action" class="inline"' . ($confirm !== '' ? ' data-confirm="' . e($confirm) . '"' : '') . '>'
+        . csrf_field() . '<input type="hidden" name="id" value="' . $id . '"><button class="button small ' . e($class)
+        . '" name="action" value="' . e($a) . '">' . e($label) . '</button></form>';
+
+    render_header('Wanted: ' . $w['title']);
+    ?>
+    <p class="breadcrumbs"><a href="wanted">Wanted</a> › <?= e($catLabel) ?></p>
+    <article class="wanted-post">
+        <p>
+            <span class="kind kind-wanted">Wanted</span>
+            <?php if ($w['status'] !== 'open'): ?><span class="tag"><?= e(WANTED_STATUSES[$w['status']]) ?></span><?php endif; ?>
+            <?php if ($w['needed_by']): ?><span class="tag needed-by"><?= e(wanted_needed_by($w['needed_by'])) ?></span><?php endif; ?>
+        </p>
+        <h1><?= e($w['title']) ?></h1>
+        <dl class="facts">
+            <dt>Category</dt><dd><?= e($catLabel) ?></dd>
+            <?php if ($w['size'] !== ''): ?><dt>Size</dt><dd><?= e($w['size']) ?></dd><?php endif; ?>
+            <?php if ($w['area'] !== ''): ?><dt>Area</dt><dd><?= e($w['area']) ?></dd><?php endif; ?>
+            <dt>Posted</dt><dd><?= e(nice_date($w['created_at'])) ?></dd>
+        </dl>
+        <div class="description"><?= nl2br(e($w['description'])) ?></div>
+        <p class="lister-line">
+            Posted by <a href="member?id=<?= (int) $w['user_id'] ?>"><strong><?= e($w['display_name']) ?></strong></a>
+            <?php if ($w['pronouns'] !== ''): ?><span class="pronouns">(<?= e($w['pronouns']) ?>)</span><?php endif; ?>
+            <?= good_swaps_badge((int) $w['user_id']) ?>
+        </p>
+
+        <?php if ($isOwner): ?>
+            <div class="owner-actions">
+                <?php if ($w['status'] === 'open'): ?>
+                    <a class="button small" href="wanted-form?id=<?= $id ?>">Edit</a>
+                    <?= $action('found', 'Mark as found', '') ?>
+                    <?= $action('close', 'Close') ?>
+                <?php elseif ($w['status'] !== 'removed'): ?>
+                    <?= $action('reopen', 'Reopen') ?>
+                <?php endif; ?>
+                <?= $action('delete', 'Delete', 'danger', 'Delete this wanted post for good?') ?>
+            </div>
+            <h2>Offers <span class="count"><?= count($offers) ?></span></h2>
+            <?php if (!$offers): ?>
+                <p class="empty">No offers yet. We'll let you know when someone offers something, or when a matching item is listed.</p>
+            <?php else: ?>
+                <p class="hint">Open a listing to message the person about it and arrange a meet-up, as usual.</p>
+                <div class="grid"><?php foreach ($offers as $l): ?><?= listing_card($l) ?><?php endforeach; ?></div>
+            <?php endif; ?>
+        <?php elseif ($w['status'] === 'open'): ?>
+            <section class="admin-panel wanted-help">
+                <h2>Can you help?</h2>
+                <?php if (!$uid): ?>
+                    <p><a class="button" href="login?next=<?= e(urlencode('wanted?id=' . $id)) ?>">Log in to offer something</a></p>
+                <?php else: ?>
+                    <p>Offer one of your listings, or list something new for this. <?= e($w['display_name']) ?> will be told and can message you about it.</p>
+                    <?php if ($myListings): ?>
+                        <form method="post" action="wanted-action" class="code-form">
+                            <?= csrf_field() ?>
+                            <input type="hidden" name="id" value="<?= $id ?>">
+                            <label class="sr-only" for="offer-listing">Your listing</label>
+                            <select id="offer-listing" name="listing_id">
+                                <?php foreach ($myListings as $ml): ?><option value="<?= (int) $ml['id'] ?>"><?= e($ml['title']) ?></option><?php endforeach; ?>
+                            </select>
+                            <button class="button small" name="action" value="offer">Offer this listing</button>
+                        </form>
+                    <?php endif; ?>
+                    <p><a class="button small ghost" href="listing-form?cat=<?= e(urlencode($w['category'] . '/' . $w['subcategory'])) ?>&amp;wanted=<?= $id ?>">+ List something for this</a></p>
+                    <?php if ($offers): ?><p class="meta"><?= count($offers) ?> <?= count($offers) === 1 ? 'offer' : 'offers' ?> so far.</p><?php endif; ?>
+                <?php endif; ?>
+            </section>
+        <?php endif; ?>
+
+        <?php if ($isAdmin && !$isOwner && $w['status'] !== 'removed'): ?>
+            <div class="admin-panel"><strong>Admin</strong> <?= $action('remove', 'Remove wanted post', 'danger', 'Remove this wanted post? The poster will no longer see it on the board.') ?></div>
+        <?php endif; ?>
+    </article>
+    <?php
+    render_footer();
+    exit;
+}
+
+/* ---------- The board ---------- */
+$cat = input($_GET, 'cat', 50);
+$q = input($_GET, 'q', 100);
+if (!isset($cats[$cat])) {
+    $cat = '';
+}
+[$blockSql, $blockParams] = wanted_block_filter($uid);
+$where = ["w.status = 'open'", 'u.is_banned = 0',
+    'w.category IN (' . implode(',', array_fill(0, count($cats), '?')) . ')'];
+$params = array_keys($cats);
+if ($cat !== '') {
+    $where[] = 'w.category = ?';
+    $params[] = $cat;
+}
+if ($q !== '') {
+    $where[] = '(w.title LIKE ? OR w.description LIKE ? OR w.size LIKE ?)';
+    $like = '%' . like_escape($q) . '%';
+    array_push($params, $like, $like, $like);
+}
+$stmt = db()->prepare(
+    'SELECT w.*, u.display_name, (SELECT COUNT(*) FROM wanted_offers o WHERE o.wanted_id = w.id) AS offer_count
+     FROM wanted_posts w JOIN users u ON u.id = w.user_id
+     WHERE ' . implode(' AND ', $where) . $blockSql . '
+     ORDER BY (w.needed_by IS NULL), w.needed_by, w.created_at DESC LIMIT 100'
+);
+$stmt->execute([...$params, ...$blockParams]);
+$posts = $stmt->fetchAll();
+
+$mine = [];
+if ($uid) {
+    $stmt = db()->prepare("SELECT w.*, (SELECT COUNT(*) FROM wanted_offers o WHERE o.wanted_id = w.id) AS offer_count
+                           FROM wanted_posts w WHERE w.user_id = ? AND w.status <> 'removed' ORDER BY w.status = 'open' DESC, w.created_at DESC");
+    $stmt->execute([$uid]);
+    $mine = $stmt->fetchAll();
+}
+
+render_header('Wanted');
+?>
+<div class="page-head">
+    <h1>Wanted</h1>
+    <?php if ($uid): ?><a class="button" href="wanted-form">+ Post a wanted ask</a><?php endif; ?>
+</div>
+<p class="lede">Looking for something specific, like a binder in your size, a lift to an appointment or help with a form? Ask here. Members who can help offer a listing, and you'll be told when a matching item is listed.</p>
+
+<?php if ($mine): ?>
+    <section class="admin-panel wide-panel">
+        <h2>Your wanted posts</h2>
+        <ul class="wanted-list compact">
+            <?php foreach ($mine as $w): ?>
+                <li><a href="wanted?id=<?= (int) $w['id'] ?>"><?= e($w['title']) ?></a>
+                    <span class="tag"><?= e(WANTED_STATUSES[$w['status']]) ?></span>
+                    <?php if ($w['offer_count']): ?><span class="badge"><?= (int) $w['offer_count'] ?> <?= (int) $w['offer_count'] === 1 ? 'offer' : 'offers' ?></span><?php endif; ?>
+                </li>
+            <?php endforeach; ?>
+        </ul>
+    </section>
+<?php endif; ?>
+
+<form class="filters" method="get" action="wanted">
+    <label class="sr-only" for="q">Search</label>
+    <input id="q" name="q" type="search" placeholder="Search wanted posts" value="<?= e($q) ?>">
+    <label class="sr-only" for="cat">Category</label>
+    <select id="cat" name="cat">
+        <option value="">All categories</option>
+        <?php foreach ($cats as $slug => $c): ?><option value="<?= e($slug) ?>" <?= $cat === $slug ? 'selected' : '' ?>><?= e($c['name']) ?></option><?php endforeach; ?>
+    </select>
+    <button type="submit" class="button">Search</button>
+</form>
+
+<?php if (!$posts): ?>
+    <div class="empty"><p>No open wanted posts<?= $cat !== '' || $q !== '' ? ' match' : ' yet' ?>.</p>
+        <?php if ($uid): ?><p><a class="button" href="wanted-form">Post the first one</a></p><?php endif; ?></div>
+<?php else: ?>
+    <ul class="wanted-list">
+        <?php foreach ($posts as $w): ?>
+            <li>
+                <a class="wanted-item" href="wanted?id=<?= (int) $w['id'] ?>">
+                    <span class="wanted-title"><span class="kind kind-wanted">Wanted</span> <?= e($w['title']) ?></span>
+                    <span class="meta">
+                        <?= e(category_name($w['category'])) ?><?= $w['size'] !== '' ? ' · size ' . e($w['size']) : '' ?>
+                        <?= $w['area'] !== '' ? ' · ' . e($w['area']) : '' ?> · <?= e($w['display_name']) ?> · <?= e(nice_date($w['created_at'])) ?>
+                    </span>
+                    <span class="wanted-tags">
+                        <?php if ($w['needed_by']): ?><span class="tag needed-by"><?= e(wanted_needed_by($w['needed_by'])) ?></span><?php endif; ?>
+                        <?php if ($w['offer_count']): ?><span class="tag"><?= (int) $w['offer_count'] ?> <?= (int) $w['offer_count'] === 1 ? 'offer' : 'offers' ?></span><?php endif; ?>
+                    </span>
+                </a>
+            </li>
+        <?php endforeach; ?>
+    </ul>
+<?php endif; ?>
+<?php render_footer();

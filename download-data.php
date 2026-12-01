@@ -1,0 +1,186 @@
+<?php
+declare(strict_types=1);
+require __DIR__ . '/bootstrap.php';
+
+/*
+ * "Download my data" (UK GDPR right of access / data portability).
+ * Gives the member a ZIP file containing data.json, a README and their photos,
+ * or just data.json if the server doesn't have PHP's zip extension.
+ *
+ * Other members appear by display name only (never their email or account id), and
+ * security secrets (password hash, authenticator key, passkey keys) are left out.
+ */
+$user = require_login();
+if (!is_post()) {
+    redirect('account#download');
+}
+verify_csrf();
+$password = is_string($_POST['current_password'] ?? null) ? $_POST['current_password'] : '';
+if (!password_verify($password, $user['password_hash'])) {
+    flash('error', 'That isn\'t your current password, so your data wasn\'t downloaded.');
+    redirect('account#download');
+}
+$uid = (int) $user['id'];
+
+$rows = function (string $sql, array $params) {
+    $stmt = db()->prepare($sql);
+    $stmt->execute($params);
+    return $stmt->fetchAll();
+};
+
+/* ---------- Gather everything ---------- */
+$account = [];
+foreach (['username', 'email', 'display_name', 'pronouns', 'area', 'profile_text', 'profile_area_visible', 'show_last_seen',
+    'size_clothing', 'size_shoes', 'size_gear',
+    'last_seen_at', 'approval', 'approval_note', 'join_note', 'email_verified_at', 'discreet_mode', 'is_admin', 'created_at'] as $k) {
+    if (array_key_exists($k, $user)) {
+        $account[$k] = $user[$k];
+    }
+}
+$account['email_preferences'] = [];
+foreach ($user as $k => $val) {
+    if (str_starts_with($k, 'email_notify_')) {
+        $account['email_preferences'][substr($k, 13)] = (bool) $val;
+    }
+}
+$account['two_factor_sign_in'] = [
+    'authenticator_app' => !empty($user['totp_secret']),
+    'passkeys' => $rows('SELECT name, created_at, last_used_at FROM passkeys WHERE user_id = ?', [$uid]),
+    'recovery_codes_left' => recovery_codes_left($uid),
+];
+$account['push_devices'] = (int) $rows('SELECT COUNT(*) AS n FROM push_subscriptions WHERE user_id = ?', [$uid])[0]['n'];
+$account['good_swaps'] = good_swap_count($uid);
+
+$listings = $rows('SELECT * FROM listings WHERE user_id = ? ORDER BY created_at', [$uid]);
+$photoFiles = []; // [path inside the zip => file on disk]
+foreach ($listings as &$l) {
+    unset($l['user_id']);
+    $l['details'] = $l['details'] !== null ? (json_decode((string) $l['details'], true) ?? $l['details']) : null;
+    $l['photos'] = [];
+    foreach (listing_photos((int) $l['id']) as $i => $p) {
+        $name = 'photos/listing-' . (int) $l['id'] . '-' . ($i + 1) . '.' . pathinfo($p['file'], PATHINFO_EXTENSION);
+        $l['photos'][] = $name;
+        $photoFiles[$name] = config('upload_dir') . '/' . $p['file'];
+    }
+    $l['events_and_places'] = array_column(listing_meetups((int) $l['id'], false), 'name');
+}
+unset($l);
+if (!empty($user['profile_photo']) && preg_match('/^[a-f0-9]{32}\.(jpg|png|webp|gif)$/', $user['profile_photo'])) {
+    $account['profile_photo'] = 'photos/profile.' . pathinfo($user['profile_photo'], PATHINFO_EXTENSION);
+    $photoFiles[$account['profile_photo']] = config('upload_dir') . '/' . $user['profile_photo'];
+}
+
+$messages = $rows(
+    "SELECT m.created_at, m.read_at, IF(m.sender_id = ?, 'sent', 'received') AS direction,
+            other.display_name AS other_member, l.title AS about_listing, m.body
+     FROM messages m
+     JOIN users other ON other.id = IF(m.sender_id = ?, m.recipient_id, m.sender_id)
+     LEFT JOIN listings l ON l.id = m.listing_id
+     WHERE m.sender_id = ? OR m.recipient_id = ? ORDER BY m.created_at",
+    [$uid, $uid, $uid, $uid]
+);
+$offers = $rows(
+    "SELECT o.created_at, IF(o.buyer_id = ?, 'you were buying', 'you were selling') AS your_side,
+            other.display_name AS other_member, l.title AS about_listing,
+            IF((o.made_by = 'buyer') = (o.buyer_id = ?), 'you', 'them') AS offered_by,
+            o.amount_pence, o.status, o.responded_at
+     FROM listing_offers o
+     JOIN users other ON other.id = IF(o.buyer_id = ?, o.seller_id, o.buyer_id)
+     LEFT JOIN listings l ON l.id = o.listing_id
+     WHERE o.buyer_id = ? OR o.seller_id = ? ORDER BY o.created_at",
+    [$uid, $uid, $uid, $uid, $uid]
+);
+$meetups = $rows(
+    "SELECT p.created_at, IF(p.proposer_id = ?, 'you proposed', 'they proposed') AS who_proposed,
+            other.display_name AS other_member, l.title AS about_listing, p.starts_at, p.location, p.meetup_name,
+            p.note, p.status, IF(p.proposer_id = ?, p.proposer_completed_at, p.recipient_completed_at) AS you_confirmed_complete_at,
+            (SELECT COUNT(*) FROM swap_feedback f WHERE f.proposal_id = p.id AND f.from_user_id = ?) AS you_said_it_went_well
+     FROM meetup_proposals p
+     JOIN users other ON other.id = IF(p.proposer_id = ?, p.recipient_id, p.proposer_id)
+     LEFT JOIN listings l ON l.id = p.listing_id
+     WHERE p.proposer_id = ? OR p.recipient_id = ? ORDER BY p.created_at",
+    [$uid, $uid, $uid, $uid, $uid, $uid]
+);
+$eventRsvps = $rows(
+    'SELECT r.event_date, r.created_at, m.name AS event_name, m.location
+     FROM meetup_rsvps r JOIN meetups m ON m.id = r.meetup_id
+     WHERE r.user_id = ? ORDER BY r.event_date',
+    [$uid]
+);
+$charityDonations = $rows(
+    'SELECT d.charity_name, d.amount_pence, d.donated_at, l.title AS listing_title
+     FROM charity_donations d LEFT JOIN listings l ON l.id = d.listing_id
+     WHERE d.seller_id = ? ORDER BY d.donated_at',
+    [$uid]
+);
+$wanted = $rows('SELECT id, category, subcategory, title, description, size, area, needed_by, status, created_at, updated_at
+                 FROM wanted_posts WHERE user_id = ? ORDER BY created_at', [$uid]);
+$wantedOffers = $rows('SELECT o.created_at, w.title AS wanted_post, l.title AS your_listing
+                       FROM wanted_offers o JOIN wanted_posts w ON w.id = o.wanted_id JOIN listings l ON l.id = o.listing_id
+                       WHERE o.user_id = ? ORDER BY o.created_at', [$uid]);
+$savedSearches = array_map(function ($s) {
+    $s['criteria'] = json_decode((string) $s['criteria'], true) ?? $s['criteria'];
+    return $s;
+}, $rows('SELECT name, criteria, created_at, last_sent_at FROM saved_searches WHERE user_id = ? ORDER BY created_at', [$uid]));
+$favourites = $rows('SELECT s.created_at AS favourited_at, l.title FROM saved_listings s JOIN listings l ON l.id = s.listing_id
+                     WHERE s.user_id = ? ORDER BY s.created_at', [$uid]);
+$following = $rows('SELECT u.display_name, f.created_at FROM member_follows f JOIN users u ON u.id = f.followed_id WHERE f.follower_id = ?', [$uid]);
+$blocked = $rows('SELECT u.display_name, b.created_at FROM member_blocks b JOIN users u ON u.id = b.blocked_id WHERE b.blocker_id = ?', [$uid]);
+$reports = $rows('SELECT reason, details, status, created_at, reviewed_at FROM member_reports WHERE reporter_id = ? ORDER BY created_at', [$uid]);
+$notifications = $rows('SELECT type, title, body, created_at, read_at FROM notifications WHERE user_id = ? ORDER BY created_at', [$uid]);
+
+$site = site_name();
+$export = [
+    'about' => "Your data from {$site}, downloaded " . gmdate('Y-m-d H:i') . ' UTC. Times are in UTC. Amounts are in pence.',
+    'account' => $account,
+    'listings' => $listings,
+    'wanted_posts' => $wanted,
+    'wanted_offers_you_made' => $wantedOffers,
+    'messages' => $messages,
+    'offers' => $offers,
+    'meetup_plans' => $meetups,
+    'event_rsvps' => $eventRsvps,
+    'confirmed_charity_donations' => $charityDonations,
+    'saved_searches' => $savedSearches,
+    'favourites' => $favourites,
+    'members_you_follow' => $following,
+    'members_you_blocked' => $blocked,
+    'reports_you_made' => $reports,
+    'notifications' => $notifications,
+];
+$json = json_encode($export, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+$base = 'my-data-' . gmdate('Y-m-d');
+
+/* ---------- Send it ---------- */
+header('Cache-Control: no-store');
+if (class_exists('ZipArchive')) {
+    $tmp = tempnam(sys_get_temp_dir(), 'export');
+    $zip = new ZipArchive();
+    if ($tmp !== false && $zip->open($tmp, ZipArchive::OVERWRITE) === true) {
+        $zip->addFromString("{$base}/data.json", (string) $json);
+        $zip->addFromString("{$base}/README.txt",
+            "Your data from {$site}\r\n\r\n"
+            . "data.json  - everything we hold about you: your account and preferences, listings, wanted posts,\r\n"
+            . "             messages, offers, meet-up plans, favourites and saved searches, people you follow or blocked,\r\n"
+            . "             event RSVPs, confirmed donations, reports you made and notifications. Open it in any text editor.\r\n"
+            . "photos/    - your listing photos and profile photo.\r\n\r\n"
+            . "Other members are shown by display name only. Security details such as your password are never included.\r\n"
+            . "Questions? See the privacy policy on the site.\r\n");
+        foreach ($photoFiles as $name => $path) {
+            if (is_file($path)) {
+                $zip->addFile($path, "{$base}/{$name}");
+            }
+        }
+        $zip->close();
+        header('Content-Type: application/zip');
+        header('Content-Disposition: attachment; filename="' . $base . '.zip"');
+        header('Content-Length: ' . filesize($tmp));
+        readfile($tmp);
+        unlink($tmp);
+        exit;
+    }
+}
+// No zip support: the data on its own (photos are listed by name in it).
+header('Content-Type: application/json; charset=utf-8');
+header('Content-Disposition: attachment; filename="' . $base . '.json"');
+echo $json;

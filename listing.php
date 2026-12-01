@@ -1,0 +1,254 @@
+<?php
+declare(strict_types=1);
+require __DIR__ . '/bootstrap.php';
+require_member_if_locked();
+
+$id = (int) ($_GET['id'] ?? 0);
+$stmt = db()->prepare(
+    'SELECT l.*, u.display_name, u.pronouns, u.profile_photo, u.created_at AS member_since, u.id AS owner_id, u.is_banned AS owner_banned,
+            (SELECT d.amount_pence FROM charity_donations d WHERE d.listing_id = l.id LIMIT 1) AS charity_donated_amount_pence
+     FROM listings l JOIN users u ON u.id = l.user_id WHERE l.id = ?'
+);
+$stmt->execute([$id]);
+$l = $stmt->fetch();
+
+// Listings waiting for review (or not approved) are only visible to their owner and moderators.
+$viewer = current_user();
+$private = $l && (in_array($l['status'], ['pending', 'rejected', 'stale', 'removed'], true) || $l['owner_banned']);
+$blocked = $l && $viewer && !can_moderate($viewer)
+    && (int) $viewer['id'] !== (int) $l['owner_id']
+    && member_blocked_between((int) $viewer['id'], (int) $l['owner_id']);
+if (!listing_visible_to($l ?: null, $viewer, (bool) $blocked)) {
+    http_response_code(404);
+    render_header('Not found');
+    echo '<div class="empty"><h1>Listing not found</h1><p>It may have been removed. <a href="./">Back to browsing</a>.</p></div>';
+    render_footer();
+    exit;
+}
+
+$user = current_user();
+$waiting = $user !== null && !is_approved($user); // signed up, waiting for approval or email confirmation
+if ($waiting) {
+    $user = null;
+}
+$isOwner = $user && (int) $user['id'] === (int) $l['owner_id'];
+$isSaved = false;
+if ($user && !$isOwner) {
+    $savedStmt = db()->prepare('SELECT 1 FROM saved_listings WHERE user_id = ? AND listing_id = ?');
+    $savedStmt->execute([(int) $user['id'], (int) $l['id']]);
+    $isSaved = (bool) $savedStmt->fetchColumn();
+}
+$photos = array_column(listing_photos((int) $l['id']), 'file');
+if (!$photos && $l['photo']) {
+    $photos = [$l['photo']];
+}
+$detailValues = listing_detail_values($l);
+$detailFields = listing_detail_fields($l['category'], $l['subcategory']);
+
+render_header($l['title']);
+?>
+<p class="breadcrumbs">
+    <a href="./">Browse</a> ›
+    <a href="./?cat=<?= e(urlencode($l['category'])) ?>"><?= e(category_name($l['category'])) ?></a> ›
+    <a href="./?cat=<?= e(urlencode($l['category'])) ?>&amp;sub=<?= e(urlencode($l['subcategory'])) ?>"><?= e(subcategory_name($l['category'], $l['subcategory'])) ?></a>
+</p>
+
+<article class="listing">
+    <div class="gallery">
+        <div class="listing-photo<?= $photos ? '' : ' no-photo' ?>">
+            <?php if ($photos): ?>
+                <a href="<?= e(photo_url($photos[0])) ?>" target="_blank" id="gallery-link">
+                    <img src="<?= e(photo_url($photos[0])) ?>" alt="Photo 1 of <?= count($photos) ?>: <?= e($l['title']) ?>" id="gallery-main">
+                </a>
+            <?php else: ?>
+                <span aria-hidden="true"><?= e(mb_substr(category_name($l['category']), 0, 1)) ?></span>
+            <?php endif; ?>
+            <?php if ($l['status'] === 'active'): ?><?= favourite_heart((int) $l['id'], (int) $l['owner_id']) ?><?php endif; ?>
+        </div>
+        <?php if (count($photos) > 1): ?>
+            <div class="thumbs" role="list" aria-label="All photos">
+                <?php foreach ($photos as $i => $file): ?>
+                    <a role="listitem" href="<?= e(photo_url($file)) ?>" class="thumb<?= $i === 0 ? ' is-current' : '' ?>"
+                       data-alt="Photo <?= $i + 1 ?> of <?= count($photos) ?>: <?= e($l['title']) ?>" target="_blank">
+                        <img src="<?= e(photo_url($file)) ?>" alt="Show photo <?= $i + 1 ?>" loading="lazy">
+                    </a>
+                <?php endforeach; ?>
+            </div>
+        <?php endif; ?>
+    </div>
+
+    <div class="listing-info">
+        <?php if ($l['status'] === 'done'): ?>
+            <p class="flash flash-info">This listing has been marked as sold.</p>
+        <?php elseif ($l['reserved']): ?>
+            <p class="flash flash-info">This item is reserved right now.</p>
+        <?php elseif ($isOwner && $l['status'] === 'active' && $l['availability_reminder_at']): ?>
+            <p class="flash flash-info">Confirm availability within 7 days to keep this listing visible.</p>
+        <?php elseif ($l['status'] === 'pending'): ?>
+            <p class="flash flash-info">Waiting for review. Only you and the admins can see this listing until it's approved.</p>
+        <?php elseif ($l['status'] === 'rejected'): ?>
+            <div class="flash flash-error">
+                <strong>This listing wasn't approved.</strong>
+                <?php if ($l['review_note'] !== ''): ?><br>Reason: <?= e($l['review_note']) ?><?php endif; ?>
+                <br>You can edit it and send it for review again.
+            </div>
+        <?php elseif ($l['status'] === 'stale'): ?>
+            <p class="flash flash-info">This listing is hidden until you confirm it’s still available.</p>
+        <?php endif; ?>
+        <span class="kind kind-<?= e($l['kind']) ?>"><?= e(LISTING_KINDS[$l['kind']]) ?></span>
+        <h1><?= e($l['title']) ?></h1>
+        <p class="price big"><?= listing_price_label($l) ?></p>
+
+        <?php if ($donation = listing_donation($l)): $charity = $donation['charity']; ?>
+            <div class="donation">
+                <p><strong><?= (int) $donation['percent'] ?>% of the sale price</strong>
+                    <?php if ($l['price_pence']): ?>(<?= e(money((int) round($l['price_pence'] * $donation['percent'] / 100))) ?>)<?php endif; ?>
+                    goes to <strong><?= e($charity['name']) ?></strong><?php if ($charity['number'] !== ''): ?>, registered charity <?= e($charity['number']) ?><?php endif; ?>.</p>
+                <?php if ($charity['description'] !== ''): ?><p class="meta"><?= e($charity['description']) ?></p><?php endif; ?>
+                <?php if ($charity['website'] !== ''): ?>
+                    <p class="meta"><a href="<?= e($charity['website']) ?>" rel="noopener noreferrer" target="_blank">About this charity</a></p>
+                <?php endif; ?>
+                <?php if ($l['charity_donated_amount_pence'] !== null): ?>
+                    <p class="meta">The seller confirmed <?= e(money((int) $l['charity_donated_amount_pence'])) ?> donated to this charity.</p>
+                <?php else: ?>
+                    <p class="meta">The seller has pledged this donation and is responsible for making it.</p>
+                <?php endif; ?>
+            </div>
+        <?php endif; ?>
+
+        <dl class="facts">
+            <?php if ($l['item_condition']): ?>
+                <dt>Condition</dt><dd><?= e(CONDITIONS[$l['item_condition']] ?? $l['item_condition']) ?></dd>
+            <?php endif; ?>
+            <?php if ($l['washed']): ?>
+                <dt>Washed</dt><dd>Yes, confirmed by the lister</dd>
+            <?php endif; ?>
+            <?php if ($l['size'] !== ''): ?>
+                <dt>Size</dt><dd><?= e($l['size']) ?></dd>
+            <?php endif; ?>
+            <?php foreach ($detailFields as $key => $field): ?>
+                <?php if (($value = $detailValues[$key] ?? '') !== ''): ?>
+                    <dt><?= e($field['label']) ?></dt><dd><?= nl2br(e($value)) ?></dd>
+                <?php endif; ?>
+            <?php endforeach; ?>
+            <?php $meetups = can_view_meetups() ? listing_meetups((int) $l['id']) : []; ?>
+            <?php if ($meetups): ?>
+                <dt>Can bring to</dt>
+                <dd>
+                    <ul class="plain">
+                        <?php foreach ($meetups as $m): ?>
+                            <li><a href="./?meetup=<?= (int) $m['id'] ?>"><?= e($m['name']) ?></a>
+                                <span class="meta"><?= e($m['kind'] === 'event' ? meetup_when($m) . ' · ' . $m['location'] : $m['location']) ?></span></li>
+                        <?php endforeach; ?>
+                    </ul>
+                </dd>
+            <?php endif; ?>
+            <?php if (!empty($l['show_area']) && $l['area'] !== ''): ?>
+                <dt><?= $meetups ? 'Or meet around' : 'Meet around' ?></dt><dd><?= e($l['area']) ?></dd>
+            <?php endif; ?>
+            <dt>Listed</dt><dd><?= e(nice_date($l['created_at'])) ?></dd>
+        </dl>
+
+        <div class="description"><?= nl2br(e($l['description'])) ?></div>
+
+        <a class="lister" href="member?id=<?= (int) $l['owner_id'] ?>" aria-label="View <?= e($l['display_name']) ?>'s profile">
+            <?php if ($user && $l['profile_photo']): ?>
+                <img class="lister-avatar" src="profile-photo?id=<?= (int) $l['owner_id'] ?>" alt="">
+            <?php endif; ?>
+            <span>
+                <strong><?= e($l['display_name']) ?></strong>
+                <?php if ($l['pronouns'] !== ''): ?><span class="pronouns">(<?= e($l['pronouns']) ?>)</span><?php endif; ?>
+                <?= good_swaps_badge((int) $l['owner_id']) ?>
+                <span class="meta">Member since <?= e(date('M Y', strtotime($l['member_since'] . ' UTC'))) ?></span>
+            </span>
+            <span class="tag">View profile</span>
+        </a>
+
+        <?php if ($isOwner): ?>
+            <div class="owner-actions">
+                <a class="button" href="listing-form?id=<?= (int) $l['id'] ?>">Edit</a>
+                <form method="post" action="listing-action" class="inline">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="id" value="<?= (int) $l['id'] ?>">
+                    <?php if ($l['status'] === 'stale'): ?>
+                        <button class="button" name="action" value="confirm_available">Confirm still available</button>
+                    <?php elseif ($l['status'] === 'active'): ?>
+                        <?php if ($l['availability_reminder_at']): ?>
+                            <button class="button ghost" name="action" value="confirm_available">Confirm still available</button>
+                        <?php endif; ?>
+                        <?php if ($l['reserved']): ?>
+                            <button class="button ghost" name="action" value="unreserve">Mark as available</button>
+                        <?php else: ?>
+                            <button class="button ghost" name="action" value="reserve">Mark as reserved</button>
+                        <?php endif; ?>
+                        <button class="button" name="action" value="done">Mark as sold</button>
+                    <?php elseif ($l['status'] === 'done'): ?>
+                        <button class="button ghost" name="action" value="reopen">Relist</button>
+                    <?php endif; ?>
+                </form>
+                <form method="post" action="listing-action" class="inline" data-confirm="Remove this listing from the site? Existing conversations and messages will be kept.">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="id" value="<?= (int) $l['id'] ?>">
+                    <button class="button danger" name="action" value="delete">Remove listing</button>
+                </form>
+            </div>
+        <?php elseif ($user && $l['status'] === 'active' && !$l['reserved']): ?>
+            <form class="contact" method="post" action="messages?listing=<?= (int) $l['id'] ?>&amp;with=<?= (int) $l['owner_id'] ?>">
+                <?= csrf_field() ?>
+                <label for="body">Message <?= e($l['display_name']) ?> to arrange a meet-up</label>
+                <textarea id="body" name="body" rows="4" required maxlength="2000" placeholder="Hi! Is this still available? I could meet at…"></textarea>
+                <button type="submit" class="button">Send message</button>
+                <?php if ($l['kind'] === 'sell' && $l['price_pence']): ?>
+                    <a class="button ghost" href="messages?listing=<?= (int) $l['id'] ?>&amp;with=<?= (int) $l['owner_id'] ?>#offers">Make an offer</a>
+                <?php endif; ?>
+            </form>
+            <p class="safety-note">Meet somewhere public and tell a friend where you're going. Never pay in advance or with gift cards. <a href="rules#safety">Safety tips</a></p>
+        <?php elseif ($l['status'] === 'active' && $l['reserved']): ?>
+            <p class="safety-note">This item is reserved and isn't accepting new conversations right now.</p>
+        <?php elseif ($waiting): ?>
+            <p class="safety-note">You'll be able to message members once your account is ready. <a href="account-status">Check your account</a></p>
+        <?php elseif (!$user): ?>
+            <p><a class="button" href="login?next=<?= e(urlencode('listing?id=' . $l['id'])) ?>">Log in to message</a></p>
+        <?php endif; ?>
+
+        <?php if ($user && !$isOwner): ?>
+            <div class="member-safety-actions">
+                <form method="post" action="saved-action" class="inline heart-form">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="listing_id" value="<?= (int) $l['id'] ?>">
+                    <input type="hidden" name="return" value="listing?id=<?= (int) $l['id'] ?>">
+                    <button class="button small ghost favourite-text<?= $isSaved ? ' is-on' : '' ?>" name="action"
+                            value="<?= $isSaved ? 'remove_listing' : 'save_listing' ?>"
+                            data-favourite-listing="<?= (int) $l['id'] ?>" aria-pressed="<?= $isSaved ? 'true' : 'false' ?>"
+                            data-label-on="&#9829; Favourited" data-label-off="&#9825; Favourite"><?= $isSaved ? '&#9829; Favourited' : '&#9825; Favourite' ?></button>
+                </form>
+                <a class="button small ghost" href="report?type=listing&amp;id=<?= (int) $l['id'] ?>">Report listing</a>
+                <a class="button small ghost" href="report?type=member&amp;id=<?= (int) $l['owner_id'] ?>">Report member</a>
+                <form method="post" action="member-action" class="inline">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="user_id" value="<?= (int) $l['owner_id'] ?>">
+                    <input type="hidden" name="return" value="listing?id=<?= (int) $l['id'] ?>">
+                    <?php if (member_is_blocking((int) $user['id'], (int) $l['owner_id'])): ?>
+                        <button class="button small ghost" name="action" value="unblock">Unblock member</button>
+                    <?php else: ?>
+                        <button class="button small danger" name="action" value="block">Block member</button>
+                    <?php endif; ?>
+                </form>
+            </div>
+        <?php endif; ?>
+
+        <?php if (!$isOwner && is_admin($user)): ?>
+            <div class="admin-panel">
+                <strong>Admin</strong>
+                <?php if ($l['owner_banned']): ?><p class="meta">The lister is suspended, so only admins can see this.</p><?php endif; ?>
+                <form method="post" action="admin?tab=listings" class="inline" data-confirm="Remove this listing from the site? Existing conversations and messages will be kept.">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="action" value="delete_listing">
+                    <input type="hidden" name="id" value="<?= (int) $l['id'] ?>">
+                    <button class="button small danger">Remove listing</button>
+                </form>
+            </div>
+        <?php endif; ?>
+    </div>
+</article>
+<?php render_footer();

@@ -1,0 +1,168 @@
+<?php
+declare(strict_types=1);
+require __DIR__ . '/bootstrap.php';
+
+$user = require_login();
+
+$stmt = db()->prepare(
+    "SELECT l.*,
+        (SELECT COUNT(*) FROM messages m WHERE m.listing_id = l.id AND m.recipient_id = l.user_id AND m.read_at IS NULL) AS unread,
+        (SELECT d.amount_pence FROM charity_donations d WHERE d.listing_id = l.id LIMIT 1) AS donation_amount_pence
+     FROM listings l WHERE l.user_id = ? AND l.status <> 'removed'
+     ORDER BY FIELD(l.status, 'stale', 'rejected', 'pending', 'active', 'done'), l.created_at DESC"
+);
+$stmt->execute([$user['id']]);
+$listings = $stmt->fetchAll();
+
+$counts = [
+    'all' => count($listings),
+    'available' => 0,
+    'reserved' => 0,
+    'sold' => 0,
+    'attention' => 0,
+];
+foreach ($listings as $listing) {
+    if ($listing['status'] === 'active') {
+        $counts[(int) $listing['reserved'] ? 'reserved' : 'available']++;
+    } elseif ($listing['status'] === 'done') {
+        $counts['sold']++;
+    } else {
+        $counts['attention']++;
+    }
+}
+
+$filter = input($_GET, 'filter', 20);
+$filters = [
+    'all' => ['label' => 'All items', 'matches' => static fn (array $listing): bool => true],
+    'available' => ['label' => 'Available', 'matches' => static fn (array $listing): bool => $listing['status'] === 'active' && !(int) $listing['reserved']],
+    'reserved' => ['label' => 'Reserved', 'matches' => static fn (array $listing): bool => $listing['status'] === 'active' && (int) $listing['reserved'] === 1],
+    'sold' => ['label' => 'Sold', 'matches' => static fn (array $listing): bool => $listing['status'] === 'done'],
+    'attention' => ['label' => 'Needs attention', 'matches' => static fn (array $listing): bool => in_array($listing['status'], ['stale', 'rejected', 'pending'], true)],
+];
+if (!isset($filters[$filter])) {
+    $filter = 'all';
+}
+$visibleListings = array_values(array_filter($listings, $filters[$filter]['matches']));
+$filterCounts = [
+    'all' => $counts['all'],
+    'available' => $counts['available'],
+    'reserved' => $counts['reserved'],
+    'sold' => $counts['sold'],
+    'attention' => $counts['attention'],
+];
+
+render_header('My Listings');
+?>
+<section class="my-profile">
+    <div class="my-profile-avatar">
+        <?php if ($user['profile_photo']): ?>
+            <img src="profile-photo?id=<?= (int) $user['id'] ?>" alt="Your profile photo">
+        <?php else: ?>
+            <span aria-hidden="true"><?= e(mb_strtoupper(mb_substr($user['display_name'], 0, 1))) ?></span>
+        <?php endif; ?>
+    </div>
+    <div class="my-profile-details">
+        <p class="my-profile-kicker">Your profile</p>
+        <h1><?= e($user['display_name']) ?></h1>
+        <p class="meta">
+            @<?= e($user['username']) ?>
+            <?php if ($user['pronouns'] !== ''): ?> · <?= e($user['pronouns']) ?><?php endif; ?>
+            · Member since <?= e(date('M Y', strtotime($user['created_at'] . ' UTC'))) ?>
+        </p>
+        <?php if ($user['profile_area_visible'] && $user['area'] !== ''): ?><p class="member-profile-location"><?= e($user['area']) ?></p><?php endif; ?>
+    </div>
+    <div class="my-profile-actions">
+        <a class="button ghost" href="member?id=<?= (int) $user['id'] ?>">View profile</a>
+        <a class="button ghost" href="account">Edit profile</a>
+        <a class="button" href="listing-form">+ New Listing</a>
+    </div>
+    <?php if ($user['profile_text'] !== ''): ?>
+        <p class="my-profile-bio"><?= nl2br(e($user['profile_text'])) ?></p>
+    <?php endif; ?>
+    <div class="my-profile-stats" aria-label="Listing totals">
+        <span><strong><?= $counts['all'] ?></strong> <?= $counts['all'] === 1 ? 'item' : 'items' ?></span>
+        <span><strong><?= $counts['available'] ?></strong> available</span>
+        <span><strong><?= $counts['sold'] ?></strong> sold</span>
+    </div>
+</section>
+
+<nav class="my-listing-filters" aria-label="Filter your listings">
+    <?php foreach ($filters as $key => $option): ?>
+        <a href="my-listings<?= $key === 'all' ? '' : '?filter=' . e($key) ?>"
+           <?= $filter === $key ? 'aria-current="page"' : '' ?>>
+            <?= e($option['label']) ?> <span><?= (int) $filterCounts[$key] ?></span>
+        </a>
+    <?php endforeach; ?>
+</nav>
+
+<?php if (!$listings): ?>
+    <div class="empty">
+        <p>You haven't listed anything yet.</p>
+        <p><a class="button" href="listing-form">List your first item or skill</a></p>
+    </div>
+<?php elseif (!$visibleListings): ?>
+    <div class="empty">
+        <p>No listings in this section.</p>
+        <p><a href="my-listings">View all your listings</a></p>
+    </div>
+<?php else: ?>
+    <div class="grid my-listings-grid">
+        <?php foreach ($visibleListings as $listing):
+            $photo = photo_url($listing['photo']);
+            $isReserved = $listing['status'] === 'active' && (int) $listing['reserved'] === 1;
+            $statusKey = $isReserved ? 'reserved' : $listing['status'];
+            $statusLabel = $isReserved ? 'Reserved' : LISTING_STATUSES[$listing['status']];
+        ?>
+            <article class="card my-listing-card">
+                <a class="my-listing-link" href="listing?id=<?= (int) $listing['id'] ?>">
+                    <div class="card-photo<?= $photo ? '' : ' no-photo' ?>">
+                        <?php if ($photo): ?>
+                            <img src="<?= e($photo) ?>" alt="" loading="lazy">
+                        <?php else: ?>
+                            <span aria-hidden="true"><?= e(mb_substr(category_name($listing['category']), 0, 1)) ?></span>
+                        <?php endif; ?>
+                        <span class="my-listing-status status-<?= e($statusKey) ?>"><?= e($statusLabel) ?></span>
+                        <span class="kind kind-<?= e($listing['kind']) ?>"><?= e(LISTING_KINDS[$listing['kind']]) ?></span>
+                    </div>
+                    <div class="card-body">
+                        <h3><?= e($listing['title']) ?></h3>
+                        <p class="price"><?= listing_price_label($listing) ?></p>
+                        <p class="meta"><?= e(subcategory_name($listing['category'], $listing['subcategory'])) ?> · <?= e(nice_date($listing['created_at'])) ?></p>
+                        <?php if ($listing['unread']): ?>
+                            <p class="my-listing-unread"><?= (int) $listing['unread'] ?> new message<?= (int) $listing['unread'] === 1 ? '' : 's' ?></p>
+                        <?php endif; ?>
+                        <?php if ($listing['status'] === 'rejected' && $listing['review_note'] !== ''): ?>
+                            <p class="meta"><?= e($listing['review_note']) ?></p>
+                        <?php endif; ?>
+                    </div>
+                </a>
+                <div class="my-listing-actions">
+                    <?php if ($listing['kind'] === 'sell' && $listing['charity_name'] !== '' && (int) $listing['charity_percent'] > 0): ?>
+                        <?php if ($listing['donation_amount_pence'] !== null): ?>
+                            <p class="meta"><?= e(money((int) $listing['donation_amount_pence'])) ?> donated to <?= e($listing['charity_name']) ?></p>
+                        <?php elseif ($listing['status'] === 'done'): ?>
+                            <form method="post" action="charity-donation" class="inline">
+                                <?= csrf_field() ?>
+                                <input type="hidden" name="id" value="<?= (int) $listing['id'] ?>">
+                                <label class="meta" for="donation-amount-<?= (int) $listing['id'] ?>">Donated (<?= e(config('currency')) ?>)</label>
+                                <input id="donation-amount-<?= (int) $listing['id'] ?>" name="amount" type="number" min="0.01" max="999999.99" step="0.01" placeholder="Amount" required>
+                                <button class="button small">Confirm donation</button>
+                            </form>
+                        <?php else: ?>
+                            <p class="meta">Pledged <?= (int) $listing['charity_percent'] ?>% to <?= e($listing['charity_name']) ?> · confirm after sale</p>
+                        <?php endif; ?>
+                    <?php endif; ?>
+                    <?php if ($listing['status'] === 'stale' || ($listing['status'] === 'active' && $listing['availability_reminder_at'])): ?>
+                        <form method="post" action="listing-action">
+                            <?= csrf_field() ?>
+                            <input type="hidden" name="id" value="<?= (int) $listing['id'] ?>">
+                            <button class="button small" name="action" value="confirm_available">Confirm available</button>
+                        </form>
+                    <?php endif; ?>
+                    <a class="button small ghost" href="listing-form?id=<?= (int) $listing['id'] ?>">Edit</a>
+                </div>
+            </article>
+        <?php endforeach; ?>
+    </div>
+<?php endif; ?>
+<?php render_footer();

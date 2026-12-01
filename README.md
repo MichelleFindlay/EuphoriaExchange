@@ -1,1 +1,144 @@
-# EuphoriaExchange
+# Euphoria Exchange
+
+A small PHP community marketplace for selling, swapping and giving away items in person, and for trading skills as time-swaps. It covers clothing, shoes, gender-affirming gear, hair and beauty, accessories, books and media, home and living, skills and services, and tech and hobbies.
+
+## Features
+
+- **Registration and login.** Passwords are hashed with `password_hash`. Members must agree to the house rules and confirm they meet the minimum age. Failed logins are throttled per IP.
+- **Listings** can be *for sale*, *to swap*, *free* or a *time-swap* (for skills). Each has optional photos (up to 6 by default, set by `max_photos` in `config.php`), size, condition and a general meeting area. Still JPEG/PNG/WebP photos are resized to a maximum 1600px edge and recompressed (JPEG/WebP quality 82; PNG compression level 9); the recompressed copy is always the one kept, because it has none of the original's hidden metadata (such as where the photo was taken). GIFs and animated PNG/WebP files keep their animation, but their metadata (EXIF, XMP, comments and text) is removed. The first photo is the cover. When editing, listers can remove photos or pick a different cover, and the listing page shows a gallery.
+- **Browse** by category and subcategory, search by keyword (including category-specific details such as brand or size), and filter by area, listing type, individual category details or your private **Might fit me** size profile.
+- **Private messages** between the lister and an interested member, so people can arrange a meet-up without sharing contact details.
+- **Community safety**: members can report a listing, member or message for review by an admin or trusted moderator, and block another member to hide each other’s listings and stop messages.
+- **Saved listings and searches**: members can save listings and filtered searches. The heart in the main menu opens saved items. When enabled in Account → Email notifications, a weekly digest lists new search matches and price or availability changes to saved listings, and is sent only when there is something new.
+- **Browser and mobile push notifications**: members can opt in separately for each browser or device to receive new-message, account/listing, weekly saved-item and availability alerts in addition to email. Push payloads are encrypted; private message text is never included. VAPID keys are generated automatically and the private key stays in the site's database. Requires HTTPS, PHP OpenSSL and outbound HTTPS access with PHP URL streams enabled. On iPhone and iPad, add the site to the Home Screen and open it there; push requires iOS/iPadOS 16.4 or newer. Push subscriptions are removed from Account or automatically when a browser endpoint expires.
+- **Meet-up coordination** in message threads: propose a date, time and public place, or choose an upcoming official site event. Both members must confirm an exchange complete; either member can cancel a plan. The site encourages public, organised events and includes safety reminders.
+- **Listing freshness**: after 30 days, listers who have availability emails enabled are asked to confirm. Listings are hidden 7 days later if they don't confirm and can be restored with one click.
+- **Admin moderation history**: admins can review recent report, listing and member decisions, including moderator actions, with the recorded staff member, time and any moderation note.
+- **My listings**: edit a listing, mark it as gone, relist it or remove it while keeping existing messages.
+- **Member profiles**: add a profile photo and short bio, optionally show your general area, control whether other members see your last-seen time, and follow members. Signed-in members can browse profiles, listings, followers and following.
+- **Events and places**: admins add swap events and regular meeting places. Events can be one-off (dates optional, shown as "Date to be confirmed" until set) or repeating every week, every two weeks or monthly (for example "first Saturday" or "last Friday"), with optional times, optional start and end dates and a schedule note. The site works out the next date. Approved members can RSVP for a specific upcoming occurrence and download an `.ics` calendar file; only admins see attendee names and counts. When listing an item, members can tick which events or places they'll bring it to. Past events drop off browsing automatically. Admins can hide meetups from visitors in *Settings* while keeping them available to approved members.
+- **Charity donations** (optional, switched on by an admin): whenever someone lists an item for sale, the form asks whether they'd like to donate part of the sale, with quick choices (No thanks, 10%, 25%, 50%, 100% or another percentage) and a live preview of the amount. After marking the listing sold, a seller can confirm the amount actually donated. The public homepage shows seller-confirmed totals by charity; these are self-reported, not independently verified. Admins manage the charity list, write a note for sellers and can switch new pledges off.
+- **Account page** (*Account* in the menu, next to *Log out*): members can edit their display name, pronouns, general area, profile text and photo, save private clothing, footwear and gear sizes for the *Might fit me* filter, choose whether to show their area and last-seen time on their profile, change their email (with their password, and a new confirmation link when email is set up), change their password (they're emailed when it changes, and every other device they're signed in on is signed out; a password reset or an admin's 2FA reset signs out every device), and delete their account along with all their listings, photos and messages. The last remaining admin can't delete themselves.
+- **Two-factor sign-in and passkeys** (Account page → *Two-factor sign-in*): members can add an **authenticator app** (QR code, a typed key, or an "open in app" link on phones) and/or **passkeys** (Face ID, Touch ID, Windows Hello, Android, security keys). Once either is set up, logging in asks for a 6-digit code or a passkey after the password. Passkeys can also be used to **sign in without a password**. Members get 10 single-use **recovery codes** when they turn it on. Codes can't be reused, wrong attempts are limited, and members are emailed about security changes when email is set up. Admins can **Reset 2FA** for a locked-out member from the *Members* tab. Passkeys need the site on HTTPS, and they're tied to the site's address: if the address changes (admin → Email → Site address), existing passkeys stop working and members need to add them again.
+- **Demo** (switch on in admin → Settings; linked in the footer, the welcome banner and the login page): visitors look around the **real site** as an example member, Alex, with made-up members and listings in every category, favourites, messages with an offer and a meet-up plan, wanted posts and account pages. In demo mode every database query goes to separate `demo_` tables (created automatically and refreshed daily from `lib/demo_seed.php`), so real members, listings and messages can never appear. It's look-only: form submissions are refused with a friendly note, and each demo page runs in a database transaction that's always rolled back, so nothing changes. *Exit demo* (or logging out) returns to the real site. Email and push are off in the demo. Example listings use built-in illustrations from `images/demo/`. How it works is in `lib/demo_lib.php`.
+- **Choosing categories** (admin *Settings*): untick a category or subcategory to hide it from browsing, the list-something form, the house rules page and the demo. Existing listings are kept and come back if the category or subcategory is ticked again.
+- **Category-specific listing details**: optional fields appear for the selected category, such as clothing measurements, appliance testing, or service availability. They are saved with the listing and shown to viewers and admins reviewing it.
+- **Discreet mode** (Account page): for members who aren't out to everyone who might see their inbox or lock screen. Their emails come from a neutral sender ("Account notifications") with a plain subject such as "You have a new update" and just the link they need: no site name, item details or names. Sign-in, verification and password-reset emails keep their working links. Push alerts just say "New update". It's applied when each email or alert is sent, so it covers every notification. Links still contain the site's web address, so for full discretion host the site at a neutral address.
+- **Download my data** (Account page, confirmed with your password): a ZIP of everything held about the member (account and preferences, private size profile, listings with photos, wanted posts, messages, meet-up plans and event RSVPs, confirmed donations, saved searches and listings, follows, blocks, reports made, notifications) as readable JSON plus a README. Other members appear by display name only, and security secrets are never included. Without PHP's zip extension it downloads the JSON on its own.
+- **Standard sizes**: size boxes are dropdowns of worldwide standard sizes instead of blank fields. Clothing: letter sizes; women's UK, US, EU/France, Italy, Australia/NZ and Japan; men's chest, EU suit, waist and collar. Footwear: UK, EU, US women's and men's, and Japan/Mondopoint cm, with half sizes. Gear: UK and EU bra sizes and breast-form cups. The list-something and wanted forms only offer the lists that fit the chosen category, and "Other…" allows non-standard sizes. Members pick any number of their sizes on the Account page for "Might fit me". Size filters match whole sizes, so "UK 1" doesn't match "UK 14". The catalogue is in `lib/size_lib.php`.
+- **Wanted posts** (off by default; switch on in admin → Settings, which adds *Wanted* to the menu): members post what they're looking for, items or help such as a lift, with optional size, area and "needed by" date. Others help by offering one of their listings, or by listing something new for it (offered automatically), and the poster messages them about that listing as usual, so blocks, reports and meet-up plans all still apply. New listings in the same category (and size, if given) are alerted to the poster, at most 3 at a time, by notification, push and email (with its own email preference). Matching runs from cron, or every few minutes during normal browsing if cron isn't set up. Posts close after their needed-by date or 60 days. Members can have 10 open at once. House rules apply, and admins can remove posts.
+- **Trust without ratings**: after a meet-up, each person can tick "This swap went well". Profiles and listings then show "✓ 12 good swaps". Only meet-ups both people confirmed complete count, there's no negative feedback and no written reviews, and nobody can see who gave it.
+- **Make an offer**: on items for sale, buyers make an offer from the conversation (up to the asking price). Whoever receives it can accept, decline or suggest another price, and either side can keep countering. Every step is posted into the conversation. Accepting reserves the item and declines other buyers' pending offers (they're told). Offers expire after 48 hours. The listing page has a *Make an offer* button.
+- **Scam and safety warnings**: messages asking for gift cards, a deposit or payment up front, couriers or shipping fees, "PayPal friends and family" or similar unprotected payments, or moving to WhatsApp, Telegram and so on, plus a phone number, email or link in the very first message, show the recipient a gentle warning under that message. Nothing is blocked for established members. Brand-new accounts (first 3 days) can't share phone numbers, emails or links, and are limited to 5 new conversations and 40 messages a day. Admins and moderators aren't limited. The rules are in `lib/scam_lib.php`.
+- **Quick exit**: a red *Exit site* button fixed to the right of every page (bottom-right on phones). It blanks the page and replaces it with a neutral site (BBC Weather by default, changeable in admin Settings) so *Back* doesn't return here. Pressing Esc twice does the same. Without JavaScript it's still a plain link off the site.
+- **Accessibility**: an *Accessibility* button under the exit button opens options for larger text, high contrast (light and dark), an easier-to-read font, underlined links, more line spacing and reduced motion. Choices are remembered on the device and applied as the page loads. There's also a *Skip to main content* link for keyboard users, clear focus outlines, and the device's reduce-motion setting is respected. [ACCESSIBILITY.md](ACCESSIBILITY.md) covers what's supported, known gaps and how to test changes.
+- **Terms and conditions and privacy policy**: public pages linked in every footer, which new members must agree to when they join. Admins edit both in the *Pages* tab using simple formatting (`## headings`, `- bullets`, blank lines between paragraphs), set the contact email they mention, and can reset either page to the default wording. The defaults are a starting template for a UK community site, not legal advice.
+- **Email** (optional, admin *Email* tab): send email through any SMTP server (STARTTLS on port 587 or SSL/TLS on port 465, with username and password), with a *Send a test email* button that shows the server's reply if something's wrong. When SMTP email is enabled, members can request a one-time sign-in link from the login page; links expire after 15 minutes, and accounts with two-factor sign-in still require their second step. The *Forgot your password?* option sends a single-use reset link that expires after 30 minutes. Admins can separately switch notifications on or off for new messages, account approval, listing submission, listing approval, weekly listing digests and availability reminders; members choose which to receive on their *Account* page. A pending listing gets an immediate email saying it is waiting for review, followed by another when approved. Notifications are on by default and only send when SMTP email is enabled. The SMTP client is built in, so there's nothing extra to install. The SMTP password is stored in the database and is never shown again after saving.
+- **Background tasks (cron)**: point **one** host cron job at `cron.php`, every minute (or every 5 minutes): `* * * * * php /path/to/EuphoriaExchange/cron.php > /dev/null 2>&1`. Hosts that can only fetch a web address can use `https://your-site/cron?key=SECRET` instead. Admin → Settings → *Background tasks* shows both lines with your path and secret filled in, plus when cron last ran, what's waiting, and failed messages with a *Try again* button. Each run:
+  - sends queued **emails and push alerts**, retrying failures (after 2, 4, 8 and 16 minutes) before giving up
+  - runs the **daily notifications** once a day from 08:00 site time: saved-search and saved-listing digests (at most weekly, only when there's something new), availability reminders and hiding stale listings
+  - tidies up expired sign-in links, old login attempts and old outbox records
+
+  While cron is running, notification emails and push alerts are queued and sent in the background, so pages stay fast. **If cron isn't set up, or stops for more than 10 minutes, they're sent immediately instead, so nothing is lost.** Sign-in emails (verification, magic links, password resets) are always sent immediately. `send-search-digests.php` still works on its own from the command line, but `cron.php` already runs it, so you only need the one cron job. Set the public site address in Admin → Email before enabling notifications.
+- **Software updates** (*Admin → Updates*): check for the latest stable GitHub release and install it, or opt in to automatic updates (checked by cron at most every six hours). Automatic updates are off by default. Updates require outbound HTTPS, PHP's ZIP extension and a writable application directory; the updater preserves `config.php`, uploads and `error.log`, and the site's normal database migrations run after installation. Publish a stable GitHub release before using this feature.
+- **Email verification**: when email is switched on, new members are sent a "confirm your email" link (valid for 48 hours) and, by default, can't take part until they click it. They can ask for a new link from their account page. Admins can resend the link or mark an email as confirmed from the *Members* tab. Members who joined before this existed count as confirmed.
+- **Member approval** (optional, in admin Settings): new sign-ups wait for an admin before they can take part. The join form asks an optional question (you set the wording) that only admins see. Waiting members can log in but only see a "waiting for approval" page. They can't list, message or browse a members-only site. Admins approve or reject them (with a reason the member sees when they log in) in the *Review* tab. Existing members aren't affected.
+- **Listing review** (optional, in admin Settings): new listings, and edits to live ones, wait in the *Review* tab until approved. Admins and moderators see each listing in full, with any flagged words, and approve or reject it with a reason. The lister gets a site message either way and can edit and resubmit. The Admin or Moderation menu link shows how many listings are waiting.
+- **Moderators**: admins can designate approved members as moderators. Moderators can review pending listings and reports only; they cannot access member email addresses, member management, or email and site settings.
+- **Members-only mode**: an admin setting that hides browsing and listings from anyone who isn't logged in. The house rules, login and join pages stay public.
+- **Admin panel** (`admin.php`): manage events and places, charity donations, turn members-only mode on or off, search members, assign moderators, make or remove admins, suspend or unsuspend members (a suspended member can't log in and their listings are hidden), delete accounts, remove any listing, and review the *Activity* history of moderation decisions. Moderators see only listing review and reports.
+- **Admin database backup** (*Settings*): download a complete SQL backup without saving it on the server. It includes private account data, password hashes, messages and settings; store the file securely and restore it into an empty database.
+- **House rules are enforced when a listing is saved:**
+  - Listings that mention hormones, prescription medication, needles or sharps are blocked (see `banned_terms()` in `lib/house_rules.php`).
+  - Underwear, makeup, skincare and hair care must be listed as *new, unworn or sealed*.
+  - For binders and gaffs, the lister must confirm the item has been washed and write a condition description. Set `binders_gaffs_new_only` in `config.php` to accept only new ones.
+  - Skills and services are always listed as time-swaps.
+- Safety tips for meeting in person, plus CSRF protection, secure session cookies and a strict Content-Security-Policy.
+
+## Requirements
+
+- PHP 8.1 or newer, with `pdo_mysql`, `mbstring`, GD, EXIF and OpenSSL extensions. GD must support JPEG, PNG and WebP for compression; EXIF is used to correct JPEG orientation. Push delivery also needs outbound HTTPS access to browser push services.
+- MySQL 5.7+ or MariaDB 10.3+
+- No Composer packages
+
+## Running locally
+
+Create a MySQL/MariaDB database and user, copy `config.example.php` to `config.php`, fill in the database details, then:
+
+```sh
+php -S localhost:8000
+```
+
+Then open http://localhost:8000 and create an account.
+
+Run the database-free regression checks with `php tests/regression.php`.
+
+## Uploading to web hosting
+
+Everything lives in one folder (plus `lib/` for shared code, `database/` for the schema, and `css/`, `js/` and `uploads/` subfolders), so it works on ordinary shared hosting (Apache or LiteSpeed with PHP).
+
+1. In your hosting control panel, create a MySQL/MariaDB database and a database user with full access to it. Note the database name, username, password and host (usually `localhost`).
+2. Copy `config.example.php` to `config.php` and fill in those details.
+3. Upload every file in this folder, including `config.php` and **the hidden `.htaccess` files**, to your site's folder (often `public_html/`, or a subfolder of it). You don't need to upload `README.md`, `ACCESSIBILITY.md`, `SECURITY.md`, `CONTRIBUTING.md`, `LICENSE` or `.gitignore`.
+4. Make sure PHP can write to the site folder so it can create `uploads/` for photos. On most hosts it already can. If not, set the folder's permissions to 755 (or 775) in your control panel.
+5. In your hosting control panel, choose PHP 8.1 or newer.
+6. Visit the site. The tables are created automatically on the first visit from `database/schema.sql`. If your database user isn't allowed to create tables, import `database/schema.sql` with phpMyAdmin first.
+7. Create your admin account: in `config.php`, set `setup_key` to a long random string, then visit `setup.php` on your site. Enter the key and your account details. If you've already registered, log in first and setup offers to make that account the admin. Once an admin exists, `setup.php` stops working. Admins can appoint moderators and make other members admins from the admin panel.
+8. Turn on HTTPS (most hosts offer free Let's Encrypt certificates). Session cookies are marked `Secure` automatically when HTTPS is on.
+
+**Pretty links:** pages have clean addresses such as `listing?id=3` and `login`, with no `.php`. This relies on the rewrite rules in `.htaccess`, so Apache needs `mod_rewrite` enabled (it almost always is on shared hosting, and LiteSpeed supports it too). Old `.php` links are permanently redirected to the clean ones. If pages show "Not Found" after uploading, ask your host to enable `mod_rewrite` and `AllowOverride` for your site. On a few hosts you also need to add `RewriteBase /your-folder/` under `RewriteEngine On`.
+
+The `.htaccess` files stop direct access to `database/`, `lib/` and `tests/`, and block all direct requests to `uploads/`; photos are served through `photo.php`, which only shows a photo to people who can see its listing. If your host uses nginx rather than Apache, `.htaccess` files are ignored, so configure it to block `/database/`, `/lib/`, `/tests/`, `*.sql` files and all direct requests to `/uploads/`, and add the header `Service-Worker-Allowed: /` to `js/service-worker.js`.
+
+**Security:** to report a vulnerability, see [SECURITY.md](SECURITY.md), which also lists the settings that matter most on a live site.
+
+**Keeping it out of search engines:** every page, photo and file is sent with `X-Robots-Tag: noindex, nofollow, …` headers and a `robots` meta tag, and `robots.txt` asks all robots not to crawl anything. Crawlers only read `robots.txt` from the **root of the domain** (for example `https://example.org/robots.txt`). If the site lives in a subfolder, add these lines to the domain's own `robots.txt` instead (change the folder name to match):
+
+```
+User-agent: *
+Disallow: /EuphoriaExchange/
+```
+
+Well-behaved crawlers follow these rules, but they can't stop a scraper that ignores them. Turn on members-only mode for real protection.
+
+**Backups:** export the database with phpMyAdmin (or `mysqldump`) and download the `uploads/` folder.
+
+## Configuration
+
+`config.php` holds your database details and is ignored by git, so passwords never get committed. Start from `config.example.php`. It also sets the timezone used for event times (default `Europe/London`), the setup key, the default for members-only mode, the site name, currency, minimum age, upload size limit, login throttling (`login_max_attempts` failures per IP address within `login_window_minutes`, and twice that per account, so rotating addresses doesn't allow unlimited guesses at one account) and the binders/gaffs policy, which you can change. The categories are defined in `lib/categories.php`.
+
+## Files
+
+```
+index.php, register.php, login.php, logout.php, rules.php,
+setup.php, admin.php, meetups.php, account.php, account-status.php, cron.php, login-verify.php, two-factor-setup.php, passkey.php, wanted.php, wanted-form.php, wanted-action.php, download-data.php, push-subscription.php, demo.php, terms.php, privacy.php, verify.php,
+listing.php, listing-form.php, listing-action.php, member.php, member-action.php, profile-photo.php, photo.php,
+my-listings.php, messages.php    pages
+css/style.css    styling
+js/app.js        forms, push setup, the photo gallery and the light/dark switch
+js/service-worker.js  background push notifications
+pwa/manifest.webmanifest and icons/    installable mobile web app assets
+config.example.php  example settings (copy to config.php)
+config.php       your settings and database password (not in git)
+bootstrap.php    root entry point for shared initialization
+lib/             shared PHP libraries and include-only code
+database/        database schema and upgrade source
+tests/           regression, routing and full smoke tests
+images/demo/     illustrations for the read-only demo
+uploads/         listing and profile photos (created automatically)
+```
+
+
+## Tests
+
+You need PHP 8.1+ (with pdo_mysql, mbstring, gd, exif and zip) on the command line.
+
+- **Regression tests** (no database needed): `php tests/regression.php`
+- **Smoke test** (loads every page as a visitor, member, moderator and admin, and fails on any server error or PHP warning):
+  1. Create an **empty, separate** MySQL/MariaDB database and user for testing. The smoke test deletes everything in it.
+  2. `cp tests/test-config.example.php tests/test-config.php` and fill in that test database (keep `'is_test_database' => true`).
+  3. `EUPHORIA_CONFIG=tests/test-config.php php tests/smoke.php`
+
+To try the site locally against the test database: `EUPHORIA_CONFIG=tests/test-config.php php -S 127.0.0.1:8080 -t . tests/router.php`
+
+To contribute changes, see [CONTRIBUTING.md](CONTRIBUTING.md).
