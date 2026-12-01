@@ -79,7 +79,7 @@ Everything lives in one folder (plus `lib/` for shared code, `database/` for the
 
 1. In your hosting control panel, create a MySQL/MariaDB database and a database user with full access to it. Note the database name, username, password and host (usually `localhost`).
 2. Copy `config.example.php` to `config.php` and fill in those details.
-3. Upload every file in this folder, including `config.php` and **the hidden `.htaccess` files**, to your site's folder (often `public_html/`, or a subfolder of it). You don't need to upload `README.md`, `ACCESSIBILITY.md`, `SECURITY.md`, `LICENSE` or `.gitignore`.
+3. Upload every file in this folder, including `config.php` and **the hidden `.htaccess` files**, to your site's folder (often `public_html/`, or a subfolder of it). You don't need to upload `README.md`, `ACCESSIBILITY.md`, `SECURITY.md`, `CONTRIBUTING.md`, `LICENSE` or `.gitignore`.
 4. Make sure PHP can write to the site folder so it can create `uploads/` for photos. On most hosts it already can. If not, set the folder's permissions to 755 (or 775) in your control panel.
 5. In your hosting control panel, choose PHP 8.1 or newer.
 6. Visit the site. The tables are created automatically on the first visit from `database/schema.sql`. If your database user isn't allowed to create tables, import `database/schema.sql` with phpMyAdmin first.
@@ -140,3 +140,5 @@ You need PHP 8.1+ (with pdo_mysql, mbstring, gd, exif and zip) on the command li
   3. `EUPHORIA_CONFIG=tests/test-config.php php tests/smoke.php`
 
 To try the site locally against the test database: `EUPHORIA_CONFIG=tests/test-config.php php -S 127.0.0.1:8080 -t . tests/router.php`
+
+To contribute changes, see [CONTRIBUTING.md](CONTRIBUTING.md).
