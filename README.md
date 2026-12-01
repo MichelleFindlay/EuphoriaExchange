@@ -79,7 +79,7 @@ Everything lives in one folder (plus `lib/` for shared code, `database/` for the
 
 1. In your hosting control panel, create a MySQL/MariaDB database and a database user with full access to it. Note the database name, username, password and host (usually `localhost`).
 2. Copy `config.example.php` to `config.php` and fill in those details.
-3. Upload every file in this folder, including `config.php` and **the hidden `.htaccess` files**, to your site's folder (often `public_html/`, or a subfolder of it). You don't need to upload `README.md`, `ACCESSIBILITY.md`, `LICENSE` or `.gitignore`.
+3. Upload every file in this folder, including `config.php` and **the hidden `.htaccess` files**, to your site's folder (often `public_html/`, or a subfolder of it). You don't need to upload `README.md`, `ACCESSIBILITY.md`, `SECURITY.md`, `LICENSE` or `.gitignore`.
 4. Make sure PHP can write to the site folder so it can create `uploads/` for photos. On most hosts it already can. If not, set the folder's permissions to 755 (or 775) in your control panel.
 5. In your hosting control panel, choose PHP 8.1 or newer.
 6. Visit the site. The tables are created automatically on the first visit from `database/schema.sql`. If your database user isn't allowed to create tables, import `database/schema.sql` with phpMyAdmin first.
@@ -89,6 +89,8 @@ Everything lives in one folder (plus `lib/` for shared code, `database/` for the
 **Pretty links:** pages have clean addresses such as `listing?id=3` and `login`, with no `.php`. This relies on the rewrite rules in `.htaccess`, so Apache needs `mod_rewrite` enabled (it almost always is on shared hosting, and LiteSpeed supports it too). Old `.php` links are permanently redirected to the clean ones. If pages show "Not Found" after uploading, ask your host to enable `mod_rewrite` and `AllowOverride` for your site. On a few hosts you also need to add `RewriteBase /your-folder/` under `RewriteEngine On`.
 
 The `.htaccess` files stop direct access to `database/`, `lib/` and `tests/`, and block all direct requests to `uploads/`; photos are served through `photo.php`, which only shows a photo to people who can see its listing. If your host uses nginx rather than Apache, `.htaccess` files are ignored, so configure it to block `/database/`, `/lib/`, `/tests/`, `*.sql` files and all direct requests to `/uploads/`, and add the header `Service-Worker-Allowed: /` to `js/service-worker.js`.
+
+**Security:** to report a vulnerability, see [SECURITY.md](SECURITY.md), which also lists the settings that matter most on a live site.
 
 **Keeping it out of search engines:** every page, photo and file is sent with `X-Robots-Tag: noindex, nofollow, …` headers and a `robots` meta tag, and `robots.txt` asks all robots not to crawl anything. Crawlers only read `robots.txt` from the **root of the domain** (for example `https://example.org/robots.txt`). If the site lives in a subfolder, add these lines to the domain's own `robots.txt` instead (change the folder name to match):
 
