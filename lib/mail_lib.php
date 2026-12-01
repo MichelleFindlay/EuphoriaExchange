@@ -469,7 +469,8 @@ function use_password_reset_token(string $token, string $newPassword): ?array
             $pdo->rollBack();
             return null;
         }
-        $pdo->prepare('UPDATE users SET password_hash = ? WHERE id = ?')
+        // A reset also signs out every existing session.
+        $pdo->prepare('UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?')
             ->execute([$passwordHash, $user['id']]);
         $pdo->prepare("DELETE FROM email_tokens WHERE user_id = ? AND purpose IN ('reset', 'magic')")
             ->execute([$user['id']]);

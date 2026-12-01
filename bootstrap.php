@@ -101,6 +101,7 @@ require __DIR__ . '/lib/demo_lib.php';
 require __DIR__ . '/lib/categories.php';
 require __DIR__ . '/lib/db.php';
 require __DIR__ . '/lib/helpers.php';
+require __DIR__ . '/lib/image_meta_lib.php';
 require __DIR__ . '/lib/updates_lib.php';
 require __DIR__ . '/lib/safety_lib.php';
 require __DIR__ . '/lib/house_rules.php';

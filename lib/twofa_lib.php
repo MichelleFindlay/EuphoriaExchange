@@ -201,7 +201,9 @@ function pending_two_factor_user(): ?array
 function complete_login(array $user, string $next): string
 {
     unset($_SESSION['twofa']);
-    db()->prepare('DELETE FROM login_attempts WHERE ip = ?')->execute([$_SERVER['REMOTE_ADDR'] ?? 'unknown']);
+    // Only this account's own failures are forgiven. The IP's failures stay until they
+    // expire, otherwise logging in to any account would wipe the limit for that address.
+    clear_account_login_failures((int) $user['id']);
     log_in($user);
     if (!is_approved($user)) {
         return 'account-status';
@@ -216,17 +218,52 @@ function finish_login(array $user, string $next): never
     redirect(complete_login($user, $next));
 }
 
-/** True when this IP has had too many failed sign-in attempts recently. */
-function too_many_login_attempts(): bool
+/*
+ * Failed sign-in attempts are counted per IP address and, once we know which account is
+ * being tried, per account too (stored as "u:<id>" in the same column), so rotating IP
+ * addresses doesn't give unlimited guesses at one account. The account limit is higher
+ * than the IP limit so strangers can't easily lock a member out; passkey and email-link
+ * sign-in are only limited per IP.
+ */
+function login_attempt_ip(): string
 {
-    $window = (int) config('login_window_minutes');
-    db()->prepare('DELETE FROM login_attempts WHERE attempted_at < NOW() - INTERVAL ? MINUTE')->execute([$window]);
-    $stmt = db()->prepare('SELECT COUNT(*) FROM login_attempts WHERE ip = ?');
-    $stmt->execute([$_SERVER['REMOTE_ADDR'] ?? 'unknown']);
-    return (int) $stmt->fetchColumn() >= (int) config('login_max_attempts');
+    return substr((string) ($_SERVER['REMOTE_ADDR'] ?? 'unknown'), 0, 45);
 }
 
-function record_failed_login(): void
+function login_attempt_account_key(int $userId): string
 {
-    db()->prepare('INSERT INTO login_attempts (ip) VALUES (?)')->execute([$_SERVER['REMOTE_ADDR'] ?? 'unknown']);
+    return 'u:' . $userId;
+}
+
+/** True when this IP (or, given $userId, that account) has had too many failed attempts recently. */
+function too_many_login_attempts(?int $userId = null): bool
+{
+    $window = (int) config('login_window_minutes');
+    $max = (int) config('login_max_attempts');
+    db()->prepare('DELETE FROM login_attempts WHERE attempted_at < NOW() - INTERVAL ? MINUTE')->execute([$window]);
+    $stmt = db()->prepare('SELECT COUNT(*) FROM login_attempts WHERE ip = ?');
+    $stmt->execute([login_attempt_ip()]);
+    if ((int) $stmt->fetchColumn() >= $max) {
+        return true;
+    }
+    if ($userId !== null && $userId > 0) {
+        $stmt->execute([login_attempt_account_key($userId)]);
+        return (int) $stmt->fetchColumn() >= $max * 2;
+    }
+    return false;
+}
+
+/** Records a failed attempt (or a rate-limited request) for this IP and, if given, the account. */
+function record_failed_login(?int $userId = null): void
+{
+    $insert = db()->prepare('INSERT INTO login_attempts (ip) VALUES (?)');
+    $insert->execute([login_attempt_ip()]);
+    if ($userId !== null && $userId > 0) {
+        $insert->execute([login_attempt_account_key($userId)]);
+    }
+}
+
+function clear_account_login_failures(int $userId): void
+{
+    db()->prepare('DELETE FROM login_attempts WHERE ip = ?')->execute([login_attempt_account_key($userId)]);
 }

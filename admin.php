@@ -448,6 +448,7 @@ if (is_post()) {
             $stmt->execute([(int) ($_POST['user_id'] ?? 0)]);
             if ($member = $stmt->fetch()) {
                 reset_two_factor((int) $member['id']);
+                bump_session_version((int) $member['id']); // sign them out everywhere
                 security_email($member, 'An admin turned off two-factor sign-in on your account (authenticator app, passkeys and recovery codes), usually because you were locked out. You can set it up again from your Account page.');
                 flash('success', 'Two-factor sign-in is off for ' . $member['username'] . '. They can log in with just their password and set it up again.');
             }

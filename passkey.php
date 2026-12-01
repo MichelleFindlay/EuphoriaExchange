@@ -71,10 +71,13 @@ try {
             if (!$user) {
                 json_out(['error' => 'Please start again by entering your password.', 'redirect' => 'login'], 403);
             }
+            if (too_many_login_attempts((int) $user['id'])) {
+                json_out(['error' => 'Too many failed attempts. Please wait a few minutes and try again.'], 429);
+            }
             try {
                 $verified = passkey_verify_login($credential, 'second-step');
             } catch (RuntimeException $ex) {
-                record_failed_login();
+                record_failed_login((int) $user['id']);
                 $_SESSION['twofa']['tries'] = (int) ($_SESSION['twofa']['tries'] ?? 0) + 1;
                 throw $ex;
             }

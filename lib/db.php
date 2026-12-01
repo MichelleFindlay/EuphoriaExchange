@@ -40,7 +40,7 @@ function db(): PDO
 }
 
 /** Bump this whenever schema.sql changes, so existing sites upgrade themselves. */
-const SCHEMA_VERSION = 25;
+const SCHEMA_VERSION = 26;
 
 /**
  * Creates the tables from schema.sql the first time the site runs, and
@@ -232,6 +232,11 @@ function install_schema(PDO $pdo): void
     // Upgrade: scam and safety warnings remembered on each message.
     if ($pdo->query("SHOW COLUMNS FROM messages LIKE 'risk_flags'")->fetchColumn() === false) {
         $pdo->exec("ALTER TABLE messages ADD COLUMN risk_flags VARCHAR(120) NOT NULL DEFAULT '' AFTER body");
+    }
+
+    // Upgrade: signing out other sessions when a password is changed or reset.
+    if ($pdo->query("SHOW COLUMNS FROM users LIKE 'session_version'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE users ADD COLUMN session_version INT UNSIGNED NOT NULL DEFAULT 0 AFTER webauthn_handle');
     }
 
     $pdo->prepare('INSERT INTO settings (name, value) VALUES (?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value)')

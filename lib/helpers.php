@@ -91,9 +91,13 @@ function current_user(): ?array
         // Suspended while logged in: end their session.
         flash('error', 'This account has been suspended.');
         $user = null;
+    } elseif ($user !== null && (int) ($_SESSION['session_version'] ?? 0) !== (int) ($user['session_version'] ?? 0)) {
+        // The password was changed or reset (or 2FA reset) since this session signed in.
+        flash('info', 'Your password or sign-in settings changed, so please log in again.');
+        $user = null;
     }
     if ($user === null) {
-        unset($_SESSION['user_id']);
+        unset($_SESSION['user_id'], $_SESSION['session_version']);
     } elseif (!empty($user['show_last_seen'])) {
         db()->prepare(
             'UPDATE users SET last_seen_at = UTC_TIMESTAMP()
@@ -352,6 +356,20 @@ function log_in(array $user): void
 {
     session_regenerate_id(true);
     $_SESSION['user_id'] = (int) $user['id'];
+    $_SESSION['session_version'] = (int) ($user['session_version'] ?? 0);
+}
+
+/**
+ * Signs the member out everywhere else: every session that logged in before this call
+ * stops working on its next request. Returns the new version, so the caller's own
+ * session can keep going by storing it.
+ */
+function bump_session_version(int $userId): int
+{
+    db()->prepare('UPDATE users SET session_version = session_version + 1 WHERE id = ?')->execute([$userId]);
+    $stmt = db()->prepare('SELECT session_version FROM users WHERE id = ?');
+    $stmt->execute([$userId]);
+    return (int) $stmt->fetchColumn();
 }
 
 /** Only allow redirects back to a local page. */
@@ -462,9 +480,12 @@ function photo_upload_directory(): string
     if (!is_dir($dir)) {
         mkdir($dir, 0775, true);
     }
-    if (!is_file($dir . '/.htaccess')) {
-        // Never let anything in the uploads folder run as a script.
-        file_put_contents($dir . '/.htaccess', "<FilesMatch \"\\.(php|phtml|phar|php\\d|pht|cgi|pl|py|sh)$\">\n    Require all denied\n</FilesMatch>\n"
+    $htaccess = $dir . '/.htaccess';
+    // Written when missing, and upgraded from the older rules that only blocked scripts.
+    if (!is_file($htaccess) || !preg_match('/^Require all denied\s*$/m', (string) @file_get_contents($htaccess))) {
+        // Nothing in the uploads folder is served directly: photos go through photo.php,
+        // which checks who may see them, and nothing here can ever run as a script.
+        file_put_contents($htaccess, "# Uploaded files are only served through photo.php, which checks listing visibility.\nRequire all denied\n"
             . "<IfModule mod_headers.c>\n    Header set X-Robots-Tag \"noindex, nofollow, noarchive, noimageindex, noai, noimageai\"\n</IfModule>\n");
     }
     return $dir;
@@ -493,16 +514,15 @@ function store_photo(?array $file): ?string
     if ($info[0] < 1 || $info[1] < 1 || $info[0] > intdiv(24_000_000, $info[1])) {
         throw new RuntimeException('This photo has too many pixels to process. Please resize it and try again.');
     }
-    if ($info[2] === IMAGETYPE_GIF) {
-        return store_original_photo($file, $types[$info[2]]);
-    }
     $bytes = file_get_contents($file['tmp_name']);
     if ($bytes === false) {
         throw new RuntimeException('The photo could not be read. Please try uploading it again.');
     }
-    if (($info[2] === IMAGETYPE_PNG && strpos($bytes, 'acTL') !== false)
+    // GIFs and animated PNG/WebP are kept as uploaded (GD would lose their frames), minus their metadata.
+    if ($info[2] === IMAGETYPE_GIF
+        || ($info[2] === IMAGETYPE_PNG && strpos($bytes, 'acTL') !== false)
         || ($info[2] === IMAGETYPE_WEBP && (strpos($bytes, 'ANIM') !== false || strpos($bytes, 'ANMF') !== false))) {
-        return store_original_photo($file, $types[$info[2]]);
+        return store_original_photo($bytes, $info[2], $types[$info[2]]);
     }
     if (!function_exists('imagecreatefromstring')) {
         throw new RuntimeException('Photo compression is unavailable. The site needs PHP GD enabled; please contact the site administrator.');
@@ -569,24 +589,25 @@ function store_photo(?array $file): ?string
         @unlink($destination);
         throw new RuntimeException('The photo could not be compressed. Please try another image.');
     }
-    $compressedSize = filesize($destination);
-    if ($compressedSize === false) {
-        @unlink($destination);
-        throw new RuntimeException('The compressed photo could not be checked. Please try uploading it again.');
-    }
-    if ($compressedSize >= $file['size']) {
-        @unlink($destination);
-        return store_original_photo($file, $types[$info[2]]);
-    }
+    // The re-encoded copy is always kept, even if it's larger than the upload: it's the
+    // version without the original's hidden metadata (such as where the photo was taken).
     return $name;
 }
 
-/** Animated GIFs are kept intact because GD would discard their animation frames. */
-function store_original_photo(array $file, string $extension): string
+/**
+ * Stores a GIF or animated PNG/WebP as uploaded (GD would discard its animation frames),
+ * with its metadata removed (see lib/image_meta_lib.php).
+ */
+function store_original_photo(string $bytes, int $imageType, string $extension): string
 {
+    $clean = strip_image_metadata($bytes, $imageType);
+    if ($clean === null || @getimagesizefromstring($clean) === false) {
+        throw new RuntimeException('The photo could not be processed. Please try another image.');
+    }
     $dir = photo_upload_directory();
     $name = bin2hex(random_bytes(16)) . '.' . $extension;
-    if (!move_uploaded_file($file['tmp_name'], $dir . '/' . $name)) {
+    if (file_put_contents($dir . '/' . $name, $clean, LOCK_EX) !== strlen($clean)) {
+        @unlink($dir . '/' . $name);
         throw new RuntimeException('The photo could not be saved.');
     }
     return $name;

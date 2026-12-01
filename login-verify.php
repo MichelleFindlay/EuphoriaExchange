@@ -22,7 +22,7 @@ if (is_post()) {
     $mode = input($_POST, 'mode', 20) === 'recovery' ? 'recovery' : 'code';
     $ok = false;
 
-    if (too_many_login_attempts()) {
+    if (too_many_login_attempts((int) $user['id'])) {
         $error = 'Too many failed attempts. Please wait a few minutes and try again.';
     } elseif ($mode === 'recovery') {
         $ok = use_recovery_code((int) $user['id'], input($_POST, 'recovery_code', 40));
@@ -45,7 +45,7 @@ if (is_post()) {
         finish_login($user, (string) $_SESSION['twofa']['next']);
     }
     if ($error === '') {
-        record_failed_login();
+        record_failed_login((int) $user['id']);
         $_SESSION['twofa']['tries'] = (int) $_SESSION['twofa']['tries'] + 1;
         $left = TWOFA_MAX_TRIES - $_SESSION['twofa']['tries'];
         if ($left <= 0) {

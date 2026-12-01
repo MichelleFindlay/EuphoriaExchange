@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS users (
     totp_secret   VARCHAR(64)  NULL,
     totp_last_step BIGINT      NULL,
     webauthn_handle VARCHAR(64) NULL,
+    session_version INT UNSIGNED NOT NULL DEFAULT 0,
     created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY users_username (username),
     UNIQUE KEY users_email (email)

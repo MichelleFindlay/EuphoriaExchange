@@ -35,20 +35,14 @@ if (is_post()) {
     } else {
         $login = input($_POST, 'login', 254);
         $password = (string) ($_POST['password'] ?? '');
-        $ip = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
-        $window = (int) config('login_window_minutes');
+        $stmt = db()->prepare('SELECT * FROM users WHERE username = ? OR email = ?');
+        $stmt->execute([$login, $login]);
+        $user = $stmt->fetch() ?: null;
+        $userId = $user ? (int) $user['id'] : null;
 
-        db()->prepare("DELETE FROM login_attempts WHERE attempted_at < NOW() - INTERVAL ? MINUTE")->execute([$window]);
-        $stmt = db()->prepare('SELECT COUNT(*) FROM login_attempts WHERE ip = ?');
-        $stmt->execute([$ip]);
-
-        if ((int) $stmt->fetchColumn() >= config('login_max_attempts')) {
+        if (too_many_login_attempts($userId)) {
             $error = 'Too many failed attempts. Please wait ' . (int) config('login_window_minutes') . ' minutes and try again.';
         } else {
-            $stmt = db()->prepare('SELECT * FROM users WHERE username = ? OR email = ?');
-            $stmt->execute([$login, $login]);
-            $user = $stmt->fetch();
-
             if ($user && $user['is_banned'] && password_verify($password, $user['password_hash'])) {
                 $error = 'This account has been suspended. If you think this is a mistake, contact the site admins.';
             } elseif ($user && password_verify($password, $user['password_hash'])) {
@@ -61,7 +55,7 @@ if (is_post()) {
                 }
                 finish_login($user, $next);
             } else {
-                db()->prepare('INSERT INTO login_attempts (ip) VALUES (?)')->execute([$ip]);
+                record_failed_login($userId);
                 $error = 'That username/email and password don\'t match.';
             }
         }

@@ -165,13 +165,15 @@ if (is_post()) {
                 db()->prepare('UPDATE users SET password_hash = ? WHERE id = ?')
                     ->execute([password_hash($new, PASSWORD_DEFAULT), $uid]);
                 session_regenerate_id(true);
+                // Sign out every other device; this one stays signed in.
+                $_SESSION['session_version'] = bump_session_version($uid);
                 if (mail_enabled()) {
                     $site = site_name();
                     send_email($user['email'], "Your {$site} password was changed",
                         "Hi {$user['display_name']},\n\nThe password for your {$site} account was just changed.\n\n"
                         . "If this wasn't you, please contact the site admins straight away.\n\n{$site}\n");
                 }
-                flash('success', 'Your password is changed.');
+                flash('success', 'Your password is changed, and you\'ve been signed out on other devices.');
                 redirect('account');
             }
             break;

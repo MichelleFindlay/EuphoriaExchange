@@ -1,6 +1,11 @@
 <?php
 declare(strict_types=1);
 
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit("Run from the command line.\n");
+}
+
 require __DIR__ . '/../lib/helpers.php';
 require __DIR__ . '/../lib/categories.php';
 require __DIR__ . '/../lib/safety_lib.php';
@@ -9,6 +14,7 @@ require __DIR__ . '/../lib/saved_search_lib.php';
 require __DIR__ . '/../lib/size_lib.php';
 require __DIR__ . '/../lib/push_lib.php';
 require __DIR__ . '/../lib/notification_lib.php';
+require __DIR__ . '/../lib/image_meta_lib.php';
 
 $checks = 0;
 $assert = static function (bool $condition, string $message) use (&$checks): void {
@@ -98,5 +104,39 @@ $weeklyEvent = [
 $occurrence = meetup_occurrence($weeklyEvent, $rsvpTestDate);
 $assert($occurrence !== null && $occurrence['start']->format('Y-m-d H:i') === $rsvpTestDate . ' 11:00', 'RSVPs resolve the requested repeating-event occurrence');
 $assert(meetup_occurrence($weeklyEvent, $rsvpTestDay->modify('+1 day')->format('Y-m-d')) === null, 'RSVPs reject dates outside a repeating event schedule');
+
+/* Photo metadata (EXIF, XMP, comments) is removed from images kept as uploaded. */
+$gif = "GIF89a\x01\x00\x01\x00\x80\x00\x00" . "\x00\x00\x00\xff\xff\xff"
+    . "\x21\xFF\x0BNETSCAPE2.0\x03\x01\x00\x00\x00"
+    . "\x21\xFF\x0BXMP DataXMP\x05GPS42\x00"
+    . "\x21\xFE\x08secret!!\x00"
+    . "\x21\xF9\x04\x00\x00\x00\x00\x00"
+    . "\x2C\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00"
+    . "\x3B" . 'trailing<script>';
+$cleanGif = strip_gif_metadata($gif);
+$assert($cleanGif !== null && str_ends_with($cleanGif, "\x3B"), 'GIF metadata stripping keeps a complete GIF');
+$assert(str_contains((string) $cleanGif, 'NETSCAPE2.0') && str_contains((string) $cleanGif, "\x21\xF9"), 'GIF stripping keeps looping and frame timing');
+$assert(!str_contains((string) $cleanGif, 'GPS42') && !str_contains((string) $cleanGif, 'secret!!'), 'GIF stripping removes XMP and comments');
+$assert(!str_contains((string) $cleanGif, 'trailing'), 'GIF stripping drops data after the trailer');
+$assert(strip_gif_metadata(substr($gif, 0, 40)) === null, 'a truncated GIF is refused');
+
+$pngChunk = static fn (string $type, string $data): string => pack('N', strlen($data)) . $type . $data . pack('N', crc32($type . $data));
+$png = "\x89PNG\r\n\x1a\n" . $pngChunk('IHDR', pack('NNCCCCC', 1, 1, 8, 0, 0, 0, 0))
+    . $pngChunk('eXIf', 'GPS42') . $pngChunk('tEXt', "Comment\0secret!!")
+    . $pngChunk('IDAT', (string) gzcompress("\x00\x00")) . $pngChunk('IEND', '') . 'trailing';
+$cleanPng = strip_png_metadata($png);
+$assert($cleanPng !== null && str_contains($cleanPng, 'IHDR') && str_contains($cleanPng, 'IDAT') && str_ends_with($cleanPng, $pngChunk('IEND', '')), 'PNG stripping keeps the image chunks');
+$assert(!str_contains((string) $cleanPng, 'GPS42') && !str_contains((string) $cleanPng, 'secret!!'), 'PNG stripping removes eXIf and text chunks');
+$assert(strip_png_metadata(substr($png, 0, 30)) === null, 'a truncated PNG is refused');
+
+$webpChunk = static fn (string $type, string $data): string => $type . pack('V', strlen($data)) . $data . (strlen($data) % 2 ? "\0" : '');
+$webpBody = 'WEBP' . $webpChunk('VP8X', "\x0E\x00\x00\x00" . "\x00\x00\x00" . "\x00\x00\x00")
+    . $webpChunk('ANIM', "\x00\x00\x00\x00\x00\x00") . $webpChunk('EXIF', 'GPS42') . $webpChunk('XMP ', 'secret!!')
+    . $webpChunk('ANMF', str_repeat("\x00", 16));
+$cleanWebp = strip_webp_metadata('RIFF' . pack('V', strlen($webpBody)) . $webpBody);
+$assert($cleanWebp !== null && str_contains($cleanWebp, 'ANIM') && str_contains($cleanWebp, 'ANMF'), 'WebP stripping keeps the animation chunks');
+$assert(!str_contains((string) $cleanWebp, 'GPS42') && !str_contains((string) $cleanWebp, 'secret!!'), 'WebP stripping removes EXIF and XMP');
+$assert(unpack('V', substr((string) $cleanWebp, 4, 4))[1] === strlen((string) $cleanWebp) - 8, 'WebP stripping rewrites the RIFF size');
+$assert((ord(((string) $cleanWebp)[20]) & 0x0C) === 0 && (ord(((string) $cleanWebp)[20]) & 0x02) === 0x02, 'WebP stripping clears the EXIF/XMP flags but keeps the animation flag');
 
 fwrite(STDOUT, "Passed {$checks} regression checks.\n");

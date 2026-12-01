@@ -38,6 +38,7 @@ if (demo_active() && isset($_GET['go'])) {
     if ($demoUser) {
         $_SESSION['user_id'] = $demoUser;
         $_SESSION['user_is_demo'] = true; // see current_user(): never valid outside demo mode
+        $_SESSION['session_version'] = 0;   // demo accounts are never signed out by version
         flash('success', 'Welcome to the demo! You\'re browsing as Alex, an example member. Look around anything you like.');
     }
     redirect('./');
