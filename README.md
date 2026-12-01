@@ -164,3 +164,32 @@ For each release:
 2. `php tools/release-manifest.php build v1.2.0 --key ~/.config/euphoria-release.key`
 3. `git add release-manifest.json release-manifest.sig`, commit, tag `v1.2.0` and push the tag, then publish the GitHub release.
 4. Optionally check with `php tools/release-manifest.php verify`.
+
+## Credits
+
+Euphoria Exchange has no third-party code libraries: everything in this repository was written for the project. It does build on the work of others, credited here with thanks.
+
+**Runs on**
+- [PHP](https://www.php.net/) (PHP License), including the bundled extensions it uses: PDO, mbstring, GD, EXIF, Zip, OpenSSL and sodium. These are backed by [OpenSSL](https://www.openssl.org/) (Apache 2.0) and [libsodium](https://libsodium.org/) by Frank Denis (ISC licence).
+- [MariaDB](https://mariadb.org/) (GPL v2) or [MySQL](https://www.mysql.com/) (GPL v2) for the database.
+
+**Standards implemented from their published specifications** (no code copied from other implementations)
+- Authenticator app codes: TOTP ([RFC 6238](https://www.rfc-editor.org/rfc/rfc6238)), HOTP ([RFC 4226](https://www.rfc-editor.org/rfc/rfc4226)) and Base32 ([RFC 4648](https://www.rfc-editor.org/rfc/rfc4648)).
+- The setup QR code: QR Code (ISO/IEC 18004), byte mode with Reed-Solomon error correction.
+- Passkeys: [Web Authentication](https://www.w3.org/TR/webauthn-2/) (W3C), with CBOR ([RFC 8949](https://www.rfc-editor.org/rfc/rfc8949)) and COSE keys ([RFC 9052](https://www.rfc-editor.org/rfc/rfc9052) and [RFC 9053](https://www.rfc-editor.org/rfc/rfc9053)).
+- Push notifications: Web Push ([RFC 8030](https://www.rfc-editor.org/rfc/rfc8030)), message encryption ([RFC 8291](https://www.rfc-editor.org/rfc/rfc8291), [RFC 8188](https://www.rfc-editor.org/rfc/rfc8188)) and VAPID ([RFC 8292](https://www.rfc-editor.org/rfc/rfc8292)).
+- Signed updates: Ed25519 signatures ([RFC 8032](https://www.rfc-editor.org/rfc/rfc8032)), via sodium.
+- Calendar files for meet-ups: iCalendar ([RFC 5545](https://www.rfc-editor.org/rfc/rfc5545)).
+
+**Made with help from AI assistants**
+- Much of the code was written with [Claude](https://www.anthropic.com/claude) by Anthropic. Those commits are marked `Co-Authored-By: Claude`.
+- The app icons (`icons/`) and the demo listing illustrations (`images/demo/`) were made with Claude.
+- Parts of the user interface and tooling were written with [GitHub Copilot](https://github.com/features/copilot). Those commits are marked `Co-authored-by: Copilot`.
+
+**Design**
+- The stripes under the header and above the footer use the colours of the **Transgender Pride Flag**, designed by Monica Helms (1999), and the **Non-binary Pride Flag**, designed by Kye Rowan (2014).
+- The "easier-to-read font" accessibility option asks for [Atkinson Hyperlegible](https://www.brailleinstitute.org/freefont/) by the Braille Institute (SIL Open Font License) among other fonts, if it's installed on the visitor's device. No font files are included.
+
+**Development**
+- Tests run on [GitHub Actions](https://github.com/features/actions) with [actions/checkout](https://github.com/actions/checkout) (MIT), [shivammathur/setup-php](https://github.com/shivammathur/setup-php) (MIT) and the official [MariaDB Docker image](https://hub.docker.com/_/mariadb).
+- Updates are fetched from GitHub releases through the [GitHub REST API](https://docs.github.com/en/rest).
