@@ -48,15 +48,4 @@ if (!$isLogo) {
     }
 }
 
-$path = config('upload_dir') . '/' . $file;
-$image = is_file($path) ? @getimagesize($path) : false;
-$types = [IMAGETYPE_JPEG => 'image/jpeg', IMAGETYPE_PNG => 'image/png', IMAGETYPE_WEBP => 'image/webp', IMAGETYPE_GIF => 'image/gif'];
-if ($image === false || !isset($types[$image[2]])) {
-    photo_not_found();
-}
-
-header('Content-Type: ' . $types[$image[2]]);
-header('Content-Length: ' . (string) filesize($path));
-header('X-Content-Type-Options: nosniff');
-header('Cache-Control: private, max-age=3600');
-readfile($path);
+serve_upload($file, 'private, max-age=3600');

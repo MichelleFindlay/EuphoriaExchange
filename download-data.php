@@ -16,8 +16,8 @@ if (!is_post()) {
 }
 verify_csrf();
 $password = is_string($_POST['current_password'] ?? null) ? $_POST['current_password'] : '';
-if (!password_verify($password, $user['password_hash'])) {
-    flash('error', 'That isn\'t your current password, so your data wasn\'t downloaded.');
+if (($problem = current_password_problem($user, $password)) !== '') {
+    flash('error', $problem . ' Your data wasn\'t downloaded.');
     redirect('account#download');
 }
 $uid = (int) $user['id'];

@@ -1,0 +1,70 @@
+# Runs on every push and pull request: PHP syntax check, regression tests, and the
+# smoke test (every page as a visitor, member, moderator and admin) against a
+# throwaway MariaDB database. See "Tests" in the README.
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest supported PHP (see bootstrap.php) and a current one.
+        php: ['8.1', '8.4']
+
+    services:
+      mariadb:
+        image: mariadb:11
+        env:
+          # Matches the defaults in tests/test-config.example.php. Only used by this
+          # throwaway CI database, so these aren't secrets.
+          MARIADB_DATABASE: euphoria_test
+          MARIADB_USER: euphoria_test
+          MARIADB_PASSWORD: euphoria_test
+          MARIADB_ROOT_PASSWORD: ci-root-not-secret
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: pdo_mysql, mbstring, gd, exif, zip, sodium
+          ini-values: error_reporting=E_ALL, display_errors=On
+          coverage: none
+
+      - name: Syntax check
+        run: |
+          failed=0
+          for f in *.php lib/*.php tests/*.php tools/*.php; do
+            php -l "$f" > /dev/null || failed=1
+          done
+          exit $failed
+
+      - name: Regression tests
+        run: php tests/regression.php
+
+      - name: Smoke test
+        run: |
+          cp tests/test-config.example.php tests/test-config.php
+          EUPHORIA_CONFIG=tests/test-config.php php tests/smoke.php
+
+      - name: Show error.log
+        if: failure()
+        run: test -f error.log && tail -n 200 error.log || echo "No error.log was written."

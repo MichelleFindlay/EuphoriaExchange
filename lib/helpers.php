@@ -53,6 +53,27 @@ function verify_csrf(): void
     }
 }
 
+/* ---------- JSON endpoints ---------- */
+
+/** Sends a JSON response and stops. */
+function json_response(array $data, int $status = 200): never
+{
+    http_response_code($status);
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    echo json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+    exit;
+}
+
+/** verify_csrf() for endpoints called by app.js: answers with a JSON error instead of a text page. */
+function verify_csrf_json(): void
+{
+    $sent = $_POST['csrf'] ?? '';
+    if (!is_string($sent) || !hash_equals(csrf_token(), $sent)) {
+        json_response(['error' => 'Your session expired. Please reload the page and try again.'], 400);
+    }
+}
+
 /* ---------- Flash messages ---------- */
 
 function flash(string $type, string $message): void
@@ -232,6 +253,45 @@ function require_moderator(): array
         exit('Only admins and moderators can see this page.');
     }
     return $user;
+}
+
+/**
+ * Checks a member's current password before a sensitive change. Wrong guesses count
+ * towards the same limits as logging in, so a stolen session can't be used to guess it.
+ * Returns '' when the password is right, otherwise a message to show.
+ */
+function current_password_problem(array $user, string $password): string
+{
+    $userId = (int) $user['id'];
+    if (too_many_login_attempts($userId)) {
+        return 'Too many wrong passwords. Please wait ' . (int) config('login_window_minutes') . ' minutes and try again.';
+    }
+    if ($password === '' || !password_verify($password, (string) $user['password_hash'])) {
+        record_failed_login($userId);
+        return 'That isn\'t your current password.';
+    }
+    return '';
+}
+
+/* ---------- Admin re-confirmation ("sudo mode") ---------- */
+
+const ADMIN_REAUTH_MINUTES = 15;
+
+/**
+ * True when this admin re-entered their password in the last few minutes. Changes that
+ * could hand over the whole site (email routing, new admins, backups, code updates)
+ * need this, so a hijacked admin session alone isn't enough.
+ */
+function admin_recently_confirmed(array $user): bool
+{
+    $at = $_SESSION['admin_reauth'] ?? null;
+    return is_array($at) && (int) ($at['uid'] ?? 0) === (int) $user['id']
+        && time() - (int) ($at['at'] ?? 0) <= ADMIN_REAUTH_MINUTES * 60;
+}
+
+function admin_mark_confirmed(array $user): void
+{
+    $_SESSION['admin_reauth'] = ['uid' => (int) $user['id'], 'at' => time()];
 }
 
 /**
@@ -723,4 +783,31 @@ function delete_photo(?string $name): void
     if ($name && preg_match('/^[a-f0-9]{32}\.(jpg|png|webp|gif)$/', $name)) {
         @unlink(config('upload_dir') . '/' . $name);
     }
+}
+
+/**
+ * Sends a stored photo to the browser and stops, or a 404 if it isn't a valid image.
+ * Callers decide who may see it first. The type is read from the file itself.
+ */
+function serve_upload(string $name, string $cacheControl): never
+{
+    $path = config('upload_dir') . '/' . $name;
+    $image = preg_match('/^[a-f0-9]{32}\.(jpg|png|webp|gif)$/', $name) && is_file($path) ? @getimagesize($path) : false;
+    $types = [IMAGETYPE_JPEG => 'image/jpeg', IMAGETYPE_PNG => 'image/png', IMAGETYPE_WEBP => 'image/webp', IMAGETYPE_GIF => 'image/gif'];
+    if ($image === false || !isset($types[$image[2]])) {
+        http_response_code(404);
+        exit;
+    }
+    header('Content-Type: ' . $types[$image[2]]);
+    header('Content-Length: ' . (string) filesize($path));
+    header('Cache-Control: ' . $cacheControl);
+    readfile($path);
+    exit;
+}
+
+/** "m***@example.org": enough to tell addresses apart in error.log without storing them. */
+function mask_email(string $email): string
+{
+    $at = strrpos($email, '@');
+    return $at === false ? '***' : mb_substr($email, 0, 1) . '***' . substr($email, $at);
 }

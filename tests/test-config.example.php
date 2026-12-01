@@ -19,7 +19,6 @@ return [
     'db_pass' => 'euphoria_test',
 
     'upload_dir' => sys_get_temp_dir() . '/euphoria-test-uploads',
-    'upload_url' => 'uploads',
     'max_upload_bytes' => 5 * 1024 * 1024,
     'max_photos' => 6,
     'setup_key' => 'smoke-test-setup-key-not-secret',

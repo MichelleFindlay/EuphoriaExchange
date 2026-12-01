@@ -15,6 +15,10 @@ require __DIR__ . '/../lib/size_lib.php';
 require __DIR__ . '/../lib/push_lib.php';
 require __DIR__ . '/../lib/notification_lib.php';
 require __DIR__ . '/../lib/image_meta_lib.php';
+require __DIR__ . '/../lib/twofa_lib.php';
+require __DIR__ . '/../lib/mail_lib.php';
+require __DIR__ . '/../lib/webauthn_lib.php';
+require __DIR__ . '/../lib/updates_lib.php';
 
 $checks = 0;
 $assert = static function (bool $condition, string $message) use (&$checks): void {
@@ -138,5 +142,49 @@ $assert($cleanWebp !== null && str_contains($cleanWebp, 'ANIM') && str_contains(
 $assert(!str_contains((string) $cleanWebp, 'GPS42') && !str_contains((string) $cleanWebp, 'secret!!'), 'WebP stripping removes EXIF and XMP');
 $assert(unpack('V', substr((string) $cleanWebp, 4, 4))[1] === strlen((string) $cleanWebp) - 8, 'WebP stripping rewrites the RIFF size');
 $assert((ord(((string) $cleanWebp)[20]) & 0x0C) === 0 && (ord(((string) $cleanWebp)[20]) & 0x02) === 0x02, 'WebP stripping clears the EXIF/XMP flags but keeps the animation flag');
+
+/* Trusted proxy ranges (sign-in limits behind a CDN). */
+$assert(ip_in_ranges('173.245.48.10', ['173.245.48.0/20']), 'IPv4 CIDR ranges match addresses inside them');
+$assert(!ip_in_ranges('173.245.64.1', ['173.245.48.0/20']), 'IPv4 CIDR ranges reject addresses outside them');
+$assert(ip_in_ranges('127.0.0.1', ['127.0.0.1']) && !ip_in_ranges('127.0.0.2', ['127.0.0.1']), 'single addresses match exactly');
+$assert(ip_in_ranges('2400:cb00::1', ['2400:cb00::/32']) && !ip_in_ranges('2400:cb01::1', ['2400:cb00::/32']), 'IPv6 CIDR ranges match by prefix');
+$assert(!ip_in_ranges('127.0.0.1', ['::1/128']) && !ip_in_ranges('not-an-ip', ['0.0.0.0/0']), 'mismatched families and junk never match');
+
+/* Canonical site address. */
+$assert(site_url_base('https://exchange.example.org', null) === 'https://exchange.example.org/', 'a plain site address is accepted');
+$assert(site_url_base('https://exchange.example.org/?a=1', 'https://fallback.example.org') === 'https://fallback.example.org/', 'a site address with a query string is rejected');
+$assert(site_url_base('https://user@exchange.example.org', null) === 'https://localhost/', 'a site address with credentials is rejected');
+$assert(site_url_base('javascript:alert(1)', null) === 'https://localhost/', 'non-web site addresses are rejected');
+
+$assert(mask_email('member@example.org') === 'm***@example.org', 'logged email addresses are masked');
+
+/* Passkey data: deeply nested CBOR is refused instead of exhausting the stack. */
+try {
+    cbor_decode(str_repeat("\x81", 100) . "\x00");
+    $assert(false, 'deeply nested CBOR is refused');
+} catch (RuntimeException) {
+    $assert(true, 'deeply nested CBOR is refused');
+}
+$assert(cbor_decode("\xA1\x01\x82\x02\x03")[0] === [1 => [2, 3]], 'ordinary CBOR still decodes');
+
+/* Release manifests (updater). */
+$hash = str_repeat('a', 64);
+$assert(app_update_parse_manifest(json_encode(['version' => 'v1.2.0', 'files' => ['admin.php' => $hash, 'lib/db.php' => $hash]])) !== null, 'a well-formed release manifest is accepted');
+$assert(app_update_parse_manifest(json_encode(['version' => 'v1.2.0', 'files' => ['../config.php' => $hash]])) === null, 'manifests with path traversal are rejected');
+$assert(app_update_parse_manifest(json_encode(['version' => 'v1.2.0', 'files' => ['/etc/passwd' => $hash]])) === null, 'manifests with absolute paths are rejected');
+$assert(app_update_parse_manifest(json_encode(['version' => 'latest', 'files' => ['admin.php' => $hash]])) === null, 'manifests need a version tag');
+$assert(app_update_parse_manifest(json_encode(['version' => 'v1.2.0', 'files' => ['admin.php' => 'nothex']])) === null, 'manifests need SHA-256 hashes');
+$old = ['version' => 'v1.1.0', 'files' => ['admin.php' => $hash, 'old-page.php' => $hash, 'uploads/.htaccess' => $hash]];
+$new = ['version' => 'v1.2.0', 'files' => ['admin.php' => $hash]];
+$assert(app_update_obsolete_files($old, $new) === ['old-page.php'], 'files dropped from a release are removed, but uploads are kept');
+$assert(app_update_obsolete_files(null, $new) === [] && app_update_obsolete_files($old, null) === [], 'nothing is removed without both manifests');
+if (function_exists('sodium_crypto_sign_keypair')) {
+    $keypair = sodium_crypto_sign_keypair();
+    $publicKey = base64_encode(sodium_crypto_sign_publickey($keypair));
+    $signature = base64_encode(sodium_crypto_sign_detached('manifest', sodium_crypto_sign_secretkey($keypair)));
+    $assert(app_update_signature_valid('manifest', $signature, $publicKey), 'a correctly signed manifest verifies');
+    $assert(!app_update_signature_valid('manifest!', $signature, $publicKey), 'a changed manifest fails verification');
+    $assert(!app_update_signature_valid('manifest', 'not base64!', $publicKey), 'a malformed signature fails verification');
+}
 
 fwrite(STDOUT, "Passed {$checks} regression checks.\n");

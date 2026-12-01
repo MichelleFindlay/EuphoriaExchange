@@ -66,7 +66,7 @@ Most of the protection depends on the site being set up as the README describes.
 
 - **Use HTTPS.** Session cookies, passkeys and push notifications depend on it.
 - **Keep `debug` off** in `config.php` on a live site. It shows error details on the page.
-- **Upload the hidden `.htaccess` files.** They keep `config.php`, `lib/`, `database/`, `tests/`, `uploads/` and `error.log` away from the web. On nginx, add the equivalent rules yourself (listed in the README).
+- **Upload the hidden `.htaccess` files.** They keep `config.php`, `lib/`, `database/`, `tests/`, `tools/`, `uploads/` and `error.log` away from the web. On nginx, add the equivalent rules yourself (listed in the README).
 - **Use a long random `setup_key`**, and clear it once your admin account exists.
 - **Keep the cron address secret.** If it leaks, make a new one in *Admin → Settings → Background tasks*.
 - **Install updates promptly.** Security fixes only go into new releases.

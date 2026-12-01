@@ -2,13 +2,19 @@
 declare(strict_types=1);
 require __DIR__ . '/bootstrap.php';
 
-require_admin();
+$admin = require_admin();
 if (!is_post()) {
     http_response_code(405);
     header('Allow: POST');
     exit('Use the backup button in Admin Settings.');
 }
 verify_csrf();
+// The backup holds every member's private data, so it needs the password again (see admin.php).
+if (!admin_recently_confirmed($admin)) {
+    flash('error', 'Downloading a backup needs your password again. Confirm it below, then try again.');
+    redirect('admin?tab=settings#admin-reauth');
+}
+record_admin_action((int) $admin['id'], 'download_backup', 'database', null, 'Database backup');
 $pdo = db();
 $quoteIdentifier = static fn (string $identifier): string => '`' . str_replace('`', '``', $identifier) . '`';
 $tables = array_map(
@@ -53,7 +59,6 @@ if (!$pdo->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, false)) {
 header('Content-Type: application/sql; charset=utf-8');
 header('Content-Disposition: attachment; filename="euphoria-exchange-backup-' . gmdate('Y-m-d-His') . '.sql"');
 header('Cache-Control: no-store, private');
-header('X-Content-Type-Options: nosniff');
 echo "-- Euphoria Exchange database backup\n";
 echo "-- Restore into a newly created empty database. This file contains private account and message data.\n";
 echo "SET NAMES utf8mb4;\nSET FOREIGN_KEY_CHECKS=0;\n\n";

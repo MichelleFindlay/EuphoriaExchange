@@ -79,7 +79,8 @@ function site_url_base(?string $savedBase, ?string $configuredBase): string
         $base = trim((string) $base);
         $parts = $base !== '' ? parse_url($base) : false;
         if ($parts !== false && in_array(strtolower((string) ($parts['scheme'] ?? '')), ['http', 'https'], true)
-            && !empty($parts['host']) && !isset($parts['user'], $parts['pass'], $parts['query'], $parts['fragment'])) {
+            && !empty($parts['host'])
+            && !isset($parts['user']) && !isset($parts['pass']) && !isset($parts['query']) && !isset($parts['fragment'])) {
             return rtrim($base, '/') . '/';
         }
     }
@@ -127,7 +128,7 @@ function deliver_email_now(string $to, string $subject, string $body): bool
         smtp_send($cfg, $to, $subject, $body);
         return true;
     } catch (Throwable $ex) {
-        error_log('Euphoria Exchange: email to ' . $to . ' failed: ' . $ex->getMessage());
+        error_log('Euphoria Exchange: email to ' . mask_email($to) . ' failed: ' . $ex->getMessage());
         return false;
     }
 }
@@ -387,6 +388,12 @@ function use_magic_link_token(string $token): ?array
     }
 }
 
+/** Cancels any password-reset and sign-in links already emailed to this member. */
+function delete_sign_in_tokens(int $userId): void
+{
+    db()->prepare("DELETE FROM email_tokens WHERE user_id = ? AND purpose IN ('reset', 'magic')")->execute([$userId]);
+}
+
 /** Creates and emails a one-time password reset link. */
 function send_password_reset_email(array $user): bool
 {
@@ -472,8 +479,7 @@ function use_password_reset_token(string $token, string $newPassword): ?array
         // A reset also signs out every existing session.
         $pdo->prepare('UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?')
             ->execute([$passwordHash, $user['id']]);
-        $pdo->prepare("DELETE FROM email_tokens WHERE user_id = ? AND purpose IN ('reset', 'magic')")
-            ->execute([$user['id']]);
+        delete_sign_in_tokens((int) $user['id']);
         unset($user['token_id']);
         $pdo->commit();
         return $user;
@@ -518,7 +524,7 @@ function send_message_notification(array $recipient, array $sender, array $listi
     return send_email($recipient['email'], "You have a new message on {$site}",
         "Hi {$recipient['display_name']},\n\n"
         . "{$sender['display_name']} sent you a message about \"{$listing['title']}\" on {$site}.\n\n"
-        . "Sign in to read and reply:\n{$link}\n\n{$site}\n");
+        . "Sign in to read and reply:\n" . site_url($link) . "\n\n{$site}\n");
 }
 
 /** Confirms a new listing is live, or clearly says when it is waiting for admin review. */

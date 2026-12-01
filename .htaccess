@@ -37,8 +37,8 @@ DirectoryIndex index.php
 <IfModule mod_rewrite.c>
     RewriteEngine On
 
-    # Shared application code, database files and tests are never public routes.
-    RewriteRule ^(lib|database|tests)(/|$) - [F,L]
+    # Shared application code, database files, tests and release tools are never public routes.
+    RewriteRule ^(lib|database|tests|tools)(/|$) - [F,L]
 
     # Old links to index.php -> the site's folder.
     RewriteCond %{REQUEST_METHOD} =GET

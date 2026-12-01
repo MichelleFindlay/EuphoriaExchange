@@ -25,12 +25,7 @@ if (is_post()) {
     if ($valid && !$errors) {
         $user = use_password_reset_token($token, $password);
         if ($user !== null) {
-            if (mail_enabled()) {
-                $site = site_name();
-                send_email($user['email'], "Your {$site} password was changed",
-                    "Hi {$user['display_name']},\n\nThe password for your {$site} account was just changed.\n\n"
-                    . "If this wasn't you, please contact the site admins straight away.\n\n{$site}\n");
-            }
+            security_email($user, 'The password for your account was just changed using a reset link.');
             flash('success', 'Your password has been reset. You can now sign in with your new password.');
             redirect('login');
         }

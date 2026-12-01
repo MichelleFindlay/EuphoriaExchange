@@ -135,8 +135,14 @@ switch ($action) {
             flash('error', 'This item is no longer available, so the offer can\'t be accepted.');
             break;
         }
-        $pdo->prepare("UPDATE listing_offers SET status = 'accepted', responded_at = UTC_TIMESTAMP() WHERE id = ? AND status = 'pending'")
-            ->execute([$offerId]);
+        $acceptStmt = $pdo->prepare("UPDATE listing_offers SET status = 'accepted', responded_at = UTC_TIMESTAMP() WHERE id = ? AND status = 'pending'");
+        $acceptStmt->execute([$offerId]);
+        if ($acceptStmt->rowCount() !== 1) {
+            // Withdrawn or answered in the moment since this page loaded: don't reserve the item.
+            $pdo->rollBack();
+            flash('error', 'That offer has already been answered or withdrawn.');
+            break;
+        }
         $pdo->prepare('UPDATE listings SET reserved = 1, updated_at = UTC_TIMESTAMP() WHERE id = ?')->execute([$listingId]);
         $stmt = $pdo->prepare("SELECT * FROM listing_offers WHERE listing_id = ? AND status = 'pending' AND buyer_id <> ?");
         $stmt->execute([$listingId, $buyerId]);

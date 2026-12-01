@@ -20,6 +20,13 @@ const ADMIN_TABS = [
     'settings' => 'Settings',
 ];
 $moderatorTabs = ['review' => ADMIN_TABS['review'], 'reports' => ADMIN_TABS['reports']];
+/*
+ * Changes that could hand someone else the site (where sign-in emails go, new admins,
+ * turning off someone's 2FA, deleting accounts, installing code) need the admin's
+ * password again within the last ADMIN_REAUTH_MINUTES. Backups check this too.
+ */
+const ADMIN_REAUTH_ACTIONS = ['save_email', 'make_admin', 'reset_2fa', 'delete', 'updates_install', 'updates_auto_save'];
+const ADMIN_REAUTH_TABS = ['users', 'email', 'updates', 'settings'];
 $visibleTabs = $isSiteAdmin ? ADMIN_TABS : $moderatorTabs;
 $requestedTab = input($_GET, 'tab', 20);
 if (!$isSiteAdmin && isset(ADMIN_TABS[$requestedTab]) && !isset($moderatorTabs[$requestedTab])) {
@@ -45,6 +52,21 @@ if (is_post()) {
     $back = 'admin?tab=' . $tab . ($q !== '' ? '&q=' . urlencode($q) : '');
     $postId = (int) ($_POST['id'] ?? 0);
 
+    if ($action === 'reauth') {
+        $problem = current_password_problem($admin, is_string($_POST['current_password'] ?? null) ? $_POST['current_password'] : '');
+        if ($problem === '') {
+            admin_mark_confirmed($admin);
+            flash('success', 'Password confirmed. You can make sensitive changes for the next ' . ADMIN_REAUTH_MINUTES . ' minutes.');
+        } else {
+            flash('error', $problem);
+        }
+        redirect($back);
+    }
+    if (in_array($action, ADMIN_REAUTH_ACTIONS, true) && !admin_recently_confirmed($admin)) {
+        flash('error', 'That change needs your password again. Confirm it below, then try again.');
+        redirect($back . '#admin-reauth');
+    }
+
     switch ($action) {
         /* --- Background tasks (cron) --- */
         case 'cron_run_now':
@@ -64,11 +86,13 @@ if (is_post()) {
 
         case 'cron_new_key':
             set_setting('cron_key', bin2hex(random_bytes(24)));
+            record_admin_action($adminId, 'new_cron_key', 'setting', null, 'Cron secret');
             flash('success', 'New cron secret made. Update the web address in your cron job, or the old one will stop working.');
             redirect('admin?tab=settings#cron');
 
         case 'updates_auto_save':
             set_setting('auto_updates', !empty($_POST['auto_updates']) ? '1' : '0');
+            record_admin_action($adminId, !empty($_POST['auto_updates']) ? 'auto_updates_on' : 'auto_updates_off', 'setting', null, 'Automatic updates');
             flash('success', !empty($_POST['auto_updates'])
                 ? 'Automatic updates enabled. They run when cron is configured.'
                 : 'Automatic updates disabled.');
@@ -92,6 +116,9 @@ if (is_post()) {
         case 'updates_install':
             try {
                 $version = app_update_install_latest();
+                if ($version !== null) {
+                    record_admin_action($adminId, 'install_update', 'release', null, $version);
+                }
                 flash($version === null ? 'info' : 'success', $version === null
                     ? 'No newer stable release is available.'
                     : 'Updated successfully to ' . $version . '.');
@@ -169,6 +196,7 @@ if (is_post()) {
             } else {
                 set_setting('exit_url', $exit);
             }
+            record_admin_action($adminId, 'save_settings', 'setting', null, 'Site settings');
             flash('success', $hasEnabledSubcategory ? 'Settings saved.' : 'Other settings saved.');
             redirect($back);
 
@@ -236,6 +264,10 @@ if (is_post()) {
                 redirect('admin?tab=review');
             }
             $ownerId = (int) $listing['user_id'];
+            if ($ownerId === $adminId && !$isSiteAdmin) {
+                flash('error', 'Your own listings need reviewing by another moderator or an admin.');
+                redirect('admin?tab=review');
+            }
             if ($action === 'approve') {
                 db()->prepare("UPDATE listings SET status = 'active', review_note = '', created_at = CURRENT_TIMESTAMP,
                     updated_at = CURRENT_TIMESTAMP, availability_confirmed_at = UTC_TIMESTAMP(), availability_reminder_at = NULL WHERE id = ?")
@@ -346,6 +378,8 @@ if (is_post()) {
             foreach (array_keys(EMAIL_NOTIFICATION_TYPES) as $type) {
                 set_setting('email_notify_' . $type, !empty($_POST['email_notify_' . $type]) ? '1' : '0');
             }
+            record_admin_action($adminId, 'save_email_settings', 'setting', null, 'Email settings',
+                'Server: ' . ($host !== '' ? $host : 'none') . '; site address: ' . ($siteUrl !== '' ? $siteUrl : 'not set'));
             flash('success', 'Email settings saved.' . (!empty($_POST['smtp_enabled']) && !mail_enabled()
                 ? ' Email is switched on, but it needs at least a server and a "from" address to send anything.' : ''));
             redirect('admin?tab=email');
@@ -448,6 +482,7 @@ if (is_post()) {
             $stmt->execute([(int) ($_POST['user_id'] ?? 0)]);
             if ($member = $stmt->fetch()) {
                 reset_two_factor((int) $member['id']);
+                record_admin_action($adminId, 'reset_2fa', 'member', (int) $member['id'], $member['username']);
                 bump_session_version((int) $member['id']); // sign them out everywhere
                 security_email($member, 'An admin turned off two-factor sign-in on your account (authenticator app, passkeys and recovery codes), usually because you were locked out. You can set it up again from your Account page.');
                 flash('success', 'Two-factor sign-in is off for ' . $member['username'] . '. They can log in with just their password and set it up again.');
@@ -461,6 +496,7 @@ if (is_post()) {
             if ($member = $stmt->fetch()) {
                 if ($action === 'mark_verified') {
                     db()->prepare('UPDATE users SET email_verified_at = UTC_TIMESTAMP() WHERE id = ?')->execute([$member['id']]);
+                    record_admin_action($adminId, 'mark_verified', 'member', (int) $member['id'], $member['username']);
                     flash('success', $member['username'] . '\'s email is marked as confirmed.');
                 } elseif (send_verification_email($member)) {
                     flash('success', 'A new confirmation email was sent to ' . $member['email'] . '.');
@@ -639,6 +675,17 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
     <?php endforeach; ?>
 </nav>
 
+<?php if ($isSiteAdmin && in_array($tab, ADMIN_REAUTH_TABS, true) && !admin_recently_confirmed($admin)): ?>
+    <form method="post" class="admin-panel inline-confirm" id="admin-reauth">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="reauth">
+        <p>Some changes on this page (email settings, making admins, turning off two-factor sign-in, deleting members, updates and backups) need your password again. It stays confirmed for <?= ADMIN_REAUTH_MINUTES ?> minutes.</p>
+        <label class="sr-only" for="admin-reauth-password">Your password</label>
+        <input id="admin-reauth-password" name="current_password" type="password" autocomplete="current-password" placeholder="Your password" required>
+        <button type="submit" class="button small">Confirm password</button>
+    </form>
+<?php endif; ?>
+
 <?php if ($tab === 'review'): ?>
     <?php if ($isSiteAdmin && ($pendingMembers || member_approval_on())): ?>
         <h2>New members</h2>
@@ -769,7 +816,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
 
 <?php elseif ($tab === 'activity'): ?>
     <h2>Moderation history</h2>
-    <p class="hint">Recent moderation decisions are recorded here. Entries are retained if their target account or listing is later deleted.</p>
+    <p class="hint">Recent moderation decisions and security-related admin changes are recorded here. Entries are retained if their target account or listing is later deleted.</p>
     <?php if (!$activity): ?><div class="empty"><p>No moderation actions have been recorded yet.</p></div><?php else: ?>
         <div class="table-wrap">
             <table class="list-table">
@@ -791,6 +838,15 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                         'ban_member' => 'Suspended member',
                         'unban_member' => 'Unsuspended member',
                         'delete_member' => 'Deleted member',
+                        'reset_2fa' => 'Turned off two-factor sign-in',
+                        'mark_verified' => 'Marked email confirmed',
+                        'save_settings' => 'Changed site settings',
+                        'save_email_settings' => 'Changed email settings',
+                        'new_cron_key' => 'Made a new cron secret',
+                        'auto_updates_on' => 'Turned on automatic updates',
+                        'auto_updates_off' => 'Turned off automatic updates',
+                        'install_update' => 'Installed update',
+                        'download_backup' => 'Downloaded database backup',
                         default => ucfirst(str_replace('_', ' ', $entry['action'])),
                     };
                     ?>
@@ -798,7 +854,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                         <td><?= e(nice_date($entry['created_at'])) ?></td>
                         <td><?= e($entry['admin_username'] ?? 'Deleted admin') ?></td>
                         <td><?= e($actionLabel) ?></td>
-                        <td><?= e($entry['target_label']) ?> <span class="meta">(<?= e($entry['target_type']) ?> #<?= (int) $entry['target_id'] ?>)</span></td>
+                        <td><?= e($entry['target_label']) ?> <span class="meta">(<?= e($entry['target_type']) ?><?= $entry['target_id'] !== null ? ' #' . (int) $entry['target_id'] : '' ?>)</span></td>
                         <td><?= e($entry['note']) ?></td>
                     </tr>
                 <?php endforeach; ?>
@@ -968,6 +1024,14 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
         <p class="hint">Updates are downloaded from the latest stable release published by
             <a href="https://github.com/<?= e(APP_UPDATE_REPOSITORY) ?>" target="_blank" rel="noopener noreferrer"><?= e(APP_UPDATE_REPOSITORY) ?></a>.
             The updater preserves <code>config.php</code>, uploaded files and <code>error.log</code>. Database schema changes run automatically when the updated site next starts.</p>
+        <?php if (APP_UPDATE_PUBLIC_KEY !== ''): ?>
+            <p class="hint">Releases are signature-checked: only releases signed with the project's key install.</p>
+        <?php else: ?>
+            <p class="hint">This version doesn't check release signatures yet, so updates trust the GitHub account above.</p>
+        <?php endif; ?>
+        <?php if (APP_UPDATE_PUBLIC_KEY !== '' && !function_exists('sodium_crypto_sign_verify_detached')): ?>
+            <p class="flash flash-info">Your server needs the PHP sodium extension to check release signatures, so updates can't be installed.</p>
+        <?php endif; ?>
         <?php if (!class_exists(ZipArchive::class)): ?>
             <p class="flash flash-info">Your server needs the PHP ZIP extension to install releases.</p>
         <?php endif; ?>

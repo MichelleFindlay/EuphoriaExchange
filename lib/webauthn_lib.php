@@ -15,6 +15,7 @@ declare(strict_types=1);
 const PASSKEY_ALG_ES256 = -7;
 const PASSKEY_ALG_RS256 = -257;
 const PASSKEY_CHALLENGE_SECONDS = 300;
+const CBOR_MAX_DEPTH = 16; // real passkey data nests 3 levels deep; this stops crafted input exhausting the stack
 
 function b64url_encode(string $bin): string
 {
@@ -53,8 +54,11 @@ function passkeys_available(): bool
 /* ---------- CBOR (the binary format passkeys use) ---------- */
 
 /** Decodes one CBOR item at $offset. Returns [value, newOffset]. Maps become PHP arrays. */
-function cbor_decode(string $b, int $offset = 0): array
+function cbor_decode(string $b, int $offset = 0, int $depth = 0): array
 {
+    if ($depth > CBOR_MAX_DEPTH) {
+        throw new RuntimeException('CBOR: nested too deeply');
+    }
     $len = strlen($b);
     if ($offset >= $len) {
         throw new RuntimeException('CBOR: unexpected end of data');
@@ -95,15 +99,15 @@ function cbor_decode(string $b, int $offset = 0): array
         case 4:
             $arr = [];
             for ($i = 0; $i < $n; $i++) {
-                [$v, $offset] = cbor_decode($b, $offset);
+                [$v, $offset] = cbor_decode($b, $offset, $depth + 1);
                 $arr[] = $v;
             }
             return [$arr, $offset];
         case 5:
             $map = [];
             for ($i = 0; $i < $n; $i++) {
-                [$k, $offset] = cbor_decode($b, $offset);
-                [$v, $offset] = cbor_decode($b, $offset);
+                [$k, $offset] = cbor_decode($b, $offset, $depth + 1);
+                [$v, $offset] = cbor_decode($b, $offset, $depth + 1);
                 if (!is_int($k) && !is_string($k)) {
                     throw new RuntimeException('CBOR: unsupported map key');
                 }

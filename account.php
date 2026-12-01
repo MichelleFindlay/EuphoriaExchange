@@ -45,7 +45,8 @@ if (is_post()) {
     verify_csrf();
     $action = input($_POST, 'action', 20);
     $password = is_string($_POST['current_password'] ?? null) ? $_POST['current_password'] : '';
-    $passwordOk = fn (): bool => password_verify($password, $user['password_hash']);
+    // Wrong guesses count towards the sign-in limits (see current_password_problem()).
+    $passwordProblem = fn (): string => current_password_problem($user, $password);
 
     switch ($action) {
         case 'profile':
@@ -113,14 +114,18 @@ if (is_post()) {
                     $errors['email']['email'] = 'Another account already uses that email address.';
                 }
             }
-            if (!$passwordOk()) {
-                $errors['email']['current_password'] = 'That isn\'t your current password.';
+            if (($problem = $passwordProblem()) !== '') {
+                $errors['email']['current_password'] = $problem;
             }
             if (!$errors['email']) {
                 // A new address needs confirming again when email is set up.
                 $verifyAgain = mail_enabled() && !is_admin($user);
                 db()->prepare('UPDATE users SET email = ?, email_verified_at = ' . ($verifyAgain ? 'NULL' : 'COALESCE(email_verified_at, UTC_TIMESTAMP())') . ' WHERE id = ?')
                     ->execute([$newEmail, $uid]);
+                // Links already sent to the old address stop working.
+                delete_sign_in_tokens($uid);
+                // Tell the old address, in case this wasn't them.
+                security_email($user, 'The email address on your account was changed to ' . $newEmail . '. Emails now go to the new address.');
                 if ($verifyAgain) {
                     send_verification_email(['email' => $newEmail] + $user);
                     flash('success', 'Your email address is changed. We\'ve sent a confirmation link to ' . $newEmail . '.');
@@ -140,19 +145,18 @@ if (is_post()) {
             redirect('account#discreet');
 
         case 'email_preferences':
-            foreach (array_keys(EMAIL_NOTIFICATION_TYPES) as $type) {
-                $key = 'email_notify_' . $type;
-                db()->prepare("UPDATE users SET {$key} = ? WHERE id = ?")
-                    ->execute([!empty($_POST[$key]) ? 1 : 0, $uid]);
-            }
+            // Column names come from the fixed EMAIL_NOTIFICATION_TYPES list, never from the form.
+            $keys = array_map(static fn (string $type): string => 'email_notify_' . $type, array_keys(EMAIL_NOTIFICATION_TYPES));
+            db()->prepare('UPDATE users SET ' . implode(' = ?, ', $keys) . ' = ? WHERE id = ?')
+                ->execute([...array_map(static fn (string $key): int => !empty($_POST[$key]) ? 1 : 0, $keys), $uid]);
             flash('success', 'Email preferences saved.');
             redirect('account#email-notifications');
 
         case 'password':
             $new = is_string($_POST['new_password'] ?? null) ? $_POST['new_password'] : '';
             $confirm = is_string($_POST['new_password_confirm'] ?? null) ? $_POST['new_password_confirm'] : '';
-            if (!$passwordOk()) {
-                $errors['password']['current_password'] = 'That isn\'t your current password.';
+            if (($problem = $passwordProblem()) !== '') {
+                $errors['password']['current_password'] = $problem;
             }
             if (strlen($new) < 10) {
                 $errors['password']['new_password'] = 'Use at least 10 characters for your new password.';
@@ -167,12 +171,9 @@ if (is_post()) {
                 session_regenerate_id(true);
                 // Sign out every other device; this one stays signed in.
                 $_SESSION['session_version'] = bump_session_version($uid);
-                if (mail_enabled()) {
-                    $site = site_name();
-                    send_email($user['email'], "Your {$site} password was changed",
-                        "Hi {$user['display_name']},\n\nThe password for your {$site} account was just changed.\n\n"
-                        . "If this wasn't you, please contact the site admins straight away.\n\n{$site}\n");
-                }
+                // Reset and sign-in links already emailed stop working too.
+                delete_sign_in_tokens($uid);
+                security_email($user, 'The password for your account was just changed.');
                 flash('success', 'Your password is changed, and you\'ve been signed out on other devices.');
                 redirect('account');
             }
@@ -182,8 +183,8 @@ if (is_post()) {
         case 'remove_totp':
         case 'remove_passkey':
         case 'new_codes':
-            if (!$passwordOk()) {
-                $errors['twofa']['current_password'] = 'That isn\'t your current password.';
+            if (($problem = $passwordProblem()) !== '') {
+                $errors['twofa']['current_password'] = $problem;
                 $errors['twofa']['for'] = $action . ($action === 'remove_passkey' ? (int) ($_POST['passkey_id'] ?? 0) : '');
                 break;
             }
@@ -219,8 +220,8 @@ if (is_post()) {
             } elseif (strcasecmp(input($_POST, 'confirm_username', 30), $user['username']) !== 0) {
                 $errors['delete']['confirm_username'] = 'Type your username exactly to confirm.';
             }
-            if (!$passwordOk()) {
-                $errors['delete']['current_password'] = 'That isn\'t your current password.';
+            if (($problem = $passwordProblem()) !== '') {
+                $errors['delete']['current_password'] = $problem;
             }
             if (!$errors['delete']) {
                 delete_account($uid);
@@ -474,8 +475,10 @@ render_header('Your account');
         <?php if (passkeys_available()): ?>
             <div class="passkey-add" id="passkey-add" data-csrf="<?= e(csrf_token()) ?>" hidden>
                 <label for="passkey-name">Name this passkey <span class="hint">so you can tell them apart, e.g. "My phone"</span></label>
+                <input id="passkey-name" maxlength="60" placeholder="My phone">
                 <div class="code-form">
-                    <input id="passkey-name" maxlength="60" placeholder="My phone">
+                    <label class="sr-only" for="passkey-password">Current password</label>
+                    <input id="passkey-password" type="password" autocomplete="current-password" placeholder="Current password" required>
                     <button type="button" class="button small" id="passkey-add-go"><?= passkey_icon() ?> Add a passkey</button>
                 </div>
                 <p class="field-error" id="passkey-add-error" role="alert" hidden></p>

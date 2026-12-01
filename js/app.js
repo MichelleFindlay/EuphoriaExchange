@@ -549,11 +549,21 @@
       var addBtn = document.getElementById('passkey-add-go');
       var addErr = document.getElementById('passkey-add-error');
       var nameInput = document.getElementById('passkey-name');
+      var passwordInput = document.getElementById('passkey-password');
       addBox.hidden = false;
       addBtn.addEventListener('click', function () {
         addErr.hidden = true;
+        if (passwordInput && passwordInput.value === '') {
+          addErr.textContent = 'Enter your current password to add a passkey.';
+          addErr.hidden = false;
+          passwordInput.focus();
+          return;
+        }
         addBtn.disabled = true;
-        passkeyApi('register-options', addCsrf).then(function (opts) {
+        passkeyApi('register-options', addCsrf, {
+          current_password: passwordInput ? passwordInput.value : ''
+        }).then(function (opts) {
+          if (passwordInput) passwordInput.value = '';
           opts.challenge = b64urlToBuf(opts.challenge);
           opts.user.id = b64urlToBuf(opts.user.id);
           credIds(opts.excludeCredentials);

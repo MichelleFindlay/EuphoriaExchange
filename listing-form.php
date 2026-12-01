@@ -92,30 +92,30 @@ if (is_post()) {
             } elseif (!$review && in_array($status, ['pending', 'rejected', 'stale'], true)) {
                 $status = 'active';
             }
-            $photo = $existing['photo']; // updated by save_listing_photos() below
-            $stmt = db()->prepare(
-                'UPDATE listings SET category = ?, subcategory = ?, title = ?, description = ?, kind = ?,
-                    price_pence = ?, swap_for = ?, item_condition = ?, washed = ?, size = ?, details = ?, area = ?, show_area = ?,
-                    charity_id = ?, charity_percent = ?, charity_name = ?, photo = ?, status = ?,
-                    review_note = ?, updated_at = CURRENT_TIMESTAMP,
+            $row = $data + [
+                'photo' => $existing['photo'], // updated by save_listing_photos() below
+                'status' => $status,
+                // A listing sent back for review starts with a clean slate.
+                'review_note' => $status === 'pending' ? '' : $existing['review_note'],
+            ];
+            // Column names are the fixed keys built in code (validate_listing() and above), never form input.
+            $set = implode(', ', array_map(static fn (string $column): string => $column . ' = ?', array_keys($row)));
+            db()->prepare(
+                "UPDATE listings SET {$set}, updated_at = CURRENT_TIMESTAMP,
                     availability_confirmed_at = UTC_TIMESTAMP(), availability_reminder_at = NULL
-                 WHERE id = ? AND user_id = ?'
-            );
-            // A listing sent back for review starts with a clean slate.
-            $reviewNote = $status === 'pending' ? '' : $existing['review_note'];
-            $stmt->execute([...array_values($data), $photo, $status, $reviewNote, $existing['id'], $user['id']]);
+                 WHERE id = ? AND user_id = ?"
+            )->execute([...array_values($row), $existing['id'], $user['id']]);
             $listingId = (int) $existing['id'];
             $notificationStatus = $status === 'pending' ? 'pending' : null;
             flash('success', $status === 'pending'
                 ? 'Changes saved. An admin will review your listing before it goes live again.'
                 : 'Listing updated.');
         } else {
-            $stmt = db()->prepare(
-                'INSERT INTO listings (category, subcategory, title, description, kind, price_pence, swap_for,
-                    item_condition, washed, size, details, area, show_area, charity_id, charity_percent, charity_name, photo, user_id, status)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-            );
-            $stmt->execute([...array_values($data), null, $user['id'], $review ? 'pending' : 'active']);
+            $row = $data + ['photo' => null, 'user_id' => $user['id'], 'status' => $review ? 'pending' : 'active'];
+            db()->prepare(
+                'INSERT INTO listings (' . implode(', ', array_keys($row)) . ')
+                 VALUES (' . implode(', ', array_fill(0, count($row), '?')) . ')'
+            )->execute(array_values($row));
             $listingId = (int) db()->lastInsertId();
             $notificationStatus = $review ? 'pending' : 'active';
             flash('success', $review

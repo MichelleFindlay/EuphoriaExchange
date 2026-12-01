@@ -35,7 +35,6 @@ return [
 
     // Where listing photos are stored (created automatically).
     'upload_dir' => __DIR__ . '/uploads',
-    'upload_url' => 'uploads',
     'max_upload_bytes' => 5 * 1024 * 1024,
     // Most photos allowed on one listing.
     'max_photos' => 6,
@@ -55,4 +54,10 @@ return [
     // Login throttling: max failed attempts per IP within the window.
     'login_max_attempts' => 10,
     'login_window_minutes' => 15,
+
+    // Only if the site sits behind a reverse proxy or CDN (such as Cloudflare): the
+    // proxy addresses or CIDR ranges, e.g. ['127.0.0.1', '173.245.48.0/20']. The
+    // visitor's real address is then read from X-Forwarded-For. Leave empty otherwise:
+    // listing addresses here that aren't your proxy lets visitors fake their address.
+    'trusted_proxies' => [],
 ];
