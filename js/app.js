@@ -824,14 +824,14 @@
   // Listing page gallery: clicking a thumbnail shows it as the main photo.
   var main = document.getElementById('gallery-main');
   if (main) {
-    document.querySelectorAll('.thumbs .thumb').forEach(function (thumb) {
+    document.querySelectorAll('.gallery .thumbs .thumb').forEach(function (thumb) {
       thumb.addEventListener('click', function (ev) {
         ev.preventDefault();
         ev.stopPropagation(); // swap the main photo rather than opening the viewer
         main.src = thumb.href;
         main.alt = thumb.getAttribute('data-alt');
         document.getElementById('gallery-link').href = thumb.href;
-        document.querySelectorAll('.thumbs .thumb').forEach(function (t) { t.classList.remove('is-current'); });
+        document.querySelectorAll('.gallery .thumbs .thumb').forEach(function (t) { t.classList.remove('is-current'); });
         thumb.classList.add('is-current');
       });
     });
@@ -897,6 +897,7 @@
       touchX = null;
     });
     lightbox.addEventListener('close', function () {
+      if (lightbox.open) return; // the close event arrives late; it was reopened in the meantime
       document.documentElement.classList.remove('lightbox-open');
       lightbox.querySelector('.lightbox-img').removeAttribute('src');
       if (lbOpener && document.contains(lbOpener)) lbOpener.focus();
@@ -921,19 +922,22 @@
   var openFromTrigger = function (el) {
     if (el.tagName === 'A') {
       var group = el.getAttribute('data-lightbox');
+      // A photo can be linked twice (the main photo and its thumbnail). The last link
+      // decides its place, so the set follows the thumbnail order.
+      var links = Array.prototype.filter.call(document.querySelectorAll('a[data-lightbox]'), function (a) {
+        return a.getAttribute('data-lightbox') === group;
+      });
       var items = [];
       var seen = {};
-      var start = 0;
-      document.querySelectorAll('a[data-lightbox]').forEach(function (a) {
-        if (a.getAttribute('data-lightbox') !== group) return;
+      for (var i = links.length - 1; i >= 0; i--) {
+        var a = links[i];
+        if (a.href in seen) continue;
         var img = a.querySelector('img');
-        var alt = a.getAttribute('data-alt') || (img ? img.alt : '');
-        if (!(a.href in seen)) {
-          seen[a.href] = items.length;
-          items.push({ src: a.href, alt: alt });
-        }
-      });
-      start = seen[el.href] || 0;
+        seen[a.href] = true;
+        items.unshift({ src: a.href, alt: a.getAttribute('data-alt') || (img ? img.alt : '') });
+      }
+      var start = 0;
+      items.forEach(function (item, n) { if (item.src === el.href) start = n; });
       openLightbox(items, start, el);
     } else {
       openLightbox([{ src: el.currentSrc || el.src, alt: el.alt }], 0, el);
@@ -966,7 +970,7 @@
     });
   });
   document.querySelectorAll('a[data-lightbox]').forEach(function (a) {
-    if (!(main && a.closest('.thumbs'))) a.classList.add('zoomable'); // listing thumbnails swap the main photo instead
+    if (!(main && a.closest('.gallery .thumbs'))) a.classList.add('zoomable'); // listing thumbnails swap the main photo instead
   });
 
   // Listing form: warn before submitting more photos than allowed.
