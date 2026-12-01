@@ -56,7 +56,7 @@ render_header($l['title']);
     <div class="gallery">
         <div class="listing-photo<?= $photos ? '' : ' no-photo' ?>">
             <?php if ($photos): ?>
-                <a href="<?= e(photo_url($photos[0])) ?>" target="_blank" id="gallery-link">
+                <a href="<?= e(photo_url($photos[0])) ?>" data-lightbox="listing" id="gallery-link">
                     <img src="<?= e(photo_url($photos[0])) ?>" alt="Photo 1 of <?= count($photos) ?>: <?= e($l['title']) ?>" id="gallery-main">
                 </a>
             <?php else: ?>
@@ -68,7 +68,7 @@ render_header($l['title']);
             <div class="thumbs" role="list" aria-label="All photos">
                 <?php foreach ($photos as $i => $file): ?>
                     <a role="listitem" href="<?= e(photo_url($file)) ?>" class="thumb<?= $i === 0 ? ' is-current' : '' ?>"
-                       data-alt="Photo <?= $i + 1 ?> of <?= count($photos) ?>: <?= e($l['title']) ?>" target="_blank">
+                       data-alt="Photo <?= $i + 1 ?> of <?= count($photos) ?>: <?= e($l['title']) ?>" data-lightbox="listing">
                         <img src="<?= e(photo_url($file)) ?>" alt="Show photo <?= $i + 1 ?>" loading="lazy">
                     </a>
                 <?php endforeach; ?>

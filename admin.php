@@ -744,7 +744,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
     <?php foreach ($pending as $l): $photo = photo_url($l['photo']); $donation = listing_donation($l); $lm = listing_meetups((int) $l['id']); $detailValues = listing_detail_values($l); $detailFields = listing_detail_fields($l['category'], $l['subcategory']); ?>
         <article class="review-card">
             <div class="review-photo<?= $photo ? '' : ' no-photo' ?>">
-                <?php if ($photo): ?><a href="<?= e($photo) ?>" target="_blank"><img src="<?= e($photo) ?>" alt="Photo of <?= e($l['title']) ?>"></a>
+                <?php if ($photo): ?><a href="<?= e($photo) ?>" data-lightbox="review-<?= (int) $l['id'] ?>"><img src="<?= e($photo) ?>" alt="Photo of <?= e($l['title']) ?>"></a>
                 <?php else: ?><span aria-hidden="true"><?= e(mb_substr(category_name($l['category']), 0, 1)) ?></span><?php endif; ?>
             </div>
             <div class="review-body">
@@ -770,7 +770,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                 <?php $allPhotos = listing_photos((int) $l['id']); if (count($allPhotos) > 1): ?>
                     <div class="thumbs" aria-label="All photos">
                         <?php foreach ($allPhotos as $i => $p): ?>
-                            <a class="thumb" href="<?= e(photo_url($p['file'])) ?>" target="_blank"><img src="<?= e(photo_url($p['file'])) ?>" alt="Photo <?= $i + 1 ?>"></a>
+                            <a class="thumb" href="<?= e(photo_url($p['file'])) ?>" data-lightbox="review-<?= (int) $l['id'] ?>" data-alt="Photo <?= $i + 1 ?> of <?= e($l['title']) ?>"><img src="<?= e(photo_url($p['file'])) ?>" alt="Photo <?= $i + 1 ?>"></a>
                         <?php endforeach; ?>
                     </div>
                 <?php endif; ?>

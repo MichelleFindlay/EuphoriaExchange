@@ -21,6 +21,7 @@
       if (ev.key !== 'Escape') return;
       var panel = document.getElementById('a11y-panel');
       if (panel && !panel.hidden) return; // Esc closes the accessibility panel first
+      if (document.querySelector('dialog.lightbox[open]')) return; // ...and the photo viewer
       var now = Date.now();
       if (now - lastEsc < 1000) {
         quickExit();
@@ -826,6 +827,7 @@
     document.querySelectorAll('.thumbs .thumb').forEach(function (thumb) {
       thumb.addEventListener('click', function (ev) {
         ev.preventDefault();
+        ev.stopPropagation(); // swap the main photo rather than opening the viewer
         main.src = thumb.href;
         main.alt = thumb.getAttribute('data-alt');
         document.getElementById('gallery-link').href = thumb.href;
@@ -834,6 +836,138 @@
       });
     });
   }
+
+  // Photo viewer (lightbox). Opens from links marked data-lightbox="group" (every
+  // link in a group becomes one set to step through) and from any image in the
+  // page content that isn't already inside a link or button. Without JavaScript
+  // the links still open the photo itself.
+  var lightbox = null;
+  var lbItems = [];
+  var lbIndex = 0;
+  var lbOpener = null;
+
+  var zoomableImage = function (img) {
+    return img.tagName === 'IMG' && img.closest('#main') && !img.closest('a, button, label, dialog, [data-no-lightbox]');
+  };
+
+  var showLightboxItem = function (i) {
+    lbIndex = (i + lbItems.length) % lbItems.length;
+    var item = lbItems[lbIndex];
+    var img = lightbox.querySelector('.lightbox-img');
+    img.src = item.src;
+    img.alt = item.alt;
+    lightbox.querySelector('.lightbox-caption').textContent = item.alt;
+    lightbox.querySelector('.lightbox-caption').hidden = item.alt === '';
+    var many = lbItems.length > 1;
+    lightbox.querySelector('.lightbox-prev').hidden = !many;
+    lightbox.querySelector('.lightbox-next').hidden = !many;
+    lightbox.querySelector('.lightbox-count').textContent = many ? 'Photo ' + (lbIndex + 1) + ' of ' + lbItems.length : '';
+  };
+
+  var buildLightbox = function () {
+    lightbox = document.createElement('dialog');
+    lightbox.className = 'lightbox';
+    lightbox.setAttribute('aria-label', 'Photo viewer');
+    lightbox.innerHTML =
+      '<figure class="lightbox-figure"><img class="lightbox-img" alt=""><figcaption class="lightbox-caption"></figcaption></figure>' +
+      '<p class="lightbox-count" aria-live="polite"></p>' +
+      '<button type="button" class="lightbox-button lightbox-prev" aria-label="Previous photo"><span aria-hidden="true">‹</span></button>' +
+      '<button type="button" class="lightbox-button lightbox-next" aria-label="Next photo"><span aria-hidden="true">›</span></button>' +
+      '<button type="button" class="lightbox-button lightbox-close" aria-label="Close photo viewer"><span aria-hidden="true">×</span></button>';
+    document.body.appendChild(lightbox);
+    lightbox.querySelector('.lightbox-close').addEventListener('click', function () { lightbox.close(); });
+    lightbox.querySelector('.lightbox-prev').addEventListener('click', function () { showLightboxItem(lbIndex - 1); });
+    lightbox.querySelector('.lightbox-next').addEventListener('click', function () { showLightboxItem(lbIndex + 1); });
+    // Clicking the dark backdrop (anything that isn't the photo or a button) closes it.
+    lightbox.addEventListener('click', function (ev) {
+      if (ev.target === lightbox || ev.target.classList.contains('lightbox-figure')) lightbox.close();
+    });
+    lightbox.addEventListener('keydown', function (ev) {
+      if (lbItems.length < 2) return;
+      if (ev.key === 'ArrowLeft') { ev.preventDefault(); showLightboxItem(lbIndex - 1); }
+      if (ev.key === 'ArrowRight') { ev.preventDefault(); showLightboxItem(lbIndex + 1); }
+    });
+    // Swipe left or right on touch screens.
+    var touchX = null;
+    lightbox.addEventListener('touchstart', function (ev) { touchX = ev.touches.length === 1 ? ev.touches[0].clientX : null; }, { passive: true });
+    lightbox.addEventListener('touchend', function (ev) {
+      if (touchX === null || lbItems.length < 2) return;
+      var dx = ev.changedTouches[0].clientX - touchX;
+      if (Math.abs(dx) > 50) showLightboxItem(lbIndex + (dx < 0 ? 1 : -1));
+      touchX = null;
+    });
+    lightbox.addEventListener('close', function () {
+      document.documentElement.classList.remove('lightbox-open');
+      lightbox.querySelector('.lightbox-img').removeAttribute('src');
+      if (lbOpener && document.contains(lbOpener)) lbOpener.focus();
+    });
+  };
+
+  var openLightbox = function (items, index, opener) {
+    if (!items.length) return;
+    if (!lightbox) buildLightbox();
+    if (typeof lightbox.showModal !== 'function') {
+      window.location.href = items[index].src; // very old browsers: just open the photo
+      return;
+    }
+    lbItems = items;
+    lbOpener = opener;
+    showLightboxItem(index);
+    document.documentElement.classList.add('lightbox-open');
+    lightbox.showModal();
+    lightbox.querySelector('.lightbox-close').focus();
+  };
+
+  var openFromTrigger = function (el) {
+    if (el.tagName === 'A') {
+      var group = el.getAttribute('data-lightbox');
+      var items = [];
+      var seen = {};
+      var start = 0;
+      document.querySelectorAll('a[data-lightbox]').forEach(function (a) {
+        if (a.getAttribute('data-lightbox') !== group) return;
+        var img = a.querySelector('img');
+        var alt = a.getAttribute('data-alt') || (img ? img.alt : '');
+        if (!(a.href in seen)) {
+          seen[a.href] = items.length;
+          items.push({ src: a.href, alt: alt });
+        }
+      });
+      start = seen[el.href] || 0;
+      openLightbox(items, start, el);
+    } else {
+      openLightbox([{ src: el.currentSrc || el.src, alt: el.alt }], 0, el);
+    }
+  };
+
+  document.addEventListener('click', function (ev) {
+    if (ev.defaultPrevented || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
+    var link = ev.target.closest ? ev.target.closest('a[data-lightbox]') : null;
+    if (link) {
+      ev.preventDefault();
+      openFromTrigger(link);
+    } else if (zoomableImage(ev.target)) {
+      openFromTrigger(ev.target);
+    }
+  });
+
+  // Standalone images: show they can be enlarged and let keyboard users open them.
+  document.querySelectorAll('#main img').forEach(function (img) {
+    if (!zoomableImage(img)) return;
+    img.classList.add('zoomable');
+    img.tabIndex = 0;
+    img.setAttribute('role', 'button');
+    img.setAttribute('aria-label', 'Enlarge photo' + (img.alt ? ': ' + img.alt : ''));
+    img.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        openFromTrigger(img);
+      }
+    });
+  });
+  document.querySelectorAll('a[data-lightbox]').forEach(function (a) {
+    if (!(main && a.closest('.thumbs'))) a.classList.add('zoomable'); // listing thumbnails swap the main photo instead
+  });
 
   // Listing form: warn before submitting more photos than allowed.
   var photoInput = document.getElementById('photos');
