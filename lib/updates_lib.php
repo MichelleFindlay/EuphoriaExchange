@@ -20,7 +20,7 @@ const APP_UPDATE_TAG_PATTERN = '/^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/';
  * account can't push code to sites. While it is empty, unsigned releases still install
  * (so older sites keep updating), and a manifest, if present, is still checked.
  */
-const APP_UPDATE_PUBLIC_KEY = 'aLLoMR2QBee3+Q3f6BIcJbz6VJPdk4ijj4Dgnip46Ug=';
+const APP_UPDATE_PUBLIC_KEY = 'YNhjU0My1BOs7cYWuEguHBiWAmZ+QiJHx//N41ZyOCU=';
 const APP_UPDATE_MANIFEST = 'release-manifest.json';
 const APP_UPDATE_SIGNATURE = 'release-manifest.sig';
 
