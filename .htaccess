@@ -7,7 +7,7 @@
 <FilesMatch "^(bootstrap|config|config\.example)\.php$">
     Require all denied
 </FilesMatch>
-<FilesMatch "^(README\.md|LICENSE|\.git.*)$">
+<FilesMatch "^(README\.md|ACCESSIBILITY\.md|LICENSE|\.git.*)$">
     Require all denied
 </FilesMatch>
 <FilesMatch "^(\.update-in-progress|\.ee-update-)">
