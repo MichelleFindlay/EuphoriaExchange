@@ -14,6 +14,11 @@ function app_version(): string
     return preg_match('/^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/', $version) ? $version : APP_VERSION;
 }
 
+function app_update_root(): string
+{
+    return dirname(__DIR__);
+}
+
 function app_update_is_newer(array $release): bool
 {
     $tag = (string) ($release['tag_name'] ?? '');
@@ -325,7 +330,7 @@ function app_update_stage_archive(string $archivePath, string $stageDirectory): 
             }
             $staged[$relative] = $destination;
         }
-        foreach (['admin.php', 'bootstrap.php', 'schema.sql', 'updates_lib.php'] as $requiredFile) {
+        foreach (['admin.php', 'bootstrap.php', 'database/schema.sql', 'lib/updates_lib.php'] as $requiredFile) {
             if (!isset($staged[$requiredFile])) {
                 throw new RuntimeException('The GitHub archive is missing a required application file.');
             }
@@ -346,8 +351,9 @@ function app_update_install(array $release): void
     if (($release['zipball_url'] ?? '') !== $expectedZipball) {
         throw new RuntimeException('The release archive URL did not match the expected repository.');
     }
+    $root = app_update_root();
     $lockPath = rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR
-        . 'euphoria-update-' . hash('sha256', __DIR__) . '.lock';
+        . 'euphoria-update-' . hash('sha256', $root) . '.lock';
     $lock = @fopen($lockPath, 'c');
     if (!is_resource($lock) || !flock($lock, LOCK_EX | LOCK_NB)) {
         if (is_resource($lock)) {
@@ -356,7 +362,7 @@ function app_update_install(array $release): void
         throw new RuntimeException('Another update is already running. Try again shortly.');
     }
     $temporaryDirectory = null;
-    $marker = __DIR__ . '/.update-in-progress';
+    $marker = $root . '/.update-in-progress';
     $applied = [];
     $keepMaintenance = false;
     try {
@@ -375,7 +381,7 @@ function app_update_install(array $release): void
 
         foreach ($staged as $relative => $_source) {
             $segments = explode('/', $relative);
-            $target = __DIR__;
+            $target = $root;
             foreach ($segments as $segment) {
                 $target .= DIRECTORY_SEPARATOR . $segment;
                 if (is_link($target)) {
@@ -394,7 +400,7 @@ function app_update_install(array $release): void
 
         try {
             foreach ($staged as $relative => $source) {
-                $target = __DIR__ . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relative);
+                $target = $root . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relative);
                 $parent = dirname($target);
                 if (!is_dir($parent) && !mkdir($parent, 0755, true)) {
                     throw new RuntimeException('The server could not create an application folder.');

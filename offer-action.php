@@ -4,7 +4,7 @@ require __DIR__ . '/bootstrap.php';
 
 /*
  * Offer actions from a conversation: make, accept, decline, counter, withdraw.
- * Every step is posted into the conversation as a message (see offer_lib.php).
+ * Every step is posted into the conversation as a message (see lib/offer_lib.php).
  */
 $user = require_login();
 if (!is_post()) {

@@ -79,10 +79,10 @@ function render_header(string $title): void
     <meta name="apple-mobile-web-app-title" content="<?= e($site) ?>">
     <title><?= e($title === '' ? $site : $title . ' · ' . $site) ?></title>
     <link rel="icon" href="<?= e($siteLogo ?? 'icons/icon-192.png') ?>">
-    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="manifest" href="pwa/manifest.webmanifest">
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-    <link rel="stylesheet" href="css/style.css?v=<?= (int) @filemtime(__DIR__ . '/css/style.css') ?>">
-    <script src="js/app.js?v=<?= (int) @filemtime(__DIR__ . '/js/app.js') ?>" defer></script>
+    <link rel="stylesheet" href="css/style.css?v=<?= (int) @filemtime(dirname(__DIR__) . '/css/style.css') ?>">
+    <script src="js/app.js?v=<?= (int) @filemtime(dirname(__DIR__) . '/js/app.js') ?>" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to main content</a>

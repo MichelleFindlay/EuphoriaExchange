@@ -883,7 +883,15 @@
       setPushStatus('This browser does not support push notifications here. Try a current browser over HTTPS.');
     } else {
       var pushRegistration = null;
-      navigator.serviceWorker.register('service-worker.js').then(function (registration) {
+      // The worker lives in js/ but is registered for the whole site (the server sends
+      // Service-Worker-Allowed). It only handles push, so if that header is missing the
+      // folder's own scope works too.
+      var registerWorker = function () {
+        return navigator.serviceWorker.register('js/service-worker.js', { scope: './' }).catch(function () {
+          return navigator.serviceWorker.register('js/service-worker.js');
+        });
+      };
+      registerWorker().then(function (registration) {
         pushRegistration = registration;
         return registration.pushManager.getSubscription();
       }).then(function (subscription) {
@@ -908,7 +916,7 @@
           ? Promise.resolve('granted') : Notification.requestPermission();
         permission.then(function (result) {
           if (result !== 'granted') throw new Error('Allow notifications in your browser to enable push.');
-          return navigator.serviceWorker.register('service-worker.js');
+          return registerWorker();
         }).then(function (registration) {
           pushRegistration = registration;
           return registration.pushManager.getSubscription().then(function (subscription) {

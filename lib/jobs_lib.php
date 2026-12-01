@@ -150,7 +150,7 @@ function run_daily_job_if_due(bool $force = false): string
     set_setting('daily_job_last_date', $today);
     ob_start();
     try {
-        include __DIR__ . '/send-search-digests.php';
+        include dirname(__DIR__) . '/send-search-digests.php';
     } catch (Throwable $ex) {
         error_log('Euphoria Exchange: daily job failed: ' . $ex->getMessage());
         echo 'Daily job failed: ' . $ex->getMessage();

@@ -167,7 +167,7 @@ function login(string $base, string $username, string $password): array
 }
 
 /* ---------- 5. Every page ---------- */
-$includeOnly = ['bootstrap', 'config', 'config.example', 'categories', 'db', 'helpers', 'house_rules', 'layout', 'demo_data', 'demo_seed'];
+$includeOnly = ['bootstrap', 'config', 'config.example'];
 $pages = [];
 foreach (glob($root . '/*.php') as $file) {
     $name = basename($file, '.php');

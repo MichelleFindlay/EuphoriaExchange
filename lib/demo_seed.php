@@ -116,7 +116,7 @@ function demo_seed(PDO $pdo): void
     $addPhoto = $pdo->prepare('INSERT INTO listing_photos (listing_id, file, position) VALUES (?, ?, 0)');
     foreach ($L as $key => $listingId) {
         $file = 'demo-' . ($key === 'sold' ? 'breton' : $key) . '.svg';
-        if (is_file(__DIR__ . '/images/demo/' . $file)) {
+        if (is_file(dirname(__DIR__) . '/images/demo/' . $file)) {
             $setPhoto->execute([$file, $listingId]);
             $addPhoto->execute([$listingId, $file]);
         }

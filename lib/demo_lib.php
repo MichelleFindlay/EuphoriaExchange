@@ -28,7 +28,7 @@ function demo_table_names(): array
 {
     static $tables = null;
     if ($tables === null) {
-        preg_match_all('/CREATE TABLE IF NOT EXISTS\s+`?(\w+)`?/i', (string) file_get_contents(__DIR__ . '/schema.sql'), $m);
+        preg_match_all('/CREATE TABLE IF NOT EXISTS\s+`?(\w+)`?/i', (string) file_get_contents(dirname(__DIR__) . '/database/schema.sql'), $m);
         $tables = array_values(array_unique($m[1]));
         usort($tables, fn ($a, $b) => strlen($b) <=> strlen($a)); // longest first for the regex
     }

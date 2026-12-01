@@ -1,7 +1,5 @@
-# Never execute anything uploaded here.
-<FilesMatch "\.(php|phtml|phar|php\d|pht|cgi|pl|py|sh)$">
-    Require all denied
-</FilesMatch>
+# Uploaded files are only served through photo.php, which checks listing visibility.
+Require all denied
 
 # Photos must never appear in image search.
 <IfModule mod_headers.c>

@@ -112,7 +112,7 @@ if ($action === 'propose') {
     redirect($back);
 }
 
-// "This swap went well": positive-only feedback, no text (see trust_lib.php).
+// "This swap went well": positive-only feedback, no text (see lib/trust_lib.php).
 if ($action === 'went_well') {
     $stmt = db()->prepare('SELECT * FROM meetup_proposals WHERE id = ? AND listing_id = ?');
     $stmt->execute([$proposalId, $listingId]);

@@ -11,7 +11,21 @@ declare(strict_types=1);
 $root = dirname(__DIR__);
 $path = rawurldecode((string) parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH));
 
-// Real files (css, js, images, uploads) are served as they are.
+// Shared code, the schema and raw uploads are closed, as on the real server
+// (uploaded photos are served through photo.php).
+if (preg_match('#^/(lib|database|uploads)(/|$)#', $path)) {
+    http_response_code(403);
+    echo 'Forbidden';
+    return true;
+}
+// The service worker lives in js/ but is registered for the whole site (as .htaccess allows).
+if ($path === '/js/service-worker.js') {
+    header('Content-Type: text/javascript; charset=utf-8');
+    header('Service-Worker-Allowed: /');
+    readfile($root . $path);
+    return true;
+}
+// Real files (css, js, images, the web app manifest) are served as they are.
 if ($path !== '/' && is_file($root . $path) && !str_ends_with($path, '.php')) {
     return false;
 }

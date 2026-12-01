@@ -33,6 +33,20 @@ function member_blocked_between(int $first, int $second): bool
     return (bool) $stmt->fetchColumn();
 }
 
+/** Matches the visibility rules used by the listing detail page. */
+function listing_visible_to(?array $listing, ?array $viewer, bool $blocked): bool
+{
+    if ($listing === null || $listing['status'] === 'removed' || $blocked) {
+        return false;
+    }
+
+    $private = in_array($listing['status'], ['pending', 'rejected', 'stale', 'removed'], true)
+        || !empty($listing['owner_banned']);
+    return !$private
+        || can_moderate($viewer)
+        || ($viewer !== null && (int) $viewer['id'] === (int) $listing['owner_id'] && empty($listing['owner_banned']));
+}
+
 function member_is_blocking(int $blocker, int $blocked): bool
 {
     $stmt = db()->prepare('SELECT 1 FROM member_blocks WHERE blocker_id = ? AND blocked_id = ?');

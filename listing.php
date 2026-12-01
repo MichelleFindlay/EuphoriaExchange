@@ -18,7 +18,7 @@ $private = $l && (in_array($l['status'], ['pending', 'rejected', 'stale', 'remov
 $blocked = $l && $viewer && !can_moderate($viewer)
     && (int) $viewer['id'] !== (int) $l['owner_id']
     && member_blocked_between((int) $viewer['id'], (int) $l['owner_id']);
-if (!$l || $l['status'] === 'removed' || $blocked || ($private && !can_moderate($viewer) && (!$viewer || (int) $viewer['id'] !== (int) $l['owner_id'] || $l['owner_banned']))) {
+if (!listing_visible_to($l ?: null, $viewer, (bool) $blocked)) {
     http_response_code(404);
     render_header('Not found');
     echo '<div class="empty"><h1>Listing not found</h1><p>It may have been removed. <a href="./">Back to browsing</a>.</p></div>';

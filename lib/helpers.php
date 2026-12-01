@@ -418,7 +418,7 @@ function photo_url(?string $file): ?string
     if ($file !== null && preg_match('/^demo-[a-z0-9-]+\.svg$/', $file)) {
         return 'images/demo/' . $file;
     }
-    return $file ? config('upload_url') . '/' . rawurlencode($file) : null;
+    return $file ? 'photo?file=' . rawurlencode($file) : null;
 }
 
 /** Escape a user string for use inside SQL LIKE (backslash is the escape character). */

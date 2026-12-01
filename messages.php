@@ -40,7 +40,7 @@ if ($listingId && $withId) {
         } elseif (($listing['status'] !== 'active' || $listing['reserved']) && $ownerId !== $me && !thread_exists($listingId, $me, $withId)) {
             $error = 'This listing is no longer available.';
         } elseif (($problem = message_send_problem($user, $listingId, $withId, $body, !thread_exists($listingId, $me, $withId))) !== '') {
-            $error = $problem; // brand-new account limits (see scam_lib.php)
+            $error = $problem; // brand-new account limits (see lib/scam_lib.php)
         } else {
             // Flag scam and safety risks, so the recipient sees a gentle warning under this message.
             $riskFlags = implode(',', message_risks($body, !thread_exists($listingId, $me, $withId)));

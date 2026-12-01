@@ -1,14 +1,14 @@
 <?php
 declare(strict_types=1);
 
-require __DIR__ . '/../helpers.php';
-require __DIR__ . '/../categories.php';
-require __DIR__ . '/../safety_lib.php';
-require __DIR__ . '/../meetup_lib.php';
-require __DIR__ . '/../saved_search_lib.php';
-require __DIR__ . '/../size_lib.php';
-require __DIR__ . '/../push_lib.php';
-require __DIR__ . '/../notification_lib.php';
+require __DIR__ . '/../lib/helpers.php';
+require __DIR__ . '/../lib/categories.php';
+require __DIR__ . '/../lib/safety_lib.php';
+require __DIR__ . '/../lib/meetup_lib.php';
+require __DIR__ . '/../lib/saved_search_lib.php';
+require __DIR__ . '/../lib/size_lib.php';
+require __DIR__ . '/../lib/push_lib.php';
+require __DIR__ . '/../lib/notification_lib.php';
 
 $checks = 0;
 $assert = static function (bool $condition, string $message) use (&$checks): void {

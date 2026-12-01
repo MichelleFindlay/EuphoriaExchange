@@ -72,21 +72,28 @@ function is_email_verified(array $user): bool
     return !empty($user['email_verified_at']);
 }
 
+/** Returns a validated canonical base URL, never one derived from request headers. */
+function site_url_base(?string $savedBase, ?string $configuredBase): string
+{
+    foreach ([$savedBase, $configuredBase] as $base) {
+        $base = trim((string) $base);
+        $parts = $base !== '' ? parse_url($base) : false;
+        if ($parts !== false && in_array(strtolower((string) ($parts['scheme'] ?? '')), ['http', 'https'], true)
+            && !empty($parts['host']) && !isset($parts['user'], $parts['pass'], $parts['query'], $parts['fragment'])) {
+            return rtrim($base, '/') . '/';
+        }
+    }
+    return 'https://localhost/';
+}
+
 /**
- * The site's full web address with a trailing slash, for links in emails.
- * Uses the address saved in admin → Email, otherwise works it out from the request.
+ * The site's canonical web address with a trailing slash, for links in emails.
+ * Configure this in admin → Email or in config.php; request headers are not trusted.
  */
 function site_url(string $path = ''): string
 {
-    $base = setting('site_url') ?? '';
-    if ($base === '') {
-        $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-            || strtolower($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https';
-        $host = preg_replace('/[^A-Za-z0-9.\-:\[\]]/', '', $_SERVER['HTTP_HOST'] ?? 'localhost');
-        $dir = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/')), '/');
-        $base = ($https ? 'https' : 'http') . '://' . $host . $dir . '/';
-    }
-    return rtrim($base, '/') . '/' . ltrim($path, '/');
+    $base = site_url_base(setting('site_url'), (string) config('site_url'));
+    return $base . ltrim($path, '/');
 }
 
 /**

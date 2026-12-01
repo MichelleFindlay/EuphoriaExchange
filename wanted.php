@@ -7,7 +7,7 @@ if (!wanted_enabled()) {
 }
 
 /*
- * The wanted board (?id= shows one post). See wanted_lib.php.
+ * The wanted board (?id= shows one post). See lib/wanted_lib.php.
  */
 $user = current_user();
 $uid = $user && is_approved($user) ? (int) $user['id'] : 0;

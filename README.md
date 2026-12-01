@@ -20,16 +20,16 @@ A small PHP community marketplace for selling, swapping and giving away items in
 - **Charity donations** (optional, switched on by an admin): whenever someone lists an item for sale, the form asks whether they'd like to donate part of the sale, with quick choices (No thanks, 10%, 25%, 50%, 100% or another percentage) and a live preview of the amount. After marking the listing sold, a seller can confirm the amount actually donated. The public homepage shows seller-confirmed totals by charity; these are self-reported, not independently verified. Admins manage the charity list, write a note for sellers and can switch new pledges off.
 - **Account page** (*Account* in the menu, next to *Log out*): members can edit their display name, pronouns, general area, profile text and photo, save private clothing, footwear and gear sizes for the *Might fit me* filter, choose whether to show their area and last-seen time on their profile, change their email (with their password, and a new confirmation link when email is set up), change their password (they're emailed when it changes), and delete their account along with all their listings, photos and messages. The last remaining admin can't delete themselves.
 - **Two-factor sign-in and passkeys** (Account page → *Two-factor sign-in*): members can add an **authenticator app** (QR code, a typed key, or an "open in app" link on phones) and/or **passkeys** (Face ID, Touch ID, Windows Hello, Android, security keys). Once either is set up, logging in asks for a 6-digit code or a passkey after the password. Passkeys can also be used to **sign in without a password**. Members get 10 single-use **recovery codes** when they turn it on. Codes can't be reused, wrong attempts are limited, and members are emailed about security changes when email is set up. Admins can **Reset 2FA** for a locked-out member from the *Members* tab. Passkeys need the site on HTTPS, and they're tied to the site's address: if the address changes (admin → Email → Site address), existing passkeys stop working and members need to add them again.
-- **Demo** (switch on in admin → Settings; linked in the footer, the welcome banner and the login page): visitors look around the **real site** as an example member, Alex, with made-up members and listings in every category, favourites, messages with an offer and a meet-up plan, wanted posts and account pages. In demo mode every database query goes to separate `demo_` tables (created automatically and refreshed daily from `demo_seed.php`), so real members, listings and messages can never appear. It's look-only: form submissions are refused with a friendly note, and each demo page runs in a database transaction that's always rolled back, so nothing changes. *Exit demo* (or logging out) returns to the real site. Email and push are off in the demo. Example listings use built-in illustrations from `images/demo/`. How it works is in `demo_lib.php`.
+- **Demo** (switch on in admin → Settings; linked in the footer, the welcome banner and the login page): visitors look around the **real site** as an example member, Alex, with made-up members and listings in every category, favourites, messages with an offer and a meet-up plan, wanted posts and account pages. In demo mode every database query goes to separate `demo_` tables (created automatically and refreshed daily from `lib/demo_seed.php`), so real members, listings and messages can never appear. It's look-only: form submissions are refused with a friendly note, and each demo page runs in a database transaction that's always rolled back, so nothing changes. *Exit demo* (or logging out) returns to the real site. Email and push are off in the demo. Example listings use built-in illustrations from `images/demo/`. How it works is in `lib/demo_lib.php`.
 - **Choosing categories** (admin *Settings*): untick a category or subcategory to hide it from browsing, the list-something form, the house rules page and the demo. Existing listings are kept and come back if the category or subcategory is ticked again.
 - **Category-specific listing details**: optional fields appear for the selected category, such as clothing measurements, appliance testing, or service availability. They are saved with the listing and shown to viewers and admins reviewing it.
 - **Discreet mode** (Account page): for members who aren't out to everyone who might see their inbox or lock screen. Their emails come from a neutral sender ("Account notifications") with a plain subject such as "You have a new update" and just the link they need: no site name, item details or names. Sign-in, verification and password-reset emails keep their working links. Push alerts just say "New update". It's applied when each email or alert is sent, so it covers every notification. Links still contain the site's web address, so for full discretion host the site at a neutral address.
 - **Download my data** (Account page, confirmed with your password): a ZIP of everything held about the member (account and preferences, private size profile, listings with photos, wanted posts, messages, meet-up plans and event RSVPs, confirmed donations, saved searches and listings, follows, blocks, reports made, notifications) as readable JSON plus a README. Other members appear by display name only, and security secrets are never included. Without PHP's zip extension it downloads the JSON on its own.
-- **Standard sizes**: size boxes are dropdowns of worldwide standard sizes instead of blank fields. Clothing: letter sizes; women's UK, US, EU/France, Italy, Australia/NZ and Japan; men's chest, EU suit, waist and collar. Footwear: UK, EU, US women's and men's, and Japan/Mondopoint cm, with half sizes. Gear: UK and EU bra sizes and breast-form cups. The list-something and wanted forms only offer the lists that fit the chosen category, and "Other…" allows non-standard sizes. Members pick any number of their sizes on the Account page for "Might fit me". Size filters match whole sizes, so "UK 1" doesn't match "UK 14". The catalogue is in `size_lib.php`.
+- **Standard sizes**: size boxes are dropdowns of worldwide standard sizes instead of blank fields. Clothing: letter sizes; women's UK, US, EU/France, Italy, Australia/NZ and Japan; men's chest, EU suit, waist and collar. Footwear: UK, EU, US women's and men's, and Japan/Mondopoint cm, with half sizes. Gear: UK and EU bra sizes and breast-form cups. The list-something and wanted forms only offer the lists that fit the chosen category, and "Other…" allows non-standard sizes. Members pick any number of their sizes on the Account page for "Might fit me". Size filters match whole sizes, so "UK 1" doesn't match "UK 14". The catalogue is in `lib/size_lib.php`.
 - **Wanted posts** (off by default; switch on in admin → Settings, which adds *Wanted* to the menu): members post what they're looking for, items or help such as a lift, with optional size, area and "needed by" date. Others help by offering one of their listings, or by listing something new for it (offered automatically), and the poster messages them about that listing as usual, so blocks, reports and meet-up plans all still apply. New listings in the same category (and size, if given) are alerted to the poster, at most 3 at a time, by notification, push and email (with its own email preference). Matching runs from cron, or every few minutes during normal browsing if cron isn't set up. Posts close after their needed-by date or 60 days. Members can have 10 open at once. House rules apply, and admins can remove posts.
 - **Trust without ratings**: after a meet-up, each person can tick "This swap went well". Profiles and listings then show "✓ 12 good swaps". Only meet-ups both people confirmed complete count, there's no negative feedback and no written reviews, and nobody can see who gave it.
 - **Make an offer**: on items for sale, buyers make an offer from the conversation (up to the asking price). Whoever receives it can accept, decline or suggest another price, and either side can keep countering. Every step is posted into the conversation. Accepting reserves the item and declines other buyers' pending offers (they're told). Offers expire after 48 hours. The listing page has a *Make an offer* button.
-- **Scam and safety warnings**: messages asking for gift cards, a deposit or payment up front, couriers or shipping fees, "PayPal friends and family" or similar unprotected payments, or moving to WhatsApp, Telegram and so on, plus a phone number, email or link in the very first message, show the recipient a gentle warning under that message. Nothing is blocked for established members. Brand-new accounts (first 3 days) can't share phone numbers, emails or links, and are limited to 5 new conversations and 40 messages a day. Admins and moderators aren't limited. The rules are in `scam_lib.php`.
+- **Scam and safety warnings**: messages asking for gift cards, a deposit or payment up front, couriers or shipping fees, "PayPal friends and family" or similar unprotected payments, or moving to WhatsApp, Telegram and so on, plus a phone number, email or link in the very first message, show the recipient a gentle warning under that message. Nothing is blocked for established members. Brand-new accounts (first 3 days) can't share phone numbers, emails or links, and are limited to 5 new conversations and 40 messages a day. Admins and moderators aren't limited. The rules are in `lib/scam_lib.php`.
 - **Quick exit**: a red *Exit site* button fixed to the right of every page (bottom-right on phones). It blanks the page and replaces it with a neutral site (BBC Weather by default, changeable in admin Settings) so *Back* doesn't return here. Pressing Esc twice does the same. Without JavaScript it's still a plain link off the site.
 - **Accessibility**: an *Accessibility* button under the exit button opens options for larger text, high contrast (light and dark), an easier-to-read font, underlined links, more line spacing and reduced motion. Choices are remembered on the device and applied as the page loads. There's also a *Skip to main content* link for keyboard users, clear focus outlines, and the device's reduce-motion setting is respected.
 - **Terms and conditions and privacy policy**: public pages linked in every footer, which new members must agree to when they join. Admins edit both in the *Pages* tab using simple formatting (`## headings`, `- bullets`, blank lines between paragraphs), set the contact email they mention, and can reset either page to the default wording. The defaults are a starting template for a UK community site, not legal advice.
@@ -49,7 +49,7 @@ A small PHP community marketplace for selling, swapping and giving away items in
 - **Admin panel** (`admin.php`): manage events and places, charity donations, turn members-only mode on or off, search members, assign moderators, make or remove admins, suspend or unsuspend members (a suspended member can't log in and their listings are hidden), delete accounts, remove any listing, and review the *Activity* history of moderation decisions. Moderators see only listing review and reports.
 - **Admin database backup** (*Settings*): download a complete SQL backup without saving it on the server. It includes private account data, password hashes, messages and settings; store the file securely and restore it into an empty database.
 - **House rules are enforced when a listing is saved:**
-  - Listings that mention hormones, prescription medication, needles or sharps are blocked (see `banned_terms()` in `src/house_rules.php`).
+  - Listings that mention hormones, prescription medication, needles or sharps are blocked (see `banned_terms()` in `lib/house_rules.php`).
   - Underwear, makeup, skincare and hair care must be listed as *new, unworn or sealed*.
   - For binders and gaffs, the lister must confirm the item has been washed and write a condition description. Set `binders_gaffs_new_only` in `config.php` to accept only new ones.
   - Skills and services are always listed as time-swaps.
@@ -75,20 +75,20 @@ Run the database-free regression checks with `php tests/regression.php`.
 
 ## Uploading to web hosting
 
-Everything lives in one folder (plus `css/`, `js/` and `uploads/` subfolders), so it works on ordinary shared hosting (Apache or LiteSpeed with PHP).
+Everything lives in one folder (plus `lib/` for shared code, `database/` for the schema, and `css/`, `js/` and `uploads/` subfolders), so it works on ordinary shared hosting (Apache or LiteSpeed with PHP).
 
 1. In your hosting control panel, create a MySQL/MariaDB database and a database user with full access to it. Note the database name, username, password and host (usually `localhost`).
 2. Copy `config.example.php` to `config.php` and fill in those details.
 3. Upload every file in this folder, including `config.php` and **the hidden `.htaccess` files**, to your site's folder (often `public_html/`, or a subfolder of it). You don't need to upload `README.md`, `LICENSE` or `.gitignore`.
 4. Make sure PHP can write to the site folder so it can create `uploads/` for photos. On most hosts it already can. If not, set the folder's permissions to 755 (or 775) in your control panel.
 5. In your hosting control panel, choose PHP 8.1 or newer.
-6. Visit the site. The tables are created automatically on the first visit from `schema.sql`. If your database user isn't allowed to create tables, import `schema.sql` with phpMyAdmin first.
+6. Visit the site. The tables are created automatically on the first visit from `database/schema.sql`. If your database user isn't allowed to create tables, import `database/schema.sql` with phpMyAdmin first.
 7. Create your admin account: in `config.php`, set `setup_key` to a long random string, then visit `setup.php` on your site. Enter the key and your account details. If you've already registered, log in first and setup offers to make that account the admin. Once an admin exists, `setup.php` stops working. Admins can appoint moderators and make other members admins from the admin panel.
 8. Turn on HTTPS (most hosts offer free Let's Encrypt certificates). Session cookies are marked `Secure` automatically when HTTPS is on.
 
 **Pretty links:** pages have clean addresses such as `listing?id=3` and `login`, with no `.php`. This relies on the rewrite rules in `.htaccess`, so Apache needs `mod_rewrite` enabled (it almost always is on shared hosting, and LiteSpeed supports it too). Old `.php` links are permanently redirected to the clean ones. If pages show "Not Found" after uploading, ask your host to enable `mod_rewrite` and `AllowOverride` for your site. On a few hosts you also need to add `RewriteBase /your-folder/` under `RewriteEngine On`.
 
-The root `.htaccess` stops anyone opening `schema.sql`, the settings or the include-only PHP files directly. `uploads/.htaccess` stops scripts running from the photos folder. If your host uses nginx rather than Apache, `.htaccess` files are ignored, so ask your host to block `*.sql` files and PHP inside `/uploads/`.
+The `.htaccess` files stop direct access to `database/` and `lib/`, and block all direct requests to `uploads/`; photos are served through `photo.php`, which only shows a photo to people who can see its listing. If your host uses nginx rather than Apache, `.htaccess` files are ignored, so configure it to block `/database/`, `/lib/`, `*.sql` files and all direct requests to `/uploads/`, and add the header `Service-Worker-Allowed: /` to `js/service-worker.js`.
 
 **Keeping it out of search engines:** every page, photo and file is sent with `X-Robots-Tag: noindex, nofollow, …` headers and a `robots` meta tag, and `robots.txt` asks all robots not to crawl anything. Crawlers only read `robots.txt` from the **root of the domain** (for example `https://example.org/robots.txt`). If the site lives in a subfolder, add these lines to the domain's own `robots.txt` instead (change the folder name to match):
 
@@ -103,46 +103,26 @@ Well-behaved crawlers follow these rules, but they can't stop a scraper that ign
 
 ## Configuration
 
-`config.php` holds your database details and is ignored by git, so passwords never get committed. Start from `config.example.php`. It also sets the timezone used for event times (default `Europe/London`), the setup key, the default for members-only mode, the site name, currency, minimum age, upload size limit, login throttling and the binders/gaffs policy, which you can change. The categories are defined in `categories.php`.
+`config.php` holds your database details and is ignored by git, so passwords never get committed. Start from `config.example.php`. It also sets the timezone used for event times (default `Europe/London`), the setup key, the default for members-only mode, the site name, currency, minimum age, upload size limit, login throttling and the binders/gaffs policy, which you can change. The categories are defined in `lib/categories.php`.
 
 ## Files
 
 ```
 index.php, register.php, login.php, logout.php, rules.php,
 setup.php, admin.php, meetups.php, account.php, account-status.php, cron.php, login-verify.php, two-factor-setup.php, passkey.php, wanted.php, wanted-form.php, wanted-action.php, download-data.php, push-subscription.php, demo.php, terms.php, privacy.php, verify.php,
-listing.php, listing-form.php, listing-action.php, member.php, member-action.php, profile-photo.php,
+listing.php, listing-form.php, listing-action.php, member.php, member-action.php, profile-photo.php, photo.php,
 my-listings.php, messages.php    pages
 css/style.css    styling
 js/app.js        forms, push setup, the photo gallery and the light/dark switch
-service-worker.js background push notifications
-manifest.webmanifest and icons/    installable mobile web app assets
-bootstrap.php    loaded by every page (session, security headers, includes)
+js/service-worker.js  background push notifications
+pwa/manifest.webmanifest and icons/    installable mobile web app assets
 config.example.php  example settings (copy to config.php)
 config.php       your settings and database password (not in git)
-categories.php   category tree and per-category rule flags
-house_rules.php  rules text, banned-terms check, listing validation
-db.php           MySQL/MariaDB connection; installs and upgrades the tables automatically
-schema.sql       database tables
-helpers.php      escaping, CSRF, auth, flash messages, uploads
-safety_lib.php   member blocks
-saved_search_lib.php saved search validation and matching
-audit_lib.php   admin moderation history
-layout.php       shared header/footer and listing card
-meetup_lib.php   events and places
-charity_lib.php  charity donations
-pages_lib.php    terms and privacy pages (default wording and formatting)
-mail_lib.php     SMTP email sending and email verification
-push_lib.php     VAPID keys, encrypted push delivery and subscriptions
-twofa_lib.php    authenticator app codes, recovery codes and the two-step login
-webauthn_lib.php passkeys
-qr_lib.php       QR code generator (for authenticator app setup)
-demo_data.php    example data for the read-only demo
-jobs_lib.php     background tasks: the outbox, cron runs and tidying up
-updates_lib.php GitHub release checks, staged updates and automatic update handling
-discreet_lib.php discreet mode for emails and push alerts
-wanted_lib.php   wanted posts, offers and match alerts
-trust_lib.php    "this swap went well" and good-swap counts
-.htaccess        blocks access to the schema, settings and include files
+bootstrap.php    root entry point for shared initialization
+lib/             shared PHP libraries and include-only code
+database/        database schema and upgrade source
+tests/           regression, routing and full smoke tests
+images/demo/     illustrations for the read-only demo
 uploads/         listing and profile photos (created automatically)
 ```
 

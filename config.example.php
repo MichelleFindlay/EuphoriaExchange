@@ -9,6 +9,9 @@ declare(strict_types=1);
  */
 return [
     'site_name' => 'Euphoria Exchange',
+    // Canonical public URL (for example https://exchange.example.org/).
+    // Never derive this from the incoming Host header.
+    'site_url' => '',
 
     // Show error details on the page. Only turn on briefly while fixing a problem.
     // Errors are always written to error.log in the site folder either way.

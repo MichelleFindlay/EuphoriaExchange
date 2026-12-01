@@ -1,5 +1,8 @@
 'use strict';
 
+// This file lives in js/, so the site's root is one folder up.
+var SITE_ROOT = new URL('../', self.location.href).href;
+
 self.addEventListener('push', function (event) {
   var data = {};
   try {
@@ -13,15 +16,15 @@ self.addEventListener('push', function (event) {
   var target = typeof data.url === 'string' ? data.url : './';
   var url;
   try {
-    url = new URL(target, self.registration.scope);
-    if (url.origin !== self.location.origin) url = new URL('./', self.registration.scope);
+    url = new URL(target, SITE_ROOT);
+    if (url.origin !== self.location.origin) url = new URL('./', SITE_ROOT);
   } catch (error) {
-    url = new URL('./', self.registration.scope);
+    url = new URL('./', SITE_ROOT);
   }
   event.waitUntil(self.registration.showNotification(title, {
     body: body,
-    icon: 'icons/icon-192.png',
-    badge: 'icons/icon-192.png',
+    icon: SITE_ROOT + 'icons/icon-192.png',
+    badge: SITE_ROOT + 'icons/icon-192.png',
     tag: typeof data.tag === 'string' ? data.tag : 'euphoria-notification',
     data: { url: url.href }
   }));
@@ -31,10 +34,10 @@ self.addEventListener('notificationclick', function (event) {
   event.notification.close();
   var target;
   try {
-    target = new URL(event.notification.data.url, self.registration.scope);
-    if (target.origin !== self.location.origin) target = new URL('./', self.registration.scope);
+    target = new URL(event.notification.data.url, SITE_ROOT);
+    if (target.origin !== self.location.origin) target = new URL('./', SITE_ROOT);
   } catch (error) {
-    target = new URL('./', self.registration.scope);
+    target = new URL('./', SITE_ROOT);
   }
   event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (clients) {
     for (var i = 0; i < clients.length; i++) {

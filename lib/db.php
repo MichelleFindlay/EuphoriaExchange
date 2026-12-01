@@ -66,7 +66,7 @@ function install_schema(PDO $pdo): void
             ADD COLUMN is_banned TINYINT(1) NOT NULL DEFAULT 0 AFTER is_admin');
     }
 
-    $sql = file_get_contents(__DIR__ . '/schema.sql');
+    $sql = file_get_contents(dirname(__DIR__) . '/database/schema.sql');
     $sql = preg_replace('/^--.*$/m', '', (string) $sql);
     foreach (array_filter(array_map('trim', explode(';', $sql))) as $statement) {
         $pdo->exec($statement);

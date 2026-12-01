@@ -1439,7 +1439,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
         <h2>Links in emails</h2>
         <label for="site_url">Site address</label>
         <input id="site_url" name="site_url" maxlength="500" value="<?= e(setting('site_url') ?? '') ?>" placeholder="<?= e(site_url()) ?>">
-        <p class="hint">The full address of this site, used for links in emails. Leave blank to use <code><?= e(site_url()) ?></code>, but setting it is safer.</p>
+        <p class="hint">The canonical full address of this site, used for email and passkey links. Set it here or in <code>config.php</code>; if neither is set, links use a safe localhost fallback and will not work.</p>
 
         <h2>New members</h2>
         <label class="check">
