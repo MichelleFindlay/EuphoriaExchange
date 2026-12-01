@@ -108,6 +108,12 @@ $db->prepare('INSERT INTO saved_listings (user_id, listing_id) VALUES (?, ?)')->
 $db->prepare("INSERT INTO wanted_posts (user_id, category, subcategory, title, description, size) VALUES (?, 'clothing', 'tops', ?, ?, 'UK 14')")
     ->execute([$memberId, 'Looking for a navy top', 'Any style, size UK 14 please.']);
 $wantedId = (int) $db->lastInsertId();
+// Members a message must never reach (see the refused-message checks in section 6).
+$blockerId = $newUser('blocker');
+$blockerListingId = $newListing($blockerId, ['title' => 'Listed by a blocker']);
+$db->prepare('INSERT INTO member_blocks (blocker_id, blocked_id) VALUES (?, ?)')->execute([$blockerId, $memberId]);
+$suspendedId = $newUser('suspended', ['is_banned' => 1]);
+$waitingId = $newUser('waiting', ['approval' => 'pending']);
 if (function_exists('create_offer_for_tests')) {
     create_offer_for_tests($listingId, $memberId, $sellerId);
 }
@@ -318,9 +324,35 @@ try {
     if (!str_contains($body, '"ok":true')) {
         $problems[] = "[member] favourite toggle (ajax) didn't return ok: HTTP {$status} " . mb_substr($body, 0, 200);
     }
+    $messageCount = fn (): int => (int) $db->query('SELECT COUNT(*) FROM messages')->fetchColumn();
+    $before = $messageCount();
     [$status] = http('POST', $base . 'messages?listing=' . $listingId . '&with=' . $sellerId, $cookies, ['csrf' => $csrf, 'body' => 'Smoke test reply']);
-    if ($status !== 302) {
-        $problems[] = "[member] sending a message returned HTTP {$status}";
+    if ($status !== 302 || $messageCount() !== $before + 1) {
+        $problems[] = "[member] sending a message returned HTTP {$status} and saved " . ($messageCount() - $before) . ' messages (expected 1)';
+    }
+
+    // Messages that must be refused, each with a valid CSRF token: none may be saved.
+    $refused = [
+        'a conversation between two other members' => [$listingId, $moderatorId, $csrf],
+        'a conversation with yourself' => [$freeId, $memberId, $csrf],
+        'a listing that does not exist' => [999999, $sellerId, $csrf],
+        'a listing still waiting for review' => [$pendingId, $sellerId, $csrf],
+        'a member who has blocked you' => [$blockerListingId, $blockerId, $csrf],
+        'a suspended member, cold (as the lister)' => [$freeId, $suspendedId, $csrf],
+        'a member waiting for approval, cold (as the lister)' => [$freeId, $waitingId, $csrf],
+        'a valid conversation without a CSRF token' => [$listingId, $sellerId, ''],
+        'a valid conversation with a wrong CSRF token' => [$listingId, $sellerId, str_repeat('0', strlen($csrf))],
+    ];
+    foreach ($refused as $label => [$toListing, $toUser, $token]) {
+        $before = $messageCount();
+        [$status] = http('POST', $base . "messages?listing={$toListing}&with={$toUser}", $cookies, ['csrf' => $token, 'body' => 'This must not be saved']);
+        if ($messageCount() !== $before) {
+            $problems[] = "[member] a message was saved for {$label} (HTTP {$status})";
+        }
+    }
+    $stray = (int) $db->query("SELECT COUNT(*) FROM messages WHERE body = 'This must not be saved'")->fetchColumn();
+    if ($stray !== 0) {
+        $problems[] = "[member] {$stray} refused message(s) ended up in the database";
     }
 } catch (Throwable $ex) {
     $problems[] = 'actions: ' . $ex->getMessage();
