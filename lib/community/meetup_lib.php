@@ -39,7 +39,7 @@ const MEETUP_CURRENT_SQL = "(m.active = 1 AND (
 /** Counts live listings from members in good standing. */
 const MEETUP_LISTING_COUNT_SQL = "(SELECT COUNT(*) FROM listing_meetups lm
     JOIN listings l ON l.id = lm.listing_id JOIN users u ON u.id = l.user_id
-    WHERE lm.meetup_id = m.id AND l.status = 'active' AND u.is_banned = 0)";
+    WHERE lm.meetup_id = m.id AND l.status = 'active' AND u.is_banned = 0 AND u.listings_paused_at IS NULL)";
 
 /** Upcoming events (next date first, undated last), then places (A–Z). */
 function current_meetups(): array

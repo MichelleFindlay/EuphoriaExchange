@@ -348,13 +348,14 @@ function validate_account(array $in): array
 function create_account(array $v, string $password, bool $admin = false, bool $pending = false, string $joinNote = ''): int
 {
     $stmt = db()->prepare(
-        'INSERT INTO users (username, email, password_hash, display_name, pronouns, area, is_admin, approval, join_note, email_verified_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ' . ($admin ? 'UTC_TIMESTAMP()' : 'NULL') . ')'
+        'INSERT INTO users (username, email, password_hash, display_name, pronouns, area, is_admin, approval, join_note, signup_ip_hash, email_verified_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ' . ($admin ? 'UTC_TIMESTAMP()' : 'NULL') . ')'
     );
     $stmt->execute([
         $v['username'], $v['email'], password_hash($password, PASSWORD_DEFAULT),
         $v['display_name'], $v['pronouns'], $v['area'], $admin ? 1 : 0,
         $pending && !$admin ? 'pending' : 'approved', $joinNote,
+        function_exists('network_hash') ? network_hash() : null, // a keyed hash, never the address itself
     ]);
     return (int) db()->lastInsertId();
 }
@@ -386,9 +387,11 @@ function needs_review(array $user): bool
     return setting('require_approval') === '1' && !is_admin($user);
 }
 
+/** Listings and bundles waiting for review. */
 function pending_count(): int
 {
-    return (int) db()->query("SELECT COUNT(*) FROM listings WHERE status = 'pending'")->fetchColumn();
+    return (int) db()->query("SELECT COUNT(*) FROM listings WHERE status = 'pending'")->fetchColumn()
+        + (function_exists('pending_bundle_count') ? pending_bundle_count() : 0);
 }
 
 /** Sends a site message about a listing (used for review decisions). */
@@ -417,6 +420,15 @@ function log_in(array $user): void
     session_regenerate_id(true);
     $_SESSION['user_id'] = (int) $user['id'];
     $_SESSION['session_version'] = (int) ($user['session_version'] ?? 0);
+    // A keyed hash of where they signed in from (never the address itself), so admins can be
+    // told if a suspended member seems to be back (see lib/members/moderation_lib.php).
+    if (function_exists('network_hash')) {
+        try {
+            db()->prepare('UPDATE users SET last_ip_hash = ? WHERE id = ?')->execute([network_hash(), (int) $user['id']]);
+        } catch (PDOException) {
+            // before the database upgrade
+        }
+    }
 }
 
 /**
@@ -497,6 +509,101 @@ function photo_url(?string $file): ?string
         return 'images/demo/' . $file;
     }
     return $file ? 'photo?file=' . rawurlencode($file) : null;
+}
+
+/**
+ * A smaller copy of a photo (at most PHOTO_THUMB_EDGE pixels) for cards, thumbnails and
+ * avatars, so a page of listings doesn't download every photo at full size.
+ */
+function photo_thumb_url(?string $file): ?string
+{
+    $url = photo_url($file);
+    return $url !== null && str_starts_with($url, 'photo?') ? $url . '&size=small' : $url;
+}
+
+/** A member's profile photo. The v= part changes with the photo, so browsers can keep it cached. */
+function profile_photo_url(int $userId, ?string $file, bool $small = true): string
+{
+    return 'profile-photo?id=' . $userId . '&v=' . substr((string) $file, 0, 8) . ($small ? '&size=small' : '');
+}
+
+/** Longest edge of the small copies of photos, in pixels (big enough for sharp cards on phones). */
+const PHOTO_THUMB_EDGE = 640;
+
+/** The sizes of copy a photo can be served at: size => [longest edge, folder in uploads]. */
+const PHOTO_SIZES = ['small' => [PHOTO_THUMB_EDGE, 'thumbs'], 'medium' => [1024, 'medium']];
+
+/** The main photo on a listing page: a 1024px copy, which is plenty on most screens. */
+function photo_medium_url(?string $file): ?string
+{
+    $url = photo_url($file);
+    return $url !== null && str_starts_with($url, 'photo?') ? $url . '&size=medium' : $url;
+}
+
+/** srcset for a listing's main photo: the medium copy, and the full size for large, sharp screens. */
+function photo_srcset(?string $file): string
+{
+    $full = photo_url($file);
+    if ($full === null || !str_starts_with($full, 'photo?')) {
+        return '';
+    }
+    return photo_medium_url($file) . ' ' . PHOTO_SIZES['medium'][0] . 'w, ' . $full . ' 1600w';
+}
+
+/**
+ * The path to a smaller copy of a photo ('small' or 'medium'), made the first time it's
+ * asked for and kept in its own folder in uploads. GIFs and animations (and anything GD
+ * can't read, or photos already that small) use the original.
+ */
+function photo_thumbnail_path(string $name, string $size = 'small'): string
+{
+    $original = config('upload_dir') . '/' . $name;
+    [$edge, $folder] = PHOTO_SIZES[$size] ?? PHOTO_SIZES['small'];
+    if (!preg_match('/^[a-f0-9]{32}\.(jpg|png|webp)$/', $name) || !function_exists('imagecreatefromstring')) {
+        return $original;
+    }
+    $dir = photo_upload_directory() . '/' . $folder;
+    $thumb = $dir . '/' . $name;
+    if (is_file($thumb)) {
+        return $thumb;
+    }
+    $info = @getimagesize($original);
+    if ($info === false || max($info[0], $info[1]) <= $edge || !photo_can_rotate($name)) {
+        return $original; // already small, or animated
+    }
+    $image = @imagecreatefromstring((string) file_get_contents($original));
+    if (!$image) {
+        return $original;
+    }
+    $scale = $edge / max($info[0], $info[1]);
+    $width = max(1, (int) round($info[0] * $scale));
+    $height = max(1, (int) round($info[1] * $scale));
+    $small = imagecreatetruecolor($width, $height);
+    $alpha = $info[2] !== IMAGETYPE_JPEG;
+    if ($alpha) {
+        imagealphablending($small, false);
+        imagesavealpha($small, true);
+        imagefill($small, 0, 0, imagecolorallocatealpha($small, 0, 0, 0, 127));
+    }
+    imagecopyresampled($small, $image, 0, 0, 0, 0, $width, $height, $info[0], $info[1]);
+    imagedestroy($image);
+    if (!is_dir($dir)) {
+        @mkdir($dir, 0775, true);
+    }
+    $temp = $thumb . '.' . bin2hex(random_bytes(4)) . '.tmp';
+    $saved = match ($info[2]) {
+        IMAGETYPE_JPEG => imagejpeg($small, $temp, 78),
+        IMAGETYPE_PNG => imagepng($small, $temp, 9),
+        IMAGETYPE_WEBP => imagewebp($small, $temp, 78),
+        default => false,
+    };
+    imagedestroy($small);
+    // Written under a temporary name first, so a half-written file is never served.
+    if (!$saved || !@rename($temp, $thumb)) {
+        @unlink($temp);
+        return $original;
+    }
+    return $thumb;
 }
 
 /** Escape a user string for use inside SQL LIKE (backslash is the escape character). */
@@ -656,7 +763,7 @@ function store_photo(?array $file): ?string
 
 /**
  * Stores a GIF or animated PNG/WebP as uploaded (GD would discard its animation frames),
- * with its metadata removed (see lib/image_meta_lib.php).
+ * with its metadata removed (see lib/core/image_meta_lib.php).
  */
 function store_original_photo(string $bytes, int $imageType, string $extension): string
 {
@@ -675,10 +782,10 @@ function store_original_photo(string $bytes, int $imageType, string $extension):
 
 /* ---------- Multiple photos per listing ---------- */
 
-/** A listing's photos in display order: [['id' => ..., 'file' => ...], ...] */
+/** A listing's photos in display order: [['id' => ..., 'file' => ..., 'alt_text' => ...], ...] */
 function listing_photos(int $listingId): array
 {
-    $stmt = db()->prepare('SELECT id, file FROM listing_photos WHERE listing_id = ? ORDER BY position, id');
+    $stmt = db()->prepare('SELECT id, file, alt_text FROM listing_photos WHERE listing_id = ? ORDER BY position, id');
     $stmt->execute([$listingId]);
     return $stmt->fetchAll();
 }
@@ -734,15 +841,63 @@ function store_photos(array $files): array
     return $stored;
 }
 
-/** Replaces a listing's photos with this ordered list and updates its cover photo. */
-function save_listing_photos(int $listingId, array $files): void
+/**
+ * Replaces a listing's photos with this ordered list and updates its cover photo.
+ * Each item is a filename, or ['file' => ..., 'alt' => 'description for screen readers'].
+ */
+function save_listing_photos(int $listingId, array $photos): void
 {
+    $photos = array_values(array_map(
+        static fn (string|array $p): array => is_array($p)
+            ? ['file' => (string) $p['file'], 'alt' => mb_substr(trim((string) ($p['alt'] ?? '')), 0, PHOTO_ALT_MAX)]
+            : ['file' => $p, 'alt' => ''],
+        $photos
+    ));
     db()->prepare('DELETE FROM listing_photos WHERE listing_id = ?')->execute([$listingId]);
-    $insert = db()->prepare('INSERT INTO listing_photos (listing_id, file, position) VALUES (?, ?, ?)');
-    foreach (array_values($files) as $pos => $file) {
-        $insert->execute([$listingId, $file, $pos]);
+    $insert = db()->prepare('INSERT INTO listing_photos (listing_id, file, alt_text, position) VALUES (?, ?, ?, ?)');
+    foreach ($photos as $pos => $photo) {
+        $insert->execute([$listingId, $photo['file'], $photo['alt'], $pos]);
     }
-    db()->prepare('UPDATE listings SET photo = ? WHERE id = ?')->execute([$files ? array_values($files)[0] : null, $listingId]);
+    db()->prepare('UPDATE listings SET photo = ? WHERE id = ?')->execute([$photos ? $photos[0]['file'] : null, $listingId]);
+    // Make the smaller copies now (cheap if they already exist), so nobody browsing waits for them.
+    foreach ($photos as $photo) {
+        foreach (array_keys(PHOTO_SIZES) as $size) {
+            photo_thumbnail_path($photo['file'], $size);
+        }
+    }
+}
+
+/**
+ * Puts a listing's kept photos in the order the lister chose ($order: photo ids, first is
+ * the cover), then applies one "id:up" / "id:down" move from the no-JavaScript buttons.
+ */
+function order_kept_photos(array $kept, array $order, string $move = ''): array
+{
+    $rank = array_flip(array_values(array_map('intval', $order)));
+    usort($kept, static fn (array $a, array $b): int =>
+        ($rank[(int) $a['id']] ?? PHP_INT_MAX) <=> ($rank[(int) $b['id']] ?? PHP_INT_MAX));
+    if (preg_match('/^(\d+):(up|down)$/', $move, $m)) {
+        $ids = array_map(static fn (array $p): int => (int) $p['id'], $kept);
+        $i = array_search((int) $m[1], $ids, true);
+        $j = $i === false ? false : ($m[2] === 'up' ? $i - 1 : $i + 1);
+        if ($i !== false && $j >= 0 && $j < count($kept)) {
+            [$kept[$i], $kept[$j]] = [$kept[$j], $kept[$i]];
+        }
+    }
+    return array_values($kept);
+}
+
+/** Longest photo description (alt text) a lister can write. */
+const PHOTO_ALT_MAX = 250;
+
+/**
+ * The alt text for a listing photo: the lister's own description when there is one,
+ * otherwise "Photo 2 of 4: Black boots".
+ */
+function listing_photo_alt(array $photo, int $index, int $count, string $title): string
+{
+    $alt = trim((string) ($photo['alt_text'] ?? ''));
+    return $alt !== '' ? $alt : 'Photo ' . ($index + 1) . ' of ' . $count . ': ' . $title;
 }
 
 /** Hides a listing while retaining its message history. */
@@ -778,10 +933,72 @@ function delete_listing(int $listingId): void
     }
 }
 
+/** Whether a stored photo can be turned: a still JPEG, PNG or WebP (GD would lose an animation's frames). */
+function photo_can_rotate(string $name): bool
+{
+    if (!preg_match('/^[a-f0-9]{32}\.(jpg|png|webp)$/', $name)) {
+        return false;
+    }
+    // Animation markers sit near the start of the file, so the first 64 KB is enough.
+    $bytes = @file_get_contents(config('upload_dir') . '/' . $name, false, null, 0, 1 << 16);
+    return $bytes !== false && strpos($bytes, 'acTL') === false && strpos($bytes, 'ANIM') === false && strpos($bytes, 'ANMF') === false;
+}
+
+/**
+ * Turns a stored photo clockwise by 90, 180 or 270 degrees and saves it under a new name
+ * (so browsers don't show the old one from their cache). Returns the new name; the caller
+ * deletes the old file once the listing is saved. Throws RuntimeException with a message to show.
+ */
+function rotate_stored_photo(string $name, int $clockwise): string
+{
+    if (!in_array($clockwise, [90, 180, 270], true) || !photo_can_rotate($name)) {
+        throw new RuntimeException('That photo can\'t be rotated. Animated photos and GIFs keep their original way up.');
+    }
+    $source = config('upload_dir') . '/' . $name;
+    $info = @getimagesize($source);
+    $image = $info ? @imagecreatefromstring((string) file_get_contents($source)) : false;
+    if (!$image) {
+        throw new RuntimeException('The photo could not be rotated. Please try again.');
+    }
+    $keepAlpha = $info[2] === IMAGETYPE_PNG || $info[2] === IMAGETYPE_WEBP;
+    if ($keepAlpha) {
+        imagealphablending($image, false);
+        imagesavealpha($image, true);
+    }
+    // GD turns anticlockwise for positive angles.
+    $rotated = imagerotate($image, -$clockwise, $keepAlpha ? imagecolorallocatealpha($image, 0, 0, 0, 127) : 0);
+    imagedestroy($image);
+    if (!$rotated) {
+        throw new RuntimeException('The photo could not be rotated. Please try again.');
+    }
+    if ($keepAlpha) {
+        imagealphablending($rotated, false);
+        imagesavealpha($rotated, true);
+    }
+    $extension = pathinfo($name, PATHINFO_EXTENSION);
+    $newName = bin2hex(random_bytes(16)) . '.' . $extension;
+    $destination = photo_upload_directory() . '/' . $newName;
+    $saved = match ($info[2]) {
+        IMAGETYPE_JPEG => imagejpeg($rotated, $destination, 82),
+        IMAGETYPE_PNG => imagepng($rotated, $destination, 9),
+        IMAGETYPE_WEBP => imagewebp($rotated, $destination, 82),
+        default => false,
+    };
+    imagedestroy($rotated);
+    if (!$saved || !is_file($destination)) {
+        @unlink($destination);
+        throw new RuntimeException('The rotated photo could not be saved. Please try again.');
+    }
+    return $newName;
+}
+
 function delete_photo(?string $name): void
 {
     if ($name && preg_match('/^[a-f0-9]{32}\.(jpg|png|webp|gif)$/', $name)) {
         @unlink(config('upload_dir') . '/' . $name);
+        foreach (PHOTO_SIZES as [, $folder]) {
+            @unlink(config('upload_dir') . '/' . $folder . '/' . $name); // its smaller copies, if made
+        }
     }
 }
 
@@ -789,10 +1006,24 @@ function delete_photo(?string $name): void
  * Sends a stored photo to the browser and stops, or a 404 if it isn't a valid image.
  * Callers decide who may see it first. The type is read from the file itself.
  */
-function serve_upload(string $name, string $cacheControl): never
+function serve_upload(string $name, string $cacheControl, string $size = ''): never
 {
-    $path = config('upload_dir') . '/' . $name;
-    $image = preg_match('/^[a-f0-9]{32}\.(jpg|png|webp|gif)$/', $name) && is_file($path) ? @getimagesize($path) : false;
+    $small = isset(PHOTO_SIZES[$size]);
+    if (!preg_match('/^[a-f0-9]{32}\.(jpg|png|webp|gif)$/', $name) || !is_file(config('upload_dir') . '/' . $name)) {
+        http_response_code(404);
+        exit;
+    }
+    $path = $small ? photo_thumbnail_path($name, $size) : config('upload_dir') . '/' . $name;
+    // Stored photos never change (a turned photo gets a new name), so a browser that already
+    // has this one just gets "not modified".
+    $etag = '"' . substr($name, 0, 32) . ($small ? '-' . $size : '') . '-' . (string) @filemtime($path) . '"';
+    header('Cache-Control: ' . $cacheControl);
+    header('ETag: ' . $etag);
+    if (trim((string) ($_SERVER['HTTP_IF_NONE_MATCH'] ?? '')) === $etag) {
+        http_response_code(304);
+        exit;
+    }
+    $image = @getimagesize($path);
     $types = [IMAGETYPE_JPEG => 'image/jpeg', IMAGETYPE_PNG => 'image/png', IMAGETYPE_WEBP => 'image/webp', IMAGETYPE_GIF => 'image/gif'];
     if ($image === false || !isset($types[$image[2]])) {
         http_response_code(404);
@@ -800,7 +1031,6 @@ function serve_upload(string $name, string $cacheControl): never
     }
     header('Content-Type: ' . $types[$image[2]]);
     header('Content-Length: ' . (string) filesize($path));
-    header('Cache-Control: ' . $cacheControl);
     readfile($path);
     exit;
 }

@@ -28,10 +28,66 @@ function safety_tips(): array
 }
 
 /**
- * Words that suggest a listing breaks the medication / sharps rules.
+ * Words that stop a listing, bundle or wanted post being saved. Admins can change the list
+ * (Admin → Settings → Word lists); until they do, it's default_banned_terms().
  * Matched as whole words, case-insensitive.
  */
 function banned_terms(): array
+{
+    $saved = function_exists('setting') ? setting('banned_terms') : null;
+    return $saved === null ? default_banned_terms() : parse_word_list($saved);
+}
+
+/**
+ * Words that send a listing or bundle to the Review tab before it goes live, even when
+ * listing review is off (Admin → Settings → Word lists). Empty by default.
+ */
+function review_terms(): array
+{
+    return parse_word_list(function_exists('setting') ? (string) setting('review_terms') : '');
+}
+
+/** One word or phrase per line (or comma-separated), lower-cased, without duplicates. */
+function parse_word_list(string $raw): array
+{
+    $words = [];
+    foreach (preg_split('/[,\r\n]+/u', $raw) ?: [] as $word) {
+        $word = mb_strtolower(trim(preg_replace('/\s+/u', ' ', $word) ?? ''));
+        if ($word !== '' && mb_strlen($word) <= 60) {
+            $words[$word] = true;
+        }
+    }
+    return array_slice(array_keys($words), 0, 500);
+}
+
+/** The words or phrases from $list found in $text (whole words, case-insensitive). */
+function find_terms_in(string $text, array $list): array
+{
+    if (!$list || trim($text) === '') {
+        return [];
+    }
+    // One pattern for the whole list (built once per list per page), rather than one per word.
+    static $patterns = [];
+    $key = md5(implode("\n", $list));
+    $patterns[$key] ??= '/(?<![\p{L}\p{N}])(' . implode('|', array_map(static fn (string $t): string => preg_quote($t, '/'), $list)) . ')(?![\p{L}\p{N}])/iu';
+    if (!preg_match_all($patterns[$key], $text, $matches)) {
+        return [];
+    }
+    $hits = array_flip(array_map('mb_strtolower', $matches[1]));
+    // Keep the list's own order and spelling, once each.
+    return array_values(array_filter($list, static fn (string $term): bool => isset($hits[mb_strtolower($term)])));
+}
+
+/** Review words found in the text (see review_terms()). */
+function find_review_terms(string $text): array
+{
+    return find_terms_in($text, review_terms());
+}
+
+/**
+ * The built-in list: words that suggest a listing breaks the medication / sharps rules.
+ */
+function default_banned_terms(): array
 {
     return [
         // Hormones and anti-androgens
@@ -52,14 +108,7 @@ function banned_terms(): array
 /** Returns the banned terms found in the given text. */
 function find_banned_terms(string $text): array
 {
-    $found = [];
-    foreach (banned_terms() as $term) {
-        $pattern = '/(?<![\p{L}\p{N}])' . preg_quote($term, '/') . '(?![\p{L}\p{N}])/iu';
-        if (preg_match($pattern, $text)) {
-            $found[] = $term;
-        }
-    }
-    return $found;
+    return find_terms_in($text, banned_terms());
 }
 
 /**

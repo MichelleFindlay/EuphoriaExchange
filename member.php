@@ -28,7 +28,7 @@ $listingVisibilitySql = $listingVisibilityParts ? '(' . implode(' OR ', $listing
 $stmt = db()->prepare(
     "SELECT u.id, u.username, u.display_name, u.pronouns, u.area, u.profile_area_visible,
             u.profile_text, u.profile_photo, u.show_last_seen, u.last_seen_at, u.created_at,
-            u.approval, u.email_verified_at, u.is_banned,
+            u.approval, u.email_verified_at, u.is_banned, u.listings_paused_at,
             (SELECT COUNT(*) FROM member_follows f JOIN users follower ON follower.id = f.follower_id
              WHERE f.followed_id = u.id AND follower.approval = 'approved' AND follower.is_banned = 0{$verifiedFollower}) AS follower_count,
             (SELECT COUNT(*) FROM member_follows f JOIN users followed ON followed.id = f.followed_id
@@ -54,13 +54,26 @@ if (!$isOwnProfile) {
 }
 
 $listings = [];
+$bundles = [];
 $socialMembers = [];
-$listingCountStmt = db()->prepare(
-    "SELECT COUNT(*) FROM listings l WHERE l.user_id = ? AND l.status = 'active' AND {$listingVisibilitySql}"
-);
-$listingCountStmt->execute([$memberId, ...$listingVisibilityParams]);
-$listingCount = (int) $listingCountStmt->fetchColumn();
-if ($tab === 'listings') {
+// A member taking a break has their listings hidden from everyone else.
+$memberPaused = listings_paused($member);
+$hideListings = $memberPaused && !$isOwnProfile;
+// The viewer's muted words and categories (their own profile always shows everything).
+[$muteSql, $muteParams] = $isOwnProfile ? ['', []] : muted_listing_filter($viewer);
+if ($muteSql !== '') {
+    $listingVisibilitySql .= ' AND ' . $muteSql;
+    array_push($listingVisibilityParams, ...$muteParams);
+}
+$listingCount = 0;
+if (!$hideListings) {
+    $listingCountStmt = db()->prepare(
+        "SELECT COUNT(*) FROM listings l WHERE l.user_id = ? AND l.status = 'active' AND {$listingVisibilitySql}"
+    );
+    $listingCountStmt->execute([$memberId, ...$listingVisibilityParams]);
+    $listingCount = (int) $listingCountStmt->fetchColumn();
+}
+if ($tab === 'listings' && !$hideListings) {
     $stmt = db()->prepare(
         "SELECT * FROM listings l WHERE l.user_id = ? AND l.status = 'active' AND {$listingVisibilitySql}
          ORDER BY created_at DESC, id DESC LIMIT 100"
@@ -68,7 +81,8 @@ if ($tab === 'listings') {
     $stmt->execute([$memberId, ...$listingVisibilityParams]);
     $listings = $stmt->fetchAll();
     favourite_counts(array_column($listings, 'id')); // one query for every card's heart
-} else {
+    $bundles = member_bundles($memberId, $viewer);
+} elseif ($tab !== 'listings') {
     $relation = $tab === 'followers' ? 'f.followed_id' : 'f.follower_id';
     $otherSide = $tab === 'followers' ? 'f.follower_id' : 'f.followed_id';
     $verifiedFilter = email_verification_required() ? ' AND u.email_verified_at IS NOT NULL' : '';
@@ -92,7 +106,7 @@ render_header($member['display_name']);
 <section class="member-profile">
     <div class="member-profile-avatar">
         <?php if ($member['profile_photo']): ?>
-            <img src="profile-photo?id=<?= $memberId ?>" alt="<?= e($member['display_name']) ?>’s profile photo">
+            <img src="<?= e(profile_photo_url($memberId, $member['profile_photo'])) ?>" alt="<?= e($member['display_name']) ?>’s profile photo">
         <?php else: ?>
             <span aria-hidden="true"><?= e(mb_strtoupper(mb_substr($member['display_name'], 0, 1))) ?></span>
         <?php endif; ?>
@@ -153,7 +167,23 @@ render_header($member['display_name']);
 </nav>
 
 <?php if ($tab === 'listings'): ?>
-    <?php if (!$listings): ?>
+    <?php if ($memberPaused): ?>
+        <p class="flash flash-info"><?= $isOwnProfile
+            ? 'Your listings are paused, so other members can\'t see them. <a href="my-listings#pause">Bring them back</a> when you\'re ready.'
+            : e($member['display_name']) . ' is taking a break, so their listings are hidden for now.' ?></p>
+    <?php endif; ?>
+    <?php if ($bundles): ?>
+        <section class="bundle-strip" aria-labelledby="bundles-title">
+            <h2 id="bundles-title">Bundle deals</h2>
+            <ul class="bundle-list">
+                <?php foreach ($bundles as $bundle): ?>
+                    <li><?= bundle_summary_link($bundle) ?></li>
+                <?php endforeach; ?>
+            </ul>
+        </section>
+    <?php endif; ?>
+    <?php if ($hideListings): ?>
+    <?php elseif (!$listings): ?>
         <div class="empty"><p>No active listings yet.</p></div>
     <?php else: ?>
         <div class="grid">
@@ -172,7 +202,7 @@ render_header($member['display_name']);
                 <li>
                     <a href="member?id=<?= (int) $socialMember['id'] ?>">
                         <?php if ($socialMember['profile_photo']): ?>
-                            <img src="profile-photo?id=<?= (int) $socialMember['id'] ?>" alt="">
+                            <img src="<?= e(profile_photo_url((int) $socialMember['id'], $socialMember['profile_photo'])) ?>" alt="" loading="lazy">
                         <?php else: ?>
                             <span class="member-social-avatar" aria-hidden="true"><?= e(mb_strtoupper(mb_substr($socialMember['display_name'], 0, 1))) ?></span>
                         <?php endif; ?>

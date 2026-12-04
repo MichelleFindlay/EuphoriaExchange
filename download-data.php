@@ -32,7 +32,8 @@ $rows = function (string $sql, array $params) {
 $account = [];
 foreach (['username', 'email', 'display_name', 'pronouns', 'area', 'profile_text', 'profile_area_visible', 'show_last_seen',
     'size_clothing', 'size_shoes', 'size_gear',
-    'last_seen_at', 'approval', 'approval_note', 'join_note', 'email_verified_at', 'discreet_mode', 'is_admin', 'created_at'] as $k) {
+    'last_seen_at', 'approval', 'approval_note', 'join_note', 'email_verified_at', 'discreet_mode', 'is_admin',
+    'listings_paused_at', 'checklist', 'created_at'] as $k) {
     if (array_key_exists($k, $user)) {
         $account[$k] = $user[$k];
     }
@@ -50,6 +51,10 @@ $account['two_factor_sign_in'] = [
 ];
 $account['push_devices'] = (int) $rows('SELECT COUNT(*) AS n FROM push_subscriptions WHERE user_id = ?', [$uid])[0]['n'];
 $account['good_swaps'] = good_swap_count($uid);
+$account['muted_words'] = muted_words($user);
+$account['muted_categories'] = muted_categories($user);
+$account['push_alerts_turned_off'] = push_muted_categories($user['push_muted'] ?? '');
+$account['warnings_from_the_site_team'] = $rows('SELECT reason, created_at FROM member_warnings WHERE user_id = ? ORDER BY created_at', [$uid]);
 
 $listings = $rows('SELECT * FROM listings WHERE user_id = ? ORDER BY created_at', [$uid]);
 $photoFiles = []; // [path inside the zip => file on disk]
@@ -59,7 +64,7 @@ foreach ($listings as &$l) {
     $l['photos'] = [];
     foreach (listing_photos((int) $l['id']) as $i => $p) {
         $name = 'photos/listing-' . (int) $l['id'] . '-' . ($i + 1) . '.' . pathinfo($p['file'], PATHINFO_EXTENSION);
-        $l['photos'][] = $name;
+        $l['photos'][] = ['file' => $name, 'description' => $p['alt_text']];
         $photoFiles[$name] = config('upload_dir') . '/' . $p['file'];
     }
     $l['events_and_places'] = array_column(listing_meetups((int) $l['id'], false), 'name');
@@ -94,12 +99,19 @@ $meetups = $rows(
     "SELECT p.created_at, IF(p.proposer_id = ?, 'you proposed', 'they proposed') AS who_proposed,
             other.display_name AS other_member, l.title AS about_listing, p.starts_at, p.location, p.meetup_name,
             p.note, p.status, IF(p.proposer_id = ?, p.proposer_completed_at, p.recipient_completed_at) AS you_confirmed_complete_at,
+            IF(p.proposer_id = ?, p.proposer_checkin, p.recipient_checkin) AS your_checkin_answer,
             (SELECT COUNT(*) FROM swap_feedback f WHERE f.proposal_id = p.id AND f.from_user_id = ?) AS you_said_it_went_well
      FROM meetup_proposals p
      JOIN users other ON other.id = IF(p.proposer_id = ?, p.recipient_id, p.proposer_id)
      LEFT JOIN listings l ON l.id = p.listing_id
      WHERE p.proposer_id = ? OR p.recipient_id = ? ORDER BY p.created_at",
-    [$uid, $uid, $uid, $uid, $uid, $uid]
+    [$uid, $uid, $uid, $uid, $uid, $uid, $uid]
+);
+$conversationStates = $rows(
+    "SELECT other.display_name AS other_member, l.title AS about_listing, IF(c.archived = 1, 'archived', 'kept in inbox') AS your_choice, c.updated_at
+     FROM conversation_states c JOIN users other ON other.id = c.other_id JOIN listings l ON l.id = c.listing_id
+     WHERE c.user_id = ? ORDER BY c.updated_at",
+    [$uid]
 );
 $eventRsvps = $rows(
     'SELECT r.event_date, r.created_at, m.name AS event_name, m.location
@@ -113,6 +125,13 @@ $charityDonations = $rows(
      WHERE d.seller_id = ? ORDER BY d.donated_at',
     [$uid]
 );
+$bundles = $rows('SELECT id, title, description, price_pence, status, review_note, created_at, updated_at
+                  FROM bundles WHERE user_id = ? ORDER BY created_at', [$uid]);
+foreach ($bundles as &$b) {
+    $b['listings'] = array_column($rows('SELECT l.title FROM bundle_listings bl JOIN listings l ON l.id = bl.listing_id
+                                         WHERE bl.bundle_id = ? ORDER BY bl.position', [(int) $b['id']]), 'title');
+}
+unset($b);
 $wanted = $rows('SELECT id, category, subcategory, title, description, size, area, needed_by, status, created_at, updated_at
                  FROM wanted_posts WHERE user_id = ? ORDER BY created_at', [$uid]);
 $wantedOffers = $rows('SELECT o.created_at, w.title AS wanted_post, l.title AS your_listing
@@ -134,11 +153,13 @@ $export = [
     'about' => "Your data from {$site}, downloaded " . gmdate('Y-m-d H:i') . ' UTC. Times are in UTC. Amounts are in pence.',
     'account' => $account,
     'listings' => $listings,
+    'bundles' => $bundles,
     'wanted_posts' => $wanted,
     'wanted_offers_you_made' => $wantedOffers,
     'messages' => $messages,
     'offers' => $offers,
     'meetup_plans' => $meetups,
+    'conversations_you_archived_or_kept' => $conversationStates,
     'event_rsvps' => $eventRsvps,
     'confirmed_charity_donations' => $charityDonations,
     'saved_searches' => $savedSearches,
@@ -160,7 +181,7 @@ if (class_exists('ZipArchive')) {
         $zip->addFromString("{$base}/data.json", (string) $json);
         $zip->addFromString("{$base}/README.txt",
             "Your data from {$site}\r\n\r\n"
-            . "data.json  - everything we hold about you: your account and preferences, listings, wanted posts,\r\n"
+            . "data.json  - everything we hold about you: your account and preferences (including muted words), listings, bundles, wanted posts,\r\n"
             . "             messages, offers, meet-up plans, favourites and saved searches, people you follow or blocked,\r\n"
             . "             event RSVPs, confirmed donations, reports you made and notifications. Open it in any text editor.\r\n"
             . "photos/    - your listing photos and profile photo.\r\n\r\n"

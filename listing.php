@@ -5,7 +5,7 @@ require_member_if_locked();
 
 $id = (int) ($_GET['id'] ?? 0);
 $stmt = db()->prepare(
-    'SELECT l.*, u.display_name, u.pronouns, u.profile_photo, u.created_at AS member_since, u.id AS owner_id, u.is_banned AS owner_banned,
+    'SELECT l.*, u.display_name, u.pronouns, u.profile_photo, u.created_at AS member_since, u.id AS owner_id, u.is_banned AS owner_banned, u.listings_paused_at AS owner_paused,
             (SELECT d.amount_pence FROM charity_donations d WHERE d.listing_id = l.id LIMIT 1) AS charity_donated_amount_pence
      FROM listings l JOIN users u ON u.id = l.user_id WHERE l.id = ?'
 );
@@ -37,12 +37,34 @@ if ($user && !$isOwner) {
     $savedStmt->execute([(int) $user['id'], (int) $l['id']]);
     $isSaved = (bool) $savedStmt->fetchColumn();
 }
-$photos = array_column(listing_photos((int) $l['id']), 'file');
-if (!$photos && $l['photo']) {
-    $photos = [$l['photo']];
+$photoRows = listing_photos((int) $l['id']);
+if (!$photoRows && $l['photo']) {
+    $photoRows = [['file' => $l['photo'], 'alt_text' => '']];
 }
+$photos = array_column($photoRows, 'file');
+$photoAlts = array_map(
+    static fn (array $p, int $i): string => listing_photo_alt($p, $i, count($photoRows), (string) $l['title']),
+    $photoRows, array_keys($photoRows)
+);
 $detailValues = listing_detail_values($l);
 $detailFields = listing_detail_fields($l['category'], $l['subcategory']);
+
+// Something the viewer has muted: ask before showing it (see lib/members/mute_lib.php).
+if ($user && !$isOwner && ($_GET['show'] ?? '') !== '1' && listing_is_muted($l, $user)) {
+    render_header('Hidden listing');
+    ?>
+    <div class="empty muted-listing">
+        <h1>This listing is hidden</h1>
+        <p>It matches one of your muted words or categories, so we've hidden it.</p>
+        <p><a class="button ghost" href="./">Back to browsing</a>
+            <a class="button ghost" href="listing?id=<?= (int) $l['id'] ?>&amp;show=1">Show it anyway</a></p>
+        <p class="hint"><a href="account#muted">Change what you've muted</a></p>
+    </div>
+    <?php
+    render_footer();
+    exit;
+}
+$bundles = $l['status'] === 'active' ? listing_bundles((int) $l['id'], $user) : [];
 
 render_header($l['title']);
 ?>
@@ -57,7 +79,8 @@ render_header($l['title']);
         <div class="listing-photo<?= $photos ? '' : ' no-photo' ?>">
             <?php if ($photos): ?>
                 <a href="<?= e(photo_url($photos[0])) ?>" data-lightbox="listing" id="gallery-link">
-                    <img src="<?= e(photo_url($photos[0])) ?>" alt="Photo 1 of <?= count($photos) ?>: <?= e($l['title']) ?>" id="gallery-main">
+                    <img src="<?= e(photo_medium_url($photos[0])) ?>"<?php if (($srcset = photo_srcset($photos[0])) !== ''): ?> srcset="<?= e($srcset) ?>" sizes="(max-width: 760px) 100vw, 560px"<?php endif; ?>
+                         alt="<?= e($photoAlts[0]) ?>" id="gallery-main">
                 </a>
             <?php else: ?>
                 <span aria-hidden="true"><?= e(mb_substr(category_name($l['category']), 0, 1)) ?></span>
@@ -68,8 +91,9 @@ render_header($l['title']);
             <div class="thumbs" role="list" aria-label="All photos">
                 <?php foreach ($photos as $i => $file): ?>
                     <a role="listitem" href="<?= e(photo_url($file)) ?>" class="thumb<?= $i === 0 ? ' is-current' : '' ?>"
-                       data-alt="Photo <?= $i + 1 ?> of <?= count($photos) ?>: <?= e($l['title']) ?>" data-lightbox="listing">
-                        <img src="<?= e(photo_url($file)) ?>" alt="Show photo <?= $i + 1 ?>" loading="lazy">
+                       data-alt="<?= e($photoAlts[$i]) ?>" data-lightbox="listing"
+                       data-medium="<?= e(photo_medium_url($file)) ?>" data-srcset="<?= e(photo_srcset($file)) ?>">
+                        <img src="<?= e(photo_thumb_url($file)) ?>" alt="Show photo <?= $i + 1 ?><?= trim((string) ($photoRows[$i]['alt_text'] ?? '')) !== '' ? ': ' . e($photoAlts[$i]) : '' ?>" loading="lazy">
                     </a>
                 <?php endforeach; ?>
             </div>
@@ -77,6 +101,9 @@ render_header($l['title']);
     </div>
 
     <div class="listing-info">
+        <?php if ($isOwner && listings_paused($user)): ?>
+            <p class="flash flash-info">Your listings are paused, so only you can see this one. <a href="my-listings#pause">Bring them back</a></p>
+        <?php endif; ?>
         <?php if ($l['status'] === 'done'): ?>
             <p class="flash flash-info">This listing has been marked as sold.</p>
         <?php elseif ($l['reserved']): ?>
@@ -150,9 +177,18 @@ render_header($l['title']);
 
         <div class="description"><?= nl2br(e($l['description'])) ?></div>
 
+        <?php if ($bundles): ?>
+            <div class="bundle-strip">
+                <p><strong>Part of <?= count($bundles) === 1 ? 'a bundle' : 'these bundles' ?></strong></p>
+                <ul class="bundle-list">
+                    <?php foreach ($bundles as $bundle): ?><li><?= bundle_summary_link($bundle) ?></li><?php endforeach; ?>
+                </ul>
+            </div>
+        <?php endif; ?>
+
         <a class="lister" href="member?id=<?= (int) $l['owner_id'] ?>" aria-label="View <?= e($l['display_name']) ?>'s profile">
             <?php if ($user && $l['profile_photo']): ?>
-                <img class="lister-avatar" src="profile-photo?id=<?= (int) $l['owner_id'] ?>" alt="">
+                <img class="lister-avatar" src="<?= e(profile_photo_url((int) $l['owner_id'], $l['profile_photo'])) ?>" alt="">
             <?php endif; ?>
             <span>
                 <strong><?= e($l['display_name']) ?></strong>
@@ -166,6 +202,7 @@ render_header($l['title']);
         <?php if ($isOwner): ?>
             <div class="owner-actions">
                 <a class="button" href="listing-form?id=<?= (int) $l['id'] ?>">Edit</a>
+                <a class="button ghost" href="listing-form?copy=<?= (int) $l['id'] ?>">List another like this</a>
                 <form method="post" action="listing-action" class="inline">
                     <?= csrf_field() ?>
                     <input type="hidden" name="id" value="<?= (int) $l['id'] ?>">
@@ -196,6 +233,8 @@ render_header($l['title']);
                 <?= csrf_field() ?>
                 <label for="body">Message <?= e($l['display_name']) ?> to arrange a meet-up</label>
                 <textarea id="body" name="body" rows="4" required maxlength="2000" placeholder="Hi! Is this still available? I could meet at…"></textarea>
+                <?= render_quick_replies(false, true) ?>
+                <?= render_also_ask_picker(also_ask_candidates((int) $l['owner_id'], (int) $l['id'], $user), (string) $l['display_name'], 'listing') ?>
                 <button type="submit" class="button">Send message</button>
                 <?php if ($l['kind'] === 'sell' && $l['price_pence']): ?>
                     <a class="button ghost" href="messages?listing=<?= (int) $l['id'] ?>&amp;with=<?= (int) $l['owner_id'] ?>#offers">Make an offer</a>

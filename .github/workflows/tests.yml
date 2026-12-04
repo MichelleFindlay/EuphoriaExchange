@@ -1,4 +1,4 @@
-# Runs on every push and pull request: PHP syntax check, regression tests, and the
+# Runs on every push and pull request: PHP and JavaScript syntax checks, regression tests, and the
 # smoke test (every page as a visitor, member, moderator and admin) against a
 # throwaway MariaDB database. See "Tests" in the README.
 name: Tests
@@ -52,10 +52,17 @@ jobs:
       - name: Syntax check
         run: |
           failed=0
-          for f in *.php lib/*.php tests/*.php tools/*.php; do
+          for f in *.php lib/*/*.php tests/*.php tools/*.php; do
             php -l "$f" > /dev/null || failed=1
           done
           exit $failed
+
+      # Node.js comes with GitHub's Ubuntu runners; this only checks the browser code parses.
+      - name: JavaScript syntax check
+        run: |
+          node --version
+          node --check js/app.js
+          node --check js/service-worker.js
 
       - name: Regression tests
         run: php tests/regression.php

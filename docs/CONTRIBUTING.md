@@ -40,6 +40,7 @@ You need PHP 8.1 or newer on the command line, with the `pdo_mysql`, `mbstring`,
 ```
 php tests/regression.php
 EUPHORIA_CONFIG=tests/test-config.php php tests/smoke.php
+node --check js/app.js   # if you have Node.js; CI runs this too
 ```
 
 - **`regression.php`** checks individual functions and needs no database. Add a check here when you fix a bug or add logic that can be tested on its own.
@@ -51,12 +52,21 @@ Both must pass before a pull request is merged.
 
 | Where | What |
 | --- | --- |
-| `*.php` in the root | One file per page or form handler. `listing.php` is served at `/listing`. |
-| `lib/` | Shared code, loaded by `bootstrap.php`. Never served directly. |
+| `*.php` in the root | One file per page or form handler. `listing.php` is served at `/listing`. These stay in the root because each file name is its web address. |
+| `lib/core/` | The database, shared helpers, page layout, background jobs, updates, site health, Markdown, QR codes and photo metadata. |
+| `lib/notify/` | Email, in-app notifications, push alerts and discreet mode. |
+| `lib/members/` | Sign-in security (two-factor, passkeys), blocking and visibility, muting, moderation tools, trust ("good swaps") and the getting-started checklist. |
+| `lib/listings/` | Categories, house rules and word lists, sizes, search, bundles, charity donations and offers. |
+| `lib/community/` | Events and places, meet-up check-ins, wanted posts, conversations, scam warnings, announcements and stats. |
+| `lib/demo/` | The demo and its example data. |
 | `database/schema.sql` | Every table. |
 | `css/style.css`, `js/app.js` | All styling and all browser code. |
 | `js/service-worker.js`, `pwa/` | Push notifications and the installable app. |
 | `tests/` | Regression and smoke tests, and the local development router. |
+| `tools/` | Command-line scripts: release signing, and the daily notifications job (normally run by `cron.php`). |
+| `docs/` | Accessibility, contributing, security and code of conduct. |
+
+Everything in `lib/` is loaded by `bootstrap.php` and never served directly. To add a shared file, put it in the folder that fits and add it to the list in `bootstrap.php`.
 
 Every page starts with `require __DIR__ . '/bootstrap.php';`, which sets security headers, starts the session and loads `lib/`. The rewrite rules in `.htaccess` (and `tests/router.php` locally) give each root file its clean address. You don't need to register new pages anywhere.
 
@@ -87,10 +97,10 @@ Every page starts with `require __DIR__ . '/bootstrap.php';`, which sets securit
 The site upgrades its own database, so a schema change has three parts:
 
 1. Change the `CREATE TABLE` in `database/schema.sql` (used for new sites).
-2. Add an upgrade step to `install_schema()` in `lib/db.php` that checks first and only then changes the table (for example `SHOW COLUMNS ... LIKE 'new_column'`, then `ALTER TABLE`), so existing sites catch up and it's safe to run again.
-3. Increase `SCHEMA_VERSION` in `lib/db.php`.
+2. Add an upgrade step to `install_schema()` in `lib/core/db.php` that checks first and only then changes the table (for example `SHOW COLUMNS ... LIKE 'new_column'`, then `ALTER TABLE`), so existing sites catch up and it's safe to run again.
+3. Increase `SCHEMA_VERSION` in `lib/core/db.php`.
 
-New tables get demo copies automatically. If your feature shows something in the demo, add example data to `lib/demo_seed.php`.
+New tables get demo copies automatically. If your feature shows something in the demo, add example data to `lib/demo/demo_seed.php`.
 
 ### HTML, CSS and JavaScript
 
@@ -113,4 +123,4 @@ New tables get demo copies automatically. If your feature shows something in the
 
 ## Licence
 
-Euphoria Exchange is licensed under the [GNU General Public License v3.0](LICENSE). By contributing, you agree that your contributions are licensed under the same terms.
+Euphoria Exchange is licensed under the [GNU General Public License v3.0](../LICENSE). By contributing, you agree that your contributions are licensed under the same terms.

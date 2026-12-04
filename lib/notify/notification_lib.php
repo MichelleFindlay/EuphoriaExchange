@@ -9,6 +9,9 @@ const MEMBER_NOTIFICATION_TYPES = [
     'search_digest',
     'listing_availability',
     'wanted',
+    'meetup_checkin',
+    'report_update',
+    'account_warning',
 ];
 
 function notification_target_is_safe(string $url): bool

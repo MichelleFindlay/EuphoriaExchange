@@ -97,33 +97,50 @@ header('Referrer-Policy: same-origin');
 header('X-Robots-Tag: noindex, nofollow, noarchive, nosnippet, noimageindex, noai, noimageai');
 header("Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; form-action 'self'; frame-ancestors 'none'");
 
-require __DIR__ . '/lib/demo_lib.php';
-require __DIR__ . '/lib/categories.php';
-require __DIR__ . '/lib/db.php';
-require __DIR__ . '/lib/helpers.php';
-require __DIR__ . '/lib/image_meta_lib.php';
-require __DIR__ . '/lib/updates_lib.php';
-require __DIR__ . '/lib/safety_lib.php';
-require __DIR__ . '/lib/house_rules.php';
-require __DIR__ . '/lib/meetup_lib.php';
-require __DIR__ . '/lib/saved_search_lib.php';
-require __DIR__ . '/lib/audit_lib.php';
-require __DIR__ . '/lib/charity_lib.php';
-require __DIR__ . '/lib/pages_lib.php';
-require __DIR__ . '/lib/notification_lib.php';
-require __DIR__ . '/lib/mail_lib.php';
-require __DIR__ . '/lib/push_lib.php';
-require __DIR__ . '/lib/twofa_lib.php';
-require __DIR__ . '/lib/webauthn_lib.php';
-require __DIR__ . '/lib/qr_lib.php';
-require __DIR__ . '/lib/jobs_lib.php';
-require __DIR__ . '/lib/discreet_lib.php';
-require __DIR__ . '/lib/wanted_lib.php';
-require __DIR__ . '/lib/trust_lib.php';
-require __DIR__ . '/lib/size_lib.php';
-require __DIR__ . '/lib/scam_lib.php';
-require __DIR__ . '/lib/offer_lib.php';
-require __DIR__ . '/lib/layout.php';
+// Shared code, in lib/ (core, notify, members, listings, community, demo). They only define
+// functions and constants, so the order matters only where a file uses another's constants
+// at load time; this order has always worked.
+foreach ([
+    'demo/demo_lib.php',
+    'listings/categories.php',
+    'core/db.php',
+    'core/helpers.php',
+    'core/image_meta_lib.php',
+    'core/updates_lib.php',
+    'members/safety_lib.php',
+    'members/mute_lib.php',
+    'listings/bundle_lib.php',
+    'community/announcement_lib.php',
+    'community/stats_lib.php',
+    'community/conversation_lib.php',
+    'community/checkin_lib.php',
+    'members/moderation_lib.php',
+    'core/markdown_lib.php',
+    'core/health_lib.php',
+    'members/checklist_lib.php',
+    'listings/house_rules.php',
+    'community/meetup_lib.php',
+    'listings/saved_search_lib.php',
+    'core/audit_lib.php',
+    'listings/charity_lib.php',
+    'core/pages_lib.php',
+    'notify/notification_lib.php',
+    'notify/mail_lib.php',
+    'notify/push_lib.php',
+    'members/twofa_lib.php',
+    'members/webauthn_lib.php',
+    'core/qr_lib.php',
+    'core/jobs_lib.php',
+    'notify/discreet_lib.php',
+    'community/wanted_lib.php',
+    'members/trust_lib.php',
+    'listings/size_lib.php',
+    'community/scam_lib.php',
+    'listings/offer_lib.php',
+    'core/layout.php',
+] as $libFile) {
+    require __DIR__ . '/lib/' . $libFile;
+}
 
 // In the demo, form submissions are refused (nothing can be changed).
 demo_refuse_changes();

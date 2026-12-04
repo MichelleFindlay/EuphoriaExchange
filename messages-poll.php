@@ -16,6 +16,9 @@ if (!is_approved($user)) {
     json_response(['error' => 'Messages are available once your account is ready.', 'redirect' => 'account-status'], 403);
 }
 $me = (int) $user['id'];
+// Read-only from here: release the session lock so this background check (every 30 seconds)
+// never makes a page the member opens at the same moment wait.
+session_write_close();
 $integer = static fn (string $key): int => is_scalar($_POST[$key] ?? null) ? max(0, (int) $_POST[$key]) : 0;
 $listingId = $integer('listing');
 $withId = $integer('with');
@@ -42,19 +45,22 @@ if ($listingId || $withId) {
     )->execute([$listingId, $withId, $me, $after]);
 
     $stmt = db()->prepare(
-        'SELECT id, sender_id, body, risk_flags, created_at FROM messages
+        'SELECT id, sender_id, body, risk_flags, listing_refs, bundle_id, created_at FROM messages
          WHERE listing_id = ? AND id > ?
            AND ((sender_id = ? AND recipient_id = ?) OR (sender_id = ? AND recipient_id = ?))
          ORDER BY id LIMIT 100'
     );
     $stmt->execute([$listingId, $after, $me, $withId, $withId, $me]);
+    $rows = $stmt->fetchAll();
+    $refs = message_refs_for($rows, $me);
     $messages = array_map(static fn (array $message): array => [
         'id' => (int) $message['id'],
         'sender_id' => (int) $message['sender_id'],
         'body' => $message['body'],
         'warning' => (int) $message['sender_id'] !== $me ? message_risk_warning((string) $message['risk_flags']) : '',
         'time' => nice_date($message['created_at']),
-    ], $stmt->fetchAll());
+        'refs' => $refs[(int) $message['id']] ?? ['bundle' => null, 'listings' => []],
+    ], $rows);
 
     $threadProposals = thread_meetup_proposals($listingId, $me, $withId);
     $feedbackGiven = feedback_given_for($me, array_column($threadProposals, 'id'));
@@ -87,24 +93,8 @@ if ($listingId || $withId) {
     ]);
 }
 
-$stmt = db()->prepare(
-    "SELECT t.listing_id, t.other_id, t.unread, m.id AS last_id, m.body, m.created_at, m.sender_id,
-            l.title, l.status, l.reserved, l.user_id, u.display_name
-     FROM (
-         SELECT listing_id,
-                CASE WHEN sender_id = :me1 THEN recipient_id ELSE sender_id END AS other_id,
-                MAX(id) AS last_id,
-                SUM(CASE WHEN recipient_id = :me2 AND read_at IS NULL THEN 1 ELSE 0 END) AS unread
-         FROM messages
-         WHERE sender_id = :me3 OR recipient_id = :me4
-         GROUP BY listing_id, other_id
-     ) t
-     JOIN messages m ON m.id = t.last_id
-     JOIN listings l ON l.id = t.listing_id
-     JOIN users u ON u.id = t.other_id
-     ORDER BY t.last_id DESC"
-);
-$stmt->execute([':me1' => $me, ':me2' => $me, ':me3' => $me, ':me4' => $me]);
+// The inbox, or the archive when the page is showing it (see lib/community/conversation_lib.php).
+$archivedView = is_string($_POST['view'] ?? null) && $_POST['view'] === 'archived';
 $threads = array_map(static fn (array $thread): array => [
     'listing_id' => (int) $thread['listing_id'],
     'other_id' => (int) $thread['other_id'],
@@ -118,7 +108,7 @@ $threads = array_map(static fn (array $thread): array => [
     'reserved' => (bool) $thread['reserved'],
     'user_id' => (int) $thread['user_id'],
     'display_name' => $thread['display_name'],
-], $stmt->fetchAll());
+], message_threads_for_user($me, $archivedView));
 
 json_response([
     'mode' => 'inbox',

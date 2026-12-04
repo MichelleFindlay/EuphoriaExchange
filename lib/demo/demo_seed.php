@@ -113,12 +113,22 @@ function demo_seed(PDO $pdo): void
 
     // Photos: a built-in illustration for every example listing (images/demo/demo-<name>.svg).
     $setPhoto = $pdo->prepare('UPDATE listings SET photo = ? WHERE id = ?');
-    $addPhoto = $pdo->prepare('INSERT INTO listing_photos (listing_id, file, position) VALUES (?, ?, 0)');
+    $addPhoto = $pdo->prepare('INSERT INTO listing_photos (listing_id, file, alt_text, position) VALUES (?, ?, ?, 0)');
+    // Photo descriptions for screen readers, as listers would write them (the rest use the generated text).
+    $photoDescriptions = [
+        'boots' => 'Black leather ankle boots with a chunky block heel, side view',
+        'binder' => 'Black half-length binder laid flat, slight stretching at the hem',
+        'wig' => 'Shoulder-length auburn wig with a soft wave, on a white stand',
+        'dress' => 'Green jersey wrap dress on a hanger',
+        'heels' => 'Pair of silver strappy heels',
+        'bag' => 'Small pink backpack with a sequin bow on the front',
+        'blazer' => 'Navy single-breasted blazer, front view',
+    ];
     foreach ($L as $key => $listingId) {
         $file = 'demo-' . ($key === 'sold' ? 'breton' : $key) . '.svg';
-        if (is_file(dirname(__DIR__) . '/images/demo/' . $file)) {
+        if (is_file(dirname(__DIR__, 2) . '/images/demo/' . $file)) {
             $setPhoto->execute([$file, $listingId]);
-            $addPhoto->execute([$listingId, $file]);
+            $addPhoto->execute([$listingId, $file, $photoDescriptions[$key] ?? '']);
         }
     }
 
@@ -161,6 +171,30 @@ function demo_seed(PDO $pdo): void
     // Someone pushing an unsafe payment, so the scam warning shows.
     $msg($L['jeans'], $kit, $alex, 'Hey, can you send a £5 deposit first by PayPal friends and family to hold them?', 2, false, 'deposit,unsafe_payment');
 
+    // Alex asks Riley about her party bundle (and her wig); they've met at the café, so
+    // Alex sees the "How did your meet-up go?" check-in.
+    $bundle = $ins('bundles', ['user_id' => $riley, 'title' => 'Party outfit bundle', 'price_pence' => 3500,
+        'description' => 'Dress, heels and bag that go together. I\'d love them to go as a set.', 'created_at' => $ago(36)]);
+    foreach ([$L['dress'], $L['heels'], $L['bag']] as $position => $listingId) {
+        $ins('bundle_listings', ['bundle_id' => $bundle, 'listing_id' => $listingId, 'position' => $position]);
+    }
+    $ins('messages', ['listing_id' => $L['dress'], 'sender_id' => $alex, 'recipient_id' => $riley,
+        'body' => 'Hi Riley! I\'d love the whole bundle, and could I see the wig too?', 'listing_refs' => (string) $L['wig'],
+        'bundle_id' => $bundle, 'created_at' => $ago(9), 'read_at' => $ago(8.5)]);
+    $msg($L['dress'], $riley, $alex, 'Of course! Shall we meet at the café this afternoon?', 8);
+    $msg($L['dress'], $alex, $riley, 'Perfect, see you there.', 7.5);
+    $ins('meetup_proposals', ['listing_id' => $L['dress'], 'proposer_id' => $riley, 'recipient_id' => $alex, 'meetup_id' => $cafe,
+        'meetup_name' => 'Friendly café meeting point', 'starts_at' => $ago(2), 'location' => 'Café near the bus station, Cheltenham',
+        'status' => 'accepted', 'checkin_sent_at' => $ago(1), 'created_at' => $ago(7.5), 'updated_at' => $ago(7)]);
+    // An older conversation Alex has archived.
+    $msg($L['sold'], $sam, $alex, 'Is the Breton top still around?', 380);
+    $msg($L['sold'], $alex, $sam, 'Sorry, it went at the swap!', 379);
+    $ins('conversation_states', ['user_id' => $alex, 'listing_id' => $L['sold'], 'other_id' => $sam, 'archived' => 1, 'updated_at' => $ago(300)]);
+
+    /* ---------- An announcement ---------- */
+    $ins('announcements', ['body' => 'The Winter Clothes Swap is next Saturday at the community hall, with a changing room and free tea.',
+        'link_url' => 'meetups', 'audience' => 'everyone', 'created_at' => $ago(12)]);
+
     /* ---------- Wanted posts ---------- */
     $wanted = $ins('wanted_posts', ['user_id' => $alex, 'category' => 'beauty', 'subcategory' => 'wigs', 'title' => 'Wig stand or foam head',
         'description' => 'Looking for a wig stand, any style. Happy to swap or pay a little.', 'size' => '', 'area' => 'Gloucester',
@@ -181,6 +215,7 @@ function demo_seed(PDO $pdo): void
         ['new_message', 'New offer', 'Jordan offered £9 for your “Black ankle boots”.', 'messages?listing=' . $L['boots'] . '&with=' . $jordan, 5, false],
         ['wanted', 'Someone can help with your wanted post', 'Riley offered a wig with stand.', 'listing?id=' . $L['wig'], 24, true],
         ['listing_approved', 'Listing approved', 'Your listing “Voice practice buddy” is live.', 'listing?id=' . $L['voice'], 15, true],
+        ['meetup_checkin', 'How did your meet-up go?', 'Did your meet-up about “Green wrap dress” go OK? Let us know privately.', 'messages?listing=' . $L['dress'] . '&with=' . $riley . '#checkin', 1, false],
     ] as [$type, $title, $body, $url, $hours, $read]) {
         $ins('notifications', ['user_id' => $alex, 'type' => $type, 'title' => $title, 'body' => $body, 'target_url' => $url,
             'created_at' => $ago($hours), 'read_at' => $read ? $ago($hours - 1) : null]);

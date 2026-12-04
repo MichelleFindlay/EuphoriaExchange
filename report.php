@@ -28,6 +28,12 @@ $resolveTarget = static function (string $type, int $id, int $reporter): ?array 
             ? ['label' => 'Listing: ' . $listing['title'], 'listing_id' => (int) $listing['id'], 'user_id' => (int) $listing['user_id']]
             : null;
     }
+    if ($type === 'bundle') {
+        $bundle = find_bundle($id);
+        return $bundle && (int) $bundle['owner_id'] !== $reporter && $bundle['status'] !== 'removed'
+            ? ['label' => 'Bundle: ' . $bundle['title'], 'bundle_id' => (int) $bundle['id'], 'user_id' => (int) $bundle['owner_id']]
+            : null;
+    }
     if ($type === 'message') {
         $stmt = db()->prepare('SELECT id, listing_id, sender_id, recipient_id, body FROM messages WHERE id = ?');
         $stmt->execute([$id]);
@@ -54,6 +60,26 @@ if (!$target) {
     exit;
 }
 
+// "Report a problem" from a meet-up check-in: the meet-up's details are filled in.
+$proposal = null;
+$proposalId = (int) ($_GET['proposal'] ?? 0);
+if ($proposalId && $type === 'member') {
+    $stmt = db()->prepare(
+        'SELECT p.*, l.title FROM meetup_proposals p JOIN listings l ON l.id = p.listing_id
+         WHERE p.id = ? AND ((p.proposer_id = ? AND p.recipient_id = ?) OR (p.proposer_id = ? AND p.recipient_id = ?))'
+    );
+    $stmt->execute([$proposalId, $me, $target['user_id'], $target['user_id'], $me]);
+    $proposal = $stmt->fetch() ?: null;
+    if ($proposal) {
+        $target['listing_id'] = (int) $proposal['listing_id'];
+        $target['label'] .= ' (meet-up about “' . $proposal['title'] . '”)';
+        if (!is_post()) {
+            $details = 'About our meet-up for “' . $proposal['title'] . '” on ' . meetup_proposal_when($proposal['starts_at'])
+                . ' at ' . $proposal['location'] . ".\n\nWhat happened: ";
+        }
+    }
+}
+
 if (is_post()) {
     verify_csrf();
     $reason = input($_POST, 'reason', 100);
@@ -68,17 +94,26 @@ if (is_post()) {
     }
     if (!$errors) {
         db()->prepare(
-            'INSERT INTO member_reports (reporter_id, target_user_id, listing_id, message_id, reason, details)
-             VALUES (?, ?, ?, ?, ?, ?)'
+            'INSERT INTO member_reports (reporter_id, target_user_id, listing_id, message_id, bundle_id, reason, details)
+             VALUES (?, ?, ?, ?, ?, ?, ?)'
         )->execute([
             $me,
             $target['user_id'] ?? null,
             $target['listing_id'] ?? null,
             $target['message_id'] ?? null,
+            $target['bundle_id'] ?? null,
             $reason,
             $details,
         ]);
         flash('success', 'Thanks. Your report has been sent to the site admins for review.');
+        if ($proposal) {
+            record_checkin((int) $proposal['id'], $me, 'problem');
+            flash('info', 'If you feel unsafe, stop messaging and block this member. If you\'re in danger, contact the emergency services.');
+            redirect('messages?listing=' . (int) $proposal['listing_id'] . '&with=' . (int) $target['user_id']);
+        }
+        if ($type === 'bundle') {
+            redirect('bundle?id=' . $targetId);
+        }
         if ($type === 'message') {
             redirect('messages?listing=' . (int) $target['listing_id'] . '&with=' . (int) $target['user_id']);
         }

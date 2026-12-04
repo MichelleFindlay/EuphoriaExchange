@@ -41,16 +41,31 @@ function exit_url(): string
 function render_header(string $title): void
 {
     $user = current_user();
-    $unread = $user ? unread_count((int) $user['id']) : 0;
-    $unreadNotifications = $user ? unread_notification_count((int) $user['id']) : 0;
+    // Unread messages and notifications in one query.
+    $unread = $unreadNotifications = 0;
+    if ($user) {
+        $counts = db()->prepare(
+            'SELECT (SELECT COUNT(*) FROM messages WHERE recipient_id = ? AND read_at IS NULL) AS messages,
+                    (SELECT COUNT(*) FROM notifications WHERE user_id = ? AND read_at IS NULL) AS notifications'
+        );
+        $counts->execute([(int) $user['id'], (int) $user['id']]);
+        ['messages' => $unread, 'notifications' => $unreadNotifications] = array_map('intval', $counts->fetch());
+    }
     $site = site_name();
-    $siteLogo = photo_url(setting('site_logo'));
+    $siteLogo = photo_thumb_url(setting('site_logo'));
     // Light/dark choice from the toggle (no cookie = follow the device setting).
     $theme = in_array($_COOKIE['theme'] ?? '', ['light', 'dark'], true) ? $_COOKIE['theme'] : '';
     // Accessibility choices, applied as classes so the page renders correctly straight away.
     $a11y = array_values(array_intersect(explode(',', is_string($_COOKIE['a11y'] ?? null) ? $_COOKIE['a11y'] : ''), A11Y_OPTIONS));
     $htmlClass = implode(' ', array_map(fn ($o) => 'a11y-' . $o, $a11y));
     $page = basename($_SERVER['SCRIPT_NAME'] ?? '', '.php');
+    // Drafts the browser can forget now they've been saved (see "drafts" in js/app.js).
+    $clearDrafts = array_values(array_filter(is_array($_SESSION['clear_drafts'] ?? null) ? $_SESSION['clear_drafts'] : [],
+        static fn ($k): bool => is_string($k) && (bool) preg_match('/^[a-z]+:\d+:[a-z0-9]+$/', $k)));
+    unset($_SESSION['clear_drafts']);
+    $announcements = current_announcements($user);
+    $qs = $_SERVER['QUERY_STRING'] ?? '';
+    $here = ($page === 'index' || $page === '' ? './' : $page) . ($qs !== '' ? '?' . $qs : '');
     $nav = function (string $href, string $label, string $extra = '') use ($page): string {
         $current = $page === ($href === './' ? 'index' : $href) ? ' aria-current="page"' : '';
         $mobileLabels = [
@@ -81,8 +96,9 @@ function render_header(string $title): void
     <link rel="icon" href="<?= e($siteLogo ?? 'icons/icon-192.png') ?>">
     <link rel="manifest" href="pwa/manifest.webmanifest">
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-    <link rel="stylesheet" href="css/style.css?v=<?= (int) @filemtime(dirname(__DIR__) . '/css/style.css') ?>">
-    <script src="js/app.js?v=<?= (int) @filemtime(dirname(__DIR__) . '/js/app.js') ?>" defer></script>
+    <?php if ($clearDrafts): ?><meta name="clear-drafts" content="<?= e(implode(' ', $clearDrafts)) ?>"><?php endif; ?>
+    <link rel="stylesheet" href="css/style.css?v=<?= (int) @filemtime(dirname(__DIR__, 2) . '/css/style.css') ?>">
+    <script src="js/app.js?v=<?= (int) @filemtime(dirname(__DIR__, 2) . '/js/app.js') ?>" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to main content</a>
@@ -96,7 +112,7 @@ function render_header(string $title): void
     </a>
 </div>
 
-<div class="a11y-panel" id="a11y-panel" role="dialog" aria-labelledby="a11y-title" hidden>
+<div class="a11y-panel" id="a11y-panel" role="dialog" aria-modal="true" aria-labelledby="a11y-title" hidden>
     <div class="a11y-panel-head">
         <h2 id="a11y-title">Accessibility</h2>
         <button type="button" class="a11y-close" id="a11y-close" aria-label="Close accessibility options">&#x2715;</button>
@@ -223,6 +239,19 @@ function render_header(string $title): void
             </form>
         </div>
     <?php endif; ?>
+    <?php foreach ($announcements as $a): $external = str_starts_with($a['link_url'], 'https://'); ?>
+        <div class="announcement" role="region" aria-label="Announcement">
+            <span class="announcement-icon" aria-hidden="true">&#9873;</span>
+            <p class="announcement-body"><?= nl2br(e($a['body'])) ?><?php if ($a['link_url'] !== ''): ?>
+                <a href="<?= e($a['link_url']) ?>"<?= $external ? ' target="_blank" rel="noopener noreferrer"' : '' ?>>More details<?= $external ? '<span class="sr-only"> (opens another site)</span>' : '' ?></a><?php endif; ?></p>
+            <form method="post" action="announcement-dismiss" class="announcement-dismiss">
+                <?= csrf_field() ?>
+                <input type="hidden" name="id" value="<?= (int) $a['id'] ?>">
+                <input type="hidden" name="return" value="<?= e($here) ?>">
+                <button type="submit" class="announcement-close" aria-label="Dismiss this announcement" title="Dismiss">&#x2715;</button>
+            </form>
+        </div>
+    <?php endforeach; ?>
     <?php foreach (take_flashes() as $f): ?>
         <div class="flash flash-<?= e($f['type']) ?>" role="status"><?= e($f['message']) ?></div>
     <?php endforeach; ?>
@@ -232,9 +261,30 @@ function render_header(string $title): void
 function render_footer(): void
 {
     $user = current_user();
-    // Wanted-post match alerts, when cron isn't set up (cheap; runs at most every few minutes).
-    if (function_exists('maybe_run_wanted_scan')) {
-        maybe_run_wanted_scan();
+    // Wanted-post match alerts and meet-up check-ins, when cron isn't set up (at most every
+    // few minutes). They run after the page has been sent where the server allows it
+    // (PHP-FPM / LiteSpeed), so nobody waits for them.
+    static $scansScheduled = false;
+    if (!$scansScheduled) {
+        $scansScheduled = true;
+        register_shutdown_function(static function (): void {
+            if (function_exists('cron_running') && cron_running()) {
+                return; // cron does these
+            }
+            if (function_exists('fastcgi_finish_request')) {
+                session_write_close();
+                fastcgi_finish_request();
+            } elseif (function_exists('litespeed_finish_request')) {
+                session_write_close();
+                litespeed_finish_request();
+            }
+            if (function_exists('maybe_run_wanted_scan')) {
+                maybe_run_wanted_scan();
+            }
+            if (function_exists('maybe_run_checkin_scan')) {
+                maybe_run_checkin_scan();
+            }
+        });
     }
     ?>
 </main>
@@ -308,10 +358,20 @@ function account_fields(array $v, array $errors): void
     <?php
 }
 
-/** Shows a field error, if any. */
+/**
+ * Shows a field error, if any. Each error gets its own id; app.js then links it to the
+ * field just before it (aria-describedby and aria-invalid), lists every error in a summary
+ * at the top of the form and moves focus there, so screen reader users hear what went wrong.
+ */
 function field_error(array $errors, string $key): string
 {
-    return isset($errors[$key]) ? '<p class="field-error">' . e($errors[$key]) . '</p>' : '';
+    static $count = 0;
+    if (!isset($errors[$key])) {
+        return '';
+    }
+    $count++;
+    return '<p class="field-error" id="error-' . e(preg_replace('/[^a-z0-9_-]/i', '-', $key)) . '-' . $count . '">'
+        . '<span class="sr-only">Error: </span>' . e($errors[$key]) . '</p>';
 }
 
 /** Listing ids the current member has favourited (one query per page). */
@@ -417,7 +477,7 @@ function listing_card_price(array $l): string
  */
 function listing_card(array $l, string $href = 'listing?id='): string
 {
-    $photo = photo_url($l['photo'] ?? null);
+    $photo = photo_thumb_url($l['photo'] ?? null);
     $isDemo = $href !== 'listing?id=';
     $link = $href . (int) $l['id'];
     $condition = CONDITIONS_SHORT[$l['item_condition'] ?? ''] ?? '';

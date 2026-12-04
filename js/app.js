@@ -88,6 +88,34 @@
     document.addEventListener('keydown', function (ev) {
       if (ev.key === 'Escape' && !a11yPanel.hidden) closePanel();
     });
+    // Keep keyboard focus inside the panel while it's open (Tab and Shift+Tab wrap round).
+    a11yPanel.addEventListener('keydown', function (ev) {
+      if (ev.key !== 'Tab') return;
+      var focusables = Array.prototype.filter.call(
+        a11yPanel.querySelectorAll('button, input, [href], select, textarea, [tabindex]:not([tabindex="-1"])'),
+        function (el) { return !el.disabled && el.offsetParent !== null; }
+      );
+      // Radio buttons in a group are one Tab stop: keep only the checked (or first) one.
+      var seenGroups = {};
+      focusables = focusables.filter(function (el) {
+        if (el.type !== 'radio') return true;
+        var group = a11yPanel.querySelector('input[type="radio"][name="' + el.name + '"]:checked');
+        if (seenGroups[el.name]) return false;
+        if (group && group !== el) return false;
+        seenGroups[el.name] = true;
+        return true;
+      });
+      if (!focusables.length) return;
+      var first = focusables[0];
+      var last = focusables[focusables.length - 1];
+      if (ev.shiftKey && (document.activeElement === first || !a11yPanel.contains(document.activeElement))) {
+        ev.preventDefault();
+        last.focus();
+      } else if (!ev.shiftKey && document.activeElement === last) {
+        ev.preventDefault();
+        first.focus();
+      }
+    });
     document.addEventListener('click', function (ev) {
       if (!a11yPanel.hidden && !a11yPanel.contains(ev.target) && !a11yToggle.contains(ev.target)) closePanel();
     });
@@ -363,6 +391,42 @@
       var empty = document.getElementById('messages-empty');
       if (empty) empty.hidden = data.threads.length !== 0;
     };
+    // "About the bundle" / "Also asking about" under a message (same markup as render_message_refs()).
+    var refLink = function (item) {
+      if (!item.url) return document.createTextNode(item.title);
+      var a = document.createElement('a');
+      a.href = item.url;
+      a.textContent = item.title;
+      return a;
+    };
+    var renderMessageRefs = function (refs) {
+      if (!refs || (!refs.bundle && !(refs.listings && refs.listings.length))) return null;
+      var box = document.createElement('div');
+      box.className = 'message-refs';
+      if (refs.bundle) {
+        var p = document.createElement('p');
+        var label = document.createElement('span');
+        label.className = 'meta';
+        label.textContent = 'About the bundle: ';
+        p.appendChild(label);
+        p.appendChild(refLink(refs.bundle));
+        box.appendChild(p);
+      }
+      if (refs.listings && refs.listings.length) {
+        var intro = document.createElement('p');
+        intro.className = 'meta';
+        intro.textContent = 'Also asking about:';
+        box.appendChild(intro);
+        var list = document.createElement('ul');
+        refs.listings.forEach(function (item) {
+          var li = document.createElement('li');
+          li.appendChild(refLink(item));
+          list.appendChild(li);
+        });
+        box.appendChild(list);
+      }
+      return box;
+    };
     var renderMessages = function (data) {
       if (!data.messages.length) return;
       var nearBottom = messageThread.scrollHeight - messageThread.scrollTop - messageThread.clientHeight < 120;
@@ -382,6 +446,8 @@
         meta.className = 'bubble-meta';
         meta.textContent = (message.sender_id === Number(messageThread.dataset.userId) ? 'You' : messageThread.dataset.otherName) + ' · ' + message.time;
         row.appendChild(body);
+        var refs = renderMessageRefs(message.refs);
+        if (refs) row.appendChild(refs);
         row.appendChild(meta);
         if (message.warning) {
           var warn = document.createElement('p');
@@ -403,6 +469,7 @@
       if (polling || document.hidden) return;
       polling = true;
       var payload = new URLSearchParams({ csrf: csrf });
+      if (messageInbox && messageInbox.dataset.view) payload.set('view', messageInbox.dataset.view);
       if (messageThread) {
         payload.set('listing', messageThread.dataset.listingId);
         payload.set('with', messageThread.dataset.withId);
@@ -828,7 +895,10 @@
       thumb.addEventListener('click', function (ev) {
         ev.preventDefault();
         ev.stopPropagation(); // swap the main photo rather than opening the viewer
-        main.src = thumb.href;
+        // The medium copy (and full size for sharp screens); the viewer still opens the full photo.
+        if (thumb.getAttribute('data-srcset')) main.srcset = thumb.getAttribute('data-srcset');
+        else main.removeAttribute('srcset');
+        main.src = thumb.getAttribute('data-medium') || thumb.href;
         main.alt = thumb.getAttribute('data-alt');
         document.getElementById('gallery-link').href = thumb.href;
         document.querySelectorAll('.gallery .thumbs .thumb').forEach(function (t) { t.classList.remove('is-current'); });
@@ -987,8 +1057,201 @@
         note.textContent = n ? n + (n === 1 ? ' photo' : ' photos') + ' selected.' : '';
         note.className = 'hint';
       }
+      buildNewPhotoAlts();
     });
   }
+
+  // A "Describe this photo" box for each newly picked photo, with a small preview so
+  // it's clear which is which. The boxes are sent in the same order as the files.
+  function buildNewPhotoAlts() {
+    var box = document.getElementById('new-photo-alts');
+    if (!box || !photoInput) return;
+    var previous = Array.prototype.map.call(box.querySelectorAll('input'), function (i) { return i.value; });
+    box.textContent = '';
+    var files = Array.prototype.slice.call(photoInput.files || []);
+    box.hidden = files.length === 0;
+    files.forEach(function (file, i) {
+      var tile = document.createElement('div');
+      tile.className = 'photo-tile';
+      var img = document.createElement('img');
+      img.alt = '';
+      img.setAttribute('data-no-lightbox', '');
+      if (window.FileReader && file.size < 15 * 1024 * 1024 && /^image\//.test(file.type)) {
+        var reader = new FileReader();
+        reader.onload = function () { img.src = reader.result; };
+        reader.readAsDataURL(file);
+      }
+      var label = document.createElement('label');
+      label.htmlFor = 'new-photo-alt-' + i;
+      label.className = 'photo-alt-label';
+      label.textContent = 'Describe new photo ' + (i + 1) + ' (' + file.name + ') ';
+      var hint = document.createElement('span');
+      hint.className = 'hint';
+      hint.textContent = 'optional';
+      label.appendChild(hint);
+      var input = document.createElement('input');
+      input.id = 'new-photo-alt-' + i;
+      input.name = 'new_photo_alt[]';
+      input.maxLength = 250;
+      input.placeholder = 'e.g. Front view, laid flat';
+      input.value = previous[i] || '';
+      tile.appendChild(img);
+      tile.appendChild(label);
+      tile.appendChild(input);
+      box.appendChild(tile);
+    });
+  }
+
+  // Drafts: forms marked data-draft="key" keep a copy of what's typed in this browser's
+  // storage, so a dropped connection or a closed tab doesn't lose a long listing. Photos
+  // can't be kept. The key includes the member's id, so other accounts on a shared device
+  // never see it; drafts are removed after publishing (the server asks via a
+  // <meta name="clear-drafts">), on logging out, and after 14 days.
+  var DRAFT_PREFIX = 'ee-draft:';
+  var DRAFT_DAYS = 14;
+  var storage = null;
+  try {
+    storage = window.localStorage;
+    storage.getItem('x');
+  } catch (e) {
+    storage = null;
+  }
+  var clearAllDrafts = function () {
+    if (!storage) return;
+    try {
+      for (var i = storage.length - 1; i >= 0; i--) {
+        var k = storage.key(i);
+        if (k && k.indexOf(DRAFT_PREFIX) === 0) storage.removeItem(k);
+      }
+    } catch (e) { /* storage unavailable */ }
+  };
+  if (storage) {
+    var clearMeta = document.querySelector('meta[name="clear-drafts"]');
+    if (clearMeta) {
+      clearMeta.getAttribute('content').split(' ').forEach(function (key) {
+        if (key) { try { storage.removeItem(DRAFT_PREFIX + key); } catch (e) { /* ignore */ } }
+      });
+    }
+    // Forget old drafts.
+    try {
+      for (var d = storage.length - 1; d >= 0; d--) {
+        var dk = storage.key(d);
+        if (!dk || dk.indexOf(DRAFT_PREFIX) !== 0) continue;
+        var saved = JSON.parse(storage.getItem(dk) || '{}');
+        if (!saved.at || Date.now() - saved.at > DRAFT_DAYS * 86400000) storage.removeItem(dk);
+      }
+    } catch (e) { /* ignore */ }
+    document.querySelectorAll('form[action="logout"]').forEach(function (f) {
+      f.addEventListener('submit', clearAllDrafts);
+    });
+  }
+  document.querySelectorAll('form[data-draft]').forEach(function (draftForm) {
+    if (!storage) return;
+    var key = DRAFT_PREFIX + draftForm.getAttribute('data-draft');
+    var skip = function (el) {
+      return !el.name || el.disabled || el.name === 'csrf' || el.name === 'new_photo_alt[]'
+        || ['file', 'password', 'hidden', 'submit', 'button'].indexOf(el.type) !== -1;
+    };
+    var collect = function () {
+      var fields = {};
+      Array.prototype.forEach.call(draftForm.elements, function (el) {
+        if (skip(el)) return;
+        if (el.type === 'checkbox') {
+          fields[el.name] = fields[el.name] || [];
+          if (el.checked) fields[el.name].push(el.value);
+        } else if (el.type === 'radio') {
+          if (el.checked) fields[el.name] = el.value;
+        } else if (el.tagName === 'SELECT' && el.multiple) {
+          fields[el.name] = Array.prototype.filter.call(el.options, function (o) { return o.selected; }).map(function (o) { return o.value; });
+        } else {
+          fields[el.name] = el.value;
+        }
+      });
+      return fields;
+    };
+    // What the page looked like once its own scripts had set it up (they run after this),
+    // so opening a form and leaving without typing doesn't count as a draft.
+    var initial = null;
+    setTimeout(function () { if (initial === null) initial = JSON.stringify(collect()); }, 0);
+    var timer = null;
+    var save = function () {
+      clearTimeout(timer);
+      if (initial === null) return;
+      var fields = collect();
+      var json = JSON.stringify(fields);
+      try {
+        if (json === initial) {
+          storage.removeItem(key); // nothing changed from the page as loaded
+        } else {
+          storage.setItem(key, JSON.stringify({ at: Date.now(), fields: fields }));
+        }
+      } catch (e) { /* storage full or blocked */ }
+    };
+    var later = function () { clearTimeout(timer); timer = setTimeout(save, 600); };
+    draftForm.addEventListener('input', later);
+    draftForm.addEventListener('change', later);
+    window.addEventListener('pagehide', save);
+
+    if (!draftForm.hasAttribute('data-draft-restore')) return; // the server re-showed the form with its own values
+    var draft = null;
+    try { draft = JSON.parse(storage.getItem(key) || 'null'); } catch (e) { draft = null; }
+    if (!draft || !draft.fields) return;
+    Object.keys(draft.fields).forEach(function (name) {
+      var value = draft.fields[name];
+      Array.prototype.forEach.call(draftForm.elements, function (el) {
+        if (el.name !== name || skip(el)) return;
+        if (el.type === 'checkbox') {
+          el.checked = Array.isArray(value) && value.indexOf(el.value) !== -1;
+        } else if (el.type === 'radio') {
+          el.checked = el.value === value;
+        } else if (el.tagName === 'SELECT' && el.multiple) {
+          Array.prototype.forEach.call(el.options, function (o) { o.selected = Array.isArray(value) && value.indexOf(o.value) !== -1; });
+        } else if (typeof value === 'string') {
+          el.value = value;
+        }
+      });
+    });
+    // Let the form's own scripts catch up (category rules, size lists, charity box...).
+    Array.prototype.forEach.call(draftForm.querySelectorAll('select, input[type="radio"]:checked, input[type="checkbox"]'), function (el) {
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    var notice = document.createElement('div');
+    notice.className = 'flash flash-info draft-notice';
+    notice.setAttribute('role', 'status');
+    var when = new Date(draft.at);
+    notice.appendChild(document.createTextNode('We\'ve brought back what you were typing on '
+      + when.toLocaleDateString() + ' at ' + when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      + '. Photos aren\'t kept, so add them again. '));
+    var discard = document.createElement('button');
+    discard.type = 'button';
+    discard.className = 'button small ghost';
+    discard.textContent = 'Start again';
+    discard.addEventListener('click', function () {
+      try { storage.removeItem(key); } catch (e) { /* ignore */ }
+      window.location.reload();
+    });
+    notice.appendChild(discard);
+    draftForm.parentNode.insertBefore(notice, draftForm);
+    initial = ''; // the restored copy counts as changed, so it keeps being saved
+  });
+
+  // Announcements: dismiss without reloading (the server remembers it in a cookie, so the
+  // plain form still works without JavaScript).
+  document.querySelectorAll('form.announcement-dismiss').forEach(function (f) {
+    f.addEventListener('submit', function (ev) {
+      var id = f.querySelector('input[name="id"]').value;
+      var match = document.cookie.match(/(?:^|;\s*)dismissed_notices=([^;]*)/);
+      var ids = match ? decodeURIComponent(match[1]).split('.').filter(Boolean) : [];
+      if (ids.indexOf(id) === -1) ids.unshift(id);
+      var secure = window.location.protocol === 'https:' ? '; Secure' : '';
+      document.cookie = 'dismissed_notices=' + ids.slice(0, 20).join('.') + '; path=/; max-age=31536000; SameSite=Lax' + secure;
+      ev.preventDefault();
+      var box = f.closest('.announcement');
+      if (box) box.remove();
+      var main = document.getElementById('main');
+      if (main) main.focus();
+    });
+  });
 
   // Browser and installed-mobile-app push notifications.
   var pushBox = document.getElementById('push-settings');
@@ -1109,6 +1372,195 @@
       });
     }
   }
+
+  // Quick replies: with JavaScript, a tap puts the text in the message box to check (and
+  // edit, e.g. the day) before sending. Without it, the button sends the text straight away.
+  document.addEventListener('click', function (ev) {
+    var btn = ev.target.closest ? ev.target.closest('.quick-reply') : null;
+    if (!btn) return;
+    var box = btn.form && btn.form.querySelector('textarea[name="body"]');
+    if (!box) return;
+    ev.preventDefault();
+    var text = btn.getAttribute('data-text') || btn.textContent;
+    box.value = box.value.trim() === '' ? text : box.value.replace(/\s+$/, '') + '\n' + text;
+    box.focus();
+    box.setSelectionRange(box.value.length, box.value.length);
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+
+  // Photo order on the edit form: the arrows move a photo straight away (saved with the
+  // listing). Without JavaScript they submit the form, which saves with that photo moved.
+  var photoManager = document.getElementById('photo-manager');
+  if (photoManager) {
+    var orderStatus = document.getElementById('photo-order-status');
+    var renumber = function () {
+      var tiles = photoManager.querySelectorAll('.photo-tile');
+      Array.prototype.forEach.call(tiles, function (tile, i) {
+        var text = tile.querySelector('.photo-position-text');
+        if (text) text.textContent = 'Photo ' + (i + 1) + (i === 0 ? ' (cover)' : '');
+        var up = tile.querySelector('[data-move="up"]');
+        var down = tile.querySelector('[data-move="down"]');
+        if (up) { up.disabled = i === 0; up.setAttribute('aria-label', 'Move photo ' + (i + 1) + ' earlier'); }
+        if (down) { down.disabled = i === tiles.length - 1; down.setAttribute('aria-label', 'Move photo ' + (i + 1) + ' later'); }
+      });
+    };
+    photoManager.addEventListener('click', function (ev) {
+      var btn = ev.target.closest('[data-move]');
+      if (!btn) return;
+      ev.preventDefault();
+      var tile = btn.closest('.photo-tile');
+      var dir = btn.getAttribute('data-move');
+      if (dir === 'up' && tile.previousElementSibling) {
+        photoManager.insertBefore(tile, tile.previousElementSibling);
+      } else if (dir === 'down' && tile.nextElementSibling) {
+        photoManager.insertBefore(tile.nextElementSibling, tile);
+      } else {
+        return;
+      }
+      renumber();
+      var position = Array.prototype.indexOf.call(photoManager.querySelectorAll('.photo-tile'), tile) + 1;
+      if (orderStatus) orderStatus.textContent = 'Moved to position ' + position + (position === 1 ? ', the cover photo' : '') + '. Save to keep this order.';
+      var focusTarget = btn.disabled ? tile.querySelector('[data-move]:not([disabled])') : btn;
+      if (focusTarget) focusTarget.focus();
+      draftNudge(btn.form);
+    });
+  }
+  function draftNudge(f) { if (f) f.dispatchEvent(new Event('change', { bubbles: true })); }
+
+  // Event flyers: a print button (the browser's own Print works too).
+  var printFlyer = document.getElementById('print-flyer');
+  if (printFlyer) {
+    printFlyer.hidden = false;
+    printFlyer.addEventListener('click', function () { window.print(); });
+  }
+
+  // Quick reasons in the admin Review tab: a tap fills the reason box, ready to edit.
+  document.querySelectorAll('.quick-reasons').forEach(function (group) {
+    var box = document.getElementById(group.getAttribute('data-for'));
+    if (!box) return;
+    group.hidden = false;
+    group.addEventListener('click', function (ev) {
+      var btn = ev.target.closest('button[data-text]');
+      if (!btn) return;
+      ev.preventDefault();
+      ev.stopPropagation(); // not a quick reply in a message form
+      box.value = btn.getAttribute('data-text');
+      box.focus();
+      box.setSelectionRange(box.value.length, box.value.length);
+    });
+  });
+
+  // Rotating photos on the edit form: show the turn straight away (it's saved with the listing).
+  document.querySelectorAll('select[data-rotate-photo]').forEach(function (select) {
+    var img = select.closest('.photo-tile') && select.closest('.photo-tile').querySelector('img');
+    var sync = function () {
+      if (!img) return;
+      img.classList.remove('rotate-90', 'rotate-180', 'rotate-270');
+      if (select.value !== '0') img.classList.add('rotate-' + select.value);
+    };
+    select.addEventListener('change', sync);
+    sync();
+  });
+
+  // Form errors that screen readers can hear. Each error (from field_error()) is linked to
+  // the field just before it: the field gets aria-invalid and aria-describedby, so its error
+  // is read out with it. Every error is also listed in a summary at the top of its form,
+  // with links to the fields, and focus moves to the summary when the page loads.
+  // Errors that already announce themselves (role="alert") are left alone.
+  (function () {
+    var controlSel = 'input:not([type="hidden"]):not([type="submit"]):not([type="button"]), select, textarea';
+    var counter = 0;
+    var ensureId = function (el, prefix) {
+      if (!el.id) el.id = prefix + '-' + (++counter);
+      return el.id;
+    };
+    var fieldBefore = function (err) {
+      var node = err;
+      for (var depth = 0; node && depth < 4; depth++) {
+        for (var sib = node.previousElementSibling; sib; sib = sib.previousElementSibling) {
+          var controls = sib.matches(controlSel) ? [sib] : sib.querySelectorAll(controlSel);
+          if (controls.length) return controls[controls.length - 1];
+        }
+        var parent = node.parentElement;
+        if (!parent || parent.tagName === 'FORM') return null;
+        if (parent.tagName === 'FIELDSET') return parent; // an error at the top of a group of choices
+        node = parent;
+      }
+      return null;
+    };
+    var fieldAfter = function (err) {
+      var scope = err.closest('form') || document;
+      var all = Array.prototype.slice.call(scope.querySelectorAll(controlSel));
+      for (var i = 0; i < all.length; i++) {
+        if (err.compareDocumentPosition(all[i]) & Node.DOCUMENT_POSITION_FOLLOWING) return all[i];
+      }
+      return null;
+    };
+    var summaries = [];
+    var byForm = [];
+    document.querySelectorAll('.field-error').forEach(function (err) {
+      if (err.getAttribute('role') === 'alert' || err.closest('[role="alert"]')) return;
+      ensureId(err, 'field-error');
+      var target = fieldBefore(err) || fieldAfter(err);
+      if (target && target.matches('input[type="radio"], input[type="checkbox"]') && target.closest('fieldset')) {
+        target = target.closest('fieldset');
+      }
+      var focusable = target;
+      if (target) {
+        var described = (target.getAttribute('aria-describedby') || '').split(' ').filter(Boolean);
+        if (described.indexOf(err.id) === -1) described.push(err.id);
+        target.setAttribute('aria-describedby', described.join(' '));
+        if (target.tagName === 'FIELDSET') {
+          focusable = target.querySelector(controlSel);
+        } else {
+          target.setAttribute('aria-invalid', 'true');
+        }
+      }
+      var formEl = err.closest('form');
+      var group = null;
+      byForm.forEach(function (g) { if (g.form === formEl) group = g; });
+      if (!group) {
+        group = { form: formEl, items: [] };
+        byForm.push(group);
+      }
+      group.items.push({ text: err.textContent.replace(/^\s*Error:\s*/, '').trim(), field: focusable });
+    });
+    byForm.forEach(function (group) {
+      if (!group.form) return;
+      var box = document.createElement('div');
+      box.className = 'error-summary';
+      box.setAttribute('role', 'alert');
+      box.tabIndex = -1;
+      var heading = document.createElement('h2');
+      heading.textContent = group.items.length === 1 ? 'There\'s a problem' : 'There are ' + group.items.length + ' problems';
+      box.appendChild(heading);
+      var list = document.createElement('ul');
+      group.items.forEach(function (item) {
+        var li = document.createElement('li');
+        if (item.field) {
+          var a = document.createElement('a');
+          a.href = '#' + ensureId(item.field, 'field');
+          a.textContent = item.text;
+          a.addEventListener('click', function (ev) {
+            ev.preventDefault();
+            item.field.focus();
+            if (item.field.scrollIntoView) item.field.scrollIntoView({ block: 'center' });
+          });
+          li.appendChild(a);
+        } else {
+          li.textContent = item.text;
+        }
+        list.appendChild(li);
+      });
+      box.appendChild(list);
+      group.form.insertBefore(box, group.form.firstChild);
+      summaries.push(box);
+    });
+    if (summaries.length) {
+      summaries[0].focus();
+      if (summaries[0].scrollIntoView) summaries[0].scrollIntoView({ block: 'start' });
+    }
+  })();
 
   var form = document.getElementById('listing-form');
   if (!form) return;

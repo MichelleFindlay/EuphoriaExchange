@@ -12,11 +12,11 @@ declare(strict_types=1);
  */
 
 const DEMO_PREFIX = 'demo_';
-const DEMO_SEED_VERSION = '2';      // bump to rebuild the demo data
+const DEMO_SEED_VERSION = '3';      // bump to rebuild the demo data
 const DEMO_RESEED_HOURS = 24;       // refresh daily so dates ("listed 3 hours ago") stay realistic
 
 /** Pages that still accept form submissions in the demo (they don't change anything that lasts). */
-const DEMO_ALLOWED_POSTS = ['demo', 'messages-poll', 'logout']; // logging out simply leaves the demo
+const DEMO_ALLOWED_POSTS = ['demo', 'messages-poll', 'logout', 'announcement-dismiss']; // logging out simply leaves the demo; dismissing only sets a cookie
 
 function demo_active(): bool
 {
@@ -28,7 +28,7 @@ function demo_table_names(): array
 {
     static $tables = null;
     if ($tables === null) {
-        preg_match_all('/CREATE TABLE IF NOT EXISTS\s+`?(\w+)`?/i', (string) file_get_contents(dirname(__DIR__) . '/database/schema.sql'), $m);
+        preg_match_all('/CREATE TABLE IF NOT EXISTS\s+`?(\w+)`?/i', (string) file_get_contents(dirname(__DIR__, 2) . '/database/schema.sql'), $m);
         $tables = array_values(array_unique($m[1]));
         usort($tables, fn ($a, $b) => strlen($b) <=> strlen($a)); // longest first for the regex
     }
@@ -168,6 +168,7 @@ function demo_ensure_seeded(DemoPDO $pdo): void
         demo_seed($pdo);
         $pdo->prepare('INSERT INTO settings (name, value) VALUES (?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value)')
             ->execute(['demo_seeded', DEMO_SEED_VERSION . '|' . time()]);
+        setting(''); // the demo's settings were just rebuilt
     } finally {
         $pdo->query("SELECT RELEASE_LOCK('euphoria-demo-seed')");
     }

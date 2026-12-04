@@ -2,6 +2,10 @@
 declare(strict_types=1);
 require __DIR__ . '/bootstrap.php';
 
+// Reading the house rules and safety tips ticks off that step of the first-visit checklist.
+if (($reader = current_user()) && is_approved($reader)) {
+    checklist_mark((int) $reader['id'], 'safety');
+}
 render_header('House rules');
 ?>
 <section class="prose">

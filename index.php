@@ -43,7 +43,6 @@ if ($meetup === null || !$meetup['active']) {
     $meetup = null;
     $meetupId = 0;
 }
-$currentMeetups = $canViewMeetups ? current_meetups() : [];
 $page = max(1, (int) ($_GET['page'] ?? 1));
 $perPage = 24;
 
@@ -78,11 +77,17 @@ foreach ($cats as $slug => $category) {
 }
 $availableSql = $available ? '(' . implode(' OR ', $available) . ')' : '0 = 1';
 [$blockSql, $blockParams] = member_listing_visibility_filter($viewer && !is_admin($viewer) ? (int) $viewer['id'] : 0);
-$where = ["l.status = 'active'", 'u.is_banned = 0', $availableSql];
+$where = ["l.status = 'active'", 'u.is_banned = 0', 'u.listings_paused_at IS NULL', $availableSql];
 if ($blockSql !== '') {
     $where[] = $blockSql;
 }
 $params = [...$availableParams, ...$blockParams];
+// Muted words and categories (private to the viewer; see lib/members/mute_lib.php).
+[$muteSql, $muteParams] = $viewer && is_approved($viewer) ? muted_listing_filter($viewer) : ['', []];
+if ($muteSql !== '') {
+    $where[] = $muteSql;
+    array_push($params, ...$muteParams);
+}
 if ($cat !== '') {
     $where[] = 'l.category = ?';
     $params[] = $cat;
@@ -109,9 +114,9 @@ if ($mightFit) {
     array_push($params, ...$sizeProfileParams);
 }
 if ($q !== '') {
-    $where[] = "(l.title LIKE ? OR l.description LIKE ? OR l.size LIKE ? OR l.item_condition LIKE ? OR l.details LIKE ?)";
-    $like = '%' . like_escape($q) . '%';
-    array_push($params, $like, $like, $like, $like, $like);
+    [$searchSql, $searchParams] = listing_search_clause($q); // full-text when available
+    $where[] = $searchSql;
+    array_push($params, ...$searchParams);
 }
 if ($area !== '') {
     $where[] = "l.show_area = 1 AND l.area LIKE ?"; // hidden areas are never searchable
@@ -150,12 +155,15 @@ $stmt->execute($params);
 $listings = $stmt->fetchAll();
 favourite_counts(array_column($listings, 'id')); // one query for every card's heart
 
-$countSql = "SELECT l.category, COUNT(*) AS n FROM listings l JOIN users u ON u.id = l.user_id WHERE l.status = 'active' AND u.is_banned = 0 AND $availableSql";
+$countSql = "SELECT l.category, COUNT(*) AS n FROM listings l JOIN users u ON u.id = l.user_id WHERE l.status = 'active' AND u.is_banned = 0 AND u.listings_paused_at IS NULL AND $availableSql";
 if ($blockSql !== '') {
     $countSql .= ' AND ' . $blockSql;
 }
+if ($muteSql !== '') {
+    $countSql .= ' AND ' . $muteSql;
+}
 $countStmt = db()->prepare($countSql . ' GROUP BY l.category');
-$countStmt->execute([...$availableParams, ...$blockParams]);
+$countStmt->execute([...$availableParams, ...$blockParams, ...$muteParams]);
 $counts = $countStmt->fetchAll(PDO::FETCH_KEY_PAIR);
 
 /** Build a browse URL keeping current filters, overriding some. */
@@ -186,7 +194,7 @@ render_header($cat !== '' ? $heading : ($meetup ? $meetup['name'] : ''));
 
 <?php if (!current_user() && $cat === '' && $q === '' && !$meetup): ?>
 <section class="hero">
-    <h1>Swap, sell and share, in person.</h1>
+    <h2 class="hero-title">Swap, sell and share, in person.</h2>
     <p>Clothes that fit who you are, gear that helps, and skills people are happy to share. Find something nearby, message the person and meet up.</p>
     <p><a class="button" href="register">Join for free</a> <?php if (setting('demo_enabled') === '1'): ?><a class="button ghost" href="demo">Try the demo</a> <?php endif; ?><a class="button ghost" href="rules">Read the house rules</a></p>
 </section>
@@ -206,10 +214,6 @@ render_header($cat !== '' ? $heading : ($meetup ? $meetup['name'] : ''));
 
 <?php
 // ---------- Filter bar data ----------
-$meetupOptions = $currentMeetups;
-if ($meetup && !in_array($meetupId, array_map('intval', array_column($meetupOptions, 'id')), true)) {
-    array_unshift($meetupOptions, $meetup);
-}
 // Category-specific details that aren't already covered by Brand / Colour / Material.
 $moreFields = array_diff_key($detailFilterFields, array_flip([...BRAND_DETAIL_KEYS, ...COLOUR_DETAIL_KEYS, ...MATERIAL_DETAIL_KEYS]));
 $priceLabel = $priceMin || $priceMax
@@ -365,6 +369,10 @@ $radios = function (string $name, array $options, string $current): string {
     <?php endif; ?>
 
     <section class="results">
+        <?= render_checklist($viewer, 'index' . substr($url([]), 2)) ?>
+        <?php if ($muteSql !== ''): ?>
+            <p class="hint muted-note">Listings with your muted words or categories are hidden. <a href="account#muted">Change what you've muted</a></p>
+        <?php endif; ?>
         <?php if ($meetup): ?>
             <div class="meetup-banner">
                 <strong>Items coming to <?= e($meetup['name']) ?></strong>

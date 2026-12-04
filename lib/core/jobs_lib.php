@@ -150,7 +150,7 @@ function run_daily_job_if_due(bool $force = false): string
     set_setting('daily_job_last_date', $today);
     ob_start();
     try {
-        include dirname(__DIR__) . '/send-search-digests.php';
+        include dirname(__DIR__, 2) . '/tools/send-search-digests.php';
     } catch (Throwable $ex) {
         error_log('Euphoria Exchange: daily job failed: ' . $ex->getMessage());
         echo 'Daily job failed: ' . $ex->getMessage();
@@ -182,6 +182,13 @@ function run_cron(bool $forceDaily = false): string
             }
         } catch (Throwable $ex) {
             error_log('Euphoria Exchange: wanted match scan failed: ' . $ex->getMessage());
+        }
+        try {
+            if ($checkins = meetup_checkin_scan()) {
+                $report .= " Meet-up check-ins: {$checkins} sent.";
+            }
+        } catch (Throwable $ex) {
+            error_log('Euphoria Exchange: meet-up check-in scan failed: ' . $ex->getMessage());
         }
         try {
             if ($expiredOffers = expire_old_offers()) {

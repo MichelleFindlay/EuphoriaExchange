@@ -24,7 +24,7 @@ switch ($action) {
         $stmt = db()->prepare(
             "SELECT l.user_id, l.price_pence, l.status, l.reserved
              FROM listings l JOIN users u ON u.id = l.user_id
-             WHERE l.id = ? AND l.status = 'active' AND u.is_banned = 0"
+             WHERE l.id = ? AND l.status = 'active' AND u.is_banned = 0 AND u.listings_paused_at IS NULL"
         );
         $stmt->execute([$listingId]);
         $listing = $stmt->fetch();

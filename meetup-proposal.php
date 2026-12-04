@@ -112,7 +112,7 @@ if ($action === 'propose') {
     redirect($back);
 }
 
-// "This swap went well": positive-only feedback, no text (see lib/trust_lib.php).
+// "This swap went well": positive-only feedback, no text (see lib/members/trust_lib.php).
 if ($action === 'went_well') {
     $stmt = db()->prepare('SELECT * FROM meetup_proposals WHERE id = ? AND listing_id = ?');
     $stmt->execute([$proposalId, $listingId]);
@@ -166,7 +166,29 @@ if ($action === 'accept' || $action === 'decline') {
     $status = 'cancelled';
     $pdo->prepare('UPDATE meetup_proposals SET status = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?')
         ->execute([$status, $proposalId]);
-} elseif ($action === 'complete') {
+} elseif ($action === 'checkin_missed' || ($action === 'checkin_ok' && $proposal['status'] === 'completed')) {
+    // The private "did it go OK?" check-in (lib/community/checkin_lib.php). The other member isn't told.
+    $pdo->commit();
+    if (!checkin_due($proposal, $me)) {
+        flash('info', 'Thanks, we already have your answer for this meet-up.');
+        redirect($back);
+    }
+    record_checkin($proposalId, $me, $action === 'checkin_ok' ? 'ok' : 'missed');
+    flash('success', $action === 'checkin_ok'
+        ? 'Thanks for letting us know. Glad it went well.'
+        : 'Thanks for letting us know. You can suggest another time below, or cancel the plan. If something felt wrong, please report it.');
+    redirect($action === 'checkin_ok' ? 'messages?listing=' . $listingId . '&with=' . $withId : $back);
+} elseif ($action === 'complete' || $action === 'checkin_ok') {
+    if ($action === 'checkin_ok') {
+        if (!checkin_due($proposal, $me)) {
+            $pdo->rollBack();
+            flash('info', 'Thanks, we already have your answer for this meet-up.');
+            redirect($back);
+        }
+        // Column name from checkin_column(), never from the request.
+        $pdo->prepare('UPDATE meetup_proposals SET ' . checkin_column($proposal, $me) . " = 'ok' WHERE id = ?")->execute([$proposalId]);
+        $back = 'messages?listing=' . $listingId . '&with=' . $withId;
+    }
     if ($proposal['status'] !== 'accepted') {
         $pdo->rollBack();
         flash('error', 'Only an accepted meet-up can be marked complete.');
@@ -176,6 +198,11 @@ if ($action === 'accept' || $action === 'decline') {
         ? 'proposer_completed_at'
         : 'recipient_completed_at';
     if ($proposal[$completionColumn] !== null) {
+        if ($action === 'checkin_ok') {
+            $pdo->commit(); // keep the check-in answer
+            flash('success', 'Thanks for letting us know. Glad it went well.');
+            redirect($back);
+        }
         $pdo->rollBack();
         flash('info', 'You have already confirmed this exchange.');
         redirect($back);
