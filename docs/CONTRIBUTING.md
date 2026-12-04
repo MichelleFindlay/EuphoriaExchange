@@ -66,6 +66,8 @@ Both must pass before a pull request is merged.
 | `tools/` | Command-line scripts: release signing, and the daily notifications job (normally run by `cron.php`). |
 | `docs/` | Accessibility, contributing, security and code of conduct. |
 
+**Moving files:** a site updates using the updater from the version it already has. Older updaters refuse a release that's missing `admin.php`, `bootstrap.php`, `database/schema.sql` or `lib/updates_lib.php` (a placeholder kept for v1.0.0 and v1.1.0 sites), so never move or delete those; `tests/regression.php` checks for them. Before moving anything else the updater might look for, check the required-file list in the last few releases' `lib/core/updates_lib.php` (or `lib/updates_lib.php` before v1.2.5).
+
 Everything in `lib/` is loaded by `bootstrap.php` and never served directly. To add a shared file, put it in the folder that fits and add it to the list in `bootstrap.php`.
 
 Every page starts with `require __DIR__ . '/bootstrap.php';`, which sets security headers, starts the session and loads `lib/`. The rewrite rules in `.htaccess` (and `tests/router.php` locally) give each root file its clean address. You don't need to register new pages anywhere.

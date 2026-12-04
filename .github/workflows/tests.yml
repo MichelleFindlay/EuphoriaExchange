@@ -52,7 +52,7 @@ jobs:
       - name: Syntax check
         run: |
           failed=0
-          for f in *.php lib/*/*.php tests/*.php tools/*.php; do
+          for f in *.php lib/*.php lib/*/*.php tests/*.php tools/*.php; do
             php -l "$f" > /dev/null || failed=1
           done
           exit $failed

@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const APP_VERSION = 'v1.2.5';
+const APP_VERSION = 'v1.2.0';
 const APP_UPDATE_REPOSITORY = 'MichelleFindlay/EuphoriaExchange';
 const APP_UPDATE_CHECK_INTERVAL = 21600;
 const APP_UPDATE_MAX_ARCHIVE_BYTES = 52428800;
@@ -26,8 +26,13 @@ const APP_UPDATE_SIGNATURE = 'release-manifest.sig';
 
 function app_version(): string
 {
+    // The newer of what the updater last installed and this code's own version, so a site
+    // whose files were uploaded by hand doesn't keep reporting the release before.
     $version = setting('updates_installed_release') ?? '';
-    return preg_match(APP_UPDATE_TAG_PATTERN, $version) ? $version : APP_VERSION;
+    if (!preg_match(APP_UPDATE_TAG_PATTERN, $version)) {
+        return APP_VERSION;
+    }
+    return version_compare(ltrim($version, 'v'), ltrim(APP_VERSION, 'v'), '>') ? $version : APP_VERSION;
 }
 
 function app_update_root(): string
