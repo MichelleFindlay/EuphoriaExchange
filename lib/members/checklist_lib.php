@@ -37,16 +37,16 @@ function checklist_steps(?array $user): array
     $uid = (int) $user['id'];
     $stmt = db()->prepare(
         "SELECT (SELECT COUNT(*) FROM push_subscriptions WHERE user_id = ?) AS push,
-                (SELECT COUNT(*) FROM listings WHERE user_id = ? AND status <> 'removed') AS listings"
+                (SELECT COUNT(*) FROM listings WHERE user_id = ? AND status <> 'removed') AS listing_count"
     );
     $stmt->execute([$uid, $uid]);
     $counts = $stmt->fetch();
     $steps = [
         'sizes' => ['Add your sizes, so “Might fit me” can find things for you', 'account#sizes',
             trim(($user['size_clothing'] ?? '') . ($user['size_shoes'] ?? '') . ($user['size_gear'] ?? '')) !== ''],
-        'push' => ['Turn on alerts for new messages on this phone or computer', 'account#push-notifications', (int) $counts['push'] > 0],
+        'push' => ['Turn on alerts for new messages on this phone or computer', 'account#push-notifications', (int) ($counts['push'] ?? 0) > 0],
         'safety' => ['Read the safety tips for meeting up', 'rules#safety', in_array('safety', checklist_flags($user), true)],
-        'listing' => ['List your first item or skill', 'listing-form', (int) $counts['listings'] > 0],
+        'listing' => ['List your first item or skill', 'listing-form', (int) ($counts['listing_count'] ?? 0) > 0],
     ];
     if (!array_filter($steps, static fn (array $s): bool => !$s[2])) {
         return []; // all done

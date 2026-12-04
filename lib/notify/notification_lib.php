@@ -14,6 +14,9 @@ const MEMBER_NOTIFICATION_TYPES = [
     'account_warning',
 ];
 
+/** How many notifications the header dropdown shows (the page shows the rest). */
+const NOTIFICATION_DROPDOWN_LIMIT = 8;
+
 function notification_target_is_safe(string $url): bool
 {
     $urlParts = parse_url($url);

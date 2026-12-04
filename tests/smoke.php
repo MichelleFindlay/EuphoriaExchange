@@ -502,6 +502,16 @@ try {
         $problems[] = '[member] a bundle report wasn\'t saved against the bundle';
     }
 
+    // The notifications dropdown gets its list as JSON (and visitors get none).
+    [$status, $body] = http('GET', $base . 'notifications?format=json', $cookies);
+    if ($status !== 200 || !str_contains($body, '"notifications"')) {
+        $problems[] = "[member] the notifications dropdown didn't get its list (HTTP {$status})";
+    }
+    [$status] = http('GET', $base . 'notifications?format=json');
+    if ($status !== 401) {
+        $problems[] = "[visitor] the notifications list should need signing in (HTTP {$status})";
+    }
+
     // Push choices.
     http('POST', $base . 'account', $cookies, ['csrf' => $csrf, 'action' => 'push_preferences', 'push_on' => ['messages', 'checkins']]);
     $muted = (string) $db->query("SELECT push_muted FROM users WHERE id = {$memberId}")->fetchColumn();

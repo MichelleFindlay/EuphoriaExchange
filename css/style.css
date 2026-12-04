@@ -1426,6 +1426,50 @@ html.a11y-motion .photo-tile img { transition: none; }
     .flyer-qr svg { width: 6cm; height: 6cm; }
 }
 
+/* Notifications dropdown (the bell in the header) */
+.notify-menu { position: relative; display: inline-flex; }
+.notify-panel {
+    position: absolute; top: calc(100% + 8px); right: -4px; z-index: 60;
+    width: min(24rem, calc(100vw - 24px)); max-height: min(70vh, 34rem);
+    display: flex; flex-direction: column;
+    background: var(--surface); color: var(--text); border: 1px solid var(--border);
+    border-radius: var(--radius); box-shadow: 0 8px 28px rgba(30, 20, 60, .18);
+}
+.notify-panel:focus { outline: none; }
+.notify-panel:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+.notify-panel-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 12px 14px; border-bottom: 1px solid var(--border);
+}
+.notify-panel-head h2 { font-size: 1rem; margin: 0; }
+.notify-panel-head .link-button { font-size: .88rem; color: var(--accent); }
+.notify-panel-body { overflow-y: auto; overscroll-behavior: contain; }
+.notify-empty { margin: 0; padding: 16px 14px; }
+.notify-items { list-style: none; margin: 0; padding: 0; }
+.notify-item { border-bottom: 1px solid var(--border); }
+.notify-item:last-child { border-bottom: 0; }
+.main-nav .notify-panel form { display: block; min-height: 0; }
+.notify-open {
+    position: relative; display: flex; flex-direction: column; gap: 2px; width: 100%; margin: 0;
+    padding: 10px 30px 10px 14px; border: 0; background: transparent; color: var(--text);
+    font: inherit; font-size: .92rem; text-align: left; cursor: pointer;
+}
+.notify-open:hover, .notify-open:focus-visible { background: var(--surface-2); }
+.notify-open:focus-visible { outline: 3px solid var(--blue); outline-offset: -3px; }
+.notify-open .meta { margin: 0; font-size: .8rem; }
+.notify-body { overflow-wrap: anywhere; }
+.notify-item.is-unread .notify-open { background: var(--surface-2); }
+.notify-dot { position: absolute; top: 14px; right: 12px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
+.main-nav .notify-panel-all {
+    display: block; min-height: 0; padding: 10px 14px; text-align: center; font-weight: 600;
+    color: var(--accent); border-top: 1px solid var(--border);
+}
+.main-nav .notify-panel-all:hover { background: var(--surface-2); }
+@media (max-width: 600px) {
+    .notify-panel { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 64px); left: 12px; right: 12px; width: auto; max-height: calc(100vh - 96px); }
+}
+html.a11y-contrast .notify-panel { border-width: 2px; }
+
 /* Windows high contrast and other forced-colour modes. The system replaces colours,
    so anything that relied on a background alone gets a real border, and selected or
    current states use the system highlight colour. */
@@ -1437,7 +1481,8 @@ html.a11y-motion .photo-tile img { transition: none; }
     .button:focus-visible, a:focus-visible, button:focus-visible, input:focus, select:focus, textarea:focus,
     [tabindex]:focus-visible { outline: 3px solid Highlight; outline-offset: 2px; }
     .flash, .announcement, .error-summary, .checkin-box, .pause-panel, .message-refs, .bundle-link,
-    .admin-panel, .review-card, .card, .bubble-body, .field-error, .a11y-panel { border: 1px solid CanvasText; }
+    .admin-panel, .review-card, .card, .bubble-body, .field-error, .a11y-panel, .notify-panel { border: 1px solid CanvasText; }
+    .notify-dot { forced-color-adjust: none; background: Highlight; }
     [aria-current="page"], .heart.is-on, .favourite-text.is-on { outline: 2px solid Highlight; }
     .bundle-pick:has(input:checked) { outline: 3px solid Highlight; }
     [aria-invalid="true"] { outline: 2px dashed Highlight; outline-offset: 2px; }

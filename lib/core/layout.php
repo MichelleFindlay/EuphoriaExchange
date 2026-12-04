@@ -41,15 +41,18 @@ function exit_url(): string
 function render_header(string $title): void
 {
     $user = current_user();
-    // Unread messages and notifications in one query.
+    // Unread messages and notifications in one query. (The result names mustn't be table
+    // names: the demo renames every table name in a query to its demo_ copy.)
     $unread = $unreadNotifications = 0;
     if ($user) {
         $counts = db()->prepare(
-            'SELECT (SELECT COUNT(*) FROM messages WHERE recipient_id = ? AND read_at IS NULL) AS messages,
-                    (SELECT COUNT(*) FROM notifications WHERE user_id = ? AND read_at IS NULL) AS notifications'
+            'SELECT (SELECT COUNT(*) FROM messages WHERE recipient_id = ? AND read_at IS NULL) AS unread_messages,
+                    (SELECT COUNT(*) FROM notifications WHERE user_id = ? AND read_at IS NULL) AS unread_notifications'
         );
         $counts->execute([(int) $user['id'], (int) $user['id']]);
-        ['messages' => $unread, 'notifications' => $unreadNotifications] = array_map('intval', $counts->fetch());
+        $row = $counts->fetch() ?: [];
+        $unread = (int) ($row['unread_messages'] ?? 0);
+        $unreadNotifications = (int) ($row['unread_notifications'] ?? 0);
     }
     $site = site_name();
     $siteLogo = photo_thumb_url(setting('site_logo'));
@@ -168,14 +171,7 @@ function render_header(string $title): void
             <?php if ($user): ?>
                 <div class="main-nav-tools">
                     <?php if (!is_approved($user)): ?>
-                        <a class="icon-nav" href="notifications" aria-label="Notifications<?= $unreadNotifications ? ' (' . $unreadNotifications . ' unread)' : '' ?>" title="Notifications" <?= $page === 'notifications' ? 'aria-current="page"' : '' ?>>
-                            <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
-                                <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"></path>
-                                <path d="M10 21h4"></path>
-                            </svg>
-                            <span class="sr-only">Notifications</span>
-                            <?php if ($unreadNotifications): ?><span class="badge"><?= $unreadNotifications ?></span><?php endif; ?>
-                        </a>
+                        <?= notification_bell($unreadNotifications, $page === 'notifications', false) ?>
                         <form method="post" action="logout" class="inline">
                             <?= csrf_field() ?>
                             <button type="submit" class="logout-icon" aria-label="Log out" title="Log out">
@@ -199,14 +195,7 @@ function render_header(string $title): void
                             </svg>
                             <span class="sr-only">Favourites</span>
                         </a>
-                        <a class="icon-nav" href="notifications" aria-label="Notifications<?= $unreadNotifications ? ' (' . $unreadNotifications . ' unread)' : '' ?>" title="Notifications" <?= $page === 'notifications' ? 'aria-current="page"' : '' ?>>
-                            <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
-                                <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"></path>
-                                <path d="M10 21h4"></path>
-                            </svg>
-                            <span class="sr-only">Notifications</span>
-                            <?php if ($unreadNotifications): ?><span class="badge"><?= $unreadNotifications ?></span><?php endif; ?>
-                        </a>
+                        <?= notification_bell($unreadNotifications, $page === 'notifications', true) ?>
                         <a class="icon-nav" href="account" aria-label="Account" title="Account" <?= $page === 'account' ? 'aria-current="page"' : '' ?>>
                             <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
                                 <circle cx="12" cy="8" r="3.5"></circle>
@@ -356,6 +345,31 @@ function account_fields(array $v, array $errors): void
     <input id="password_confirm" name="password_confirm" type="password" autocomplete="new-password" required>
     <?= field_error($errors, 'password_confirm') ?>
     <?php
+}
+
+/**
+ * The notifications bell in the header. For approved members it opens a dropdown of the
+ * latest notifications (loaded by app.js from notifications?format=json when it's opened);
+ * without JavaScript, or for members still waiting for approval, it's a link to the page.
+ */
+function notification_bell(int $unread, bool $current, bool $dropdown): string
+{
+    $label = 'Notifications' . ($unread ? ' (' . $unread . ' unread)' : '');
+    $html = '<div class="notify-menu">'
+        . '<a class="icon-nav" href="notifications" id="' . ($dropdown ? 'notify-toggle' : 'notify-link') . '"'
+        . ' aria-label="' . e($label) . '" title="Notifications"' . ($current ? ' aria-current="page"' : '')
+        . ($dropdown ? ' aria-haspopup="dialog" aria-expanded="false" aria-controls="notify-panel"' : '') . '>'
+        . '<svg aria-hidden="true" viewBox="0 0 24 24" focusable="false"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"></path><path d="M10 21h4"></path></svg>'
+        . '<span class="sr-only">Notifications</span>'
+        . '<span class="badge" id="notify-badge"' . ($unread ? '' : ' hidden') . '>' . $unread . '</span></a>';
+    if ($dropdown) {
+        $html .= '<div class="notify-panel" id="notify-panel" role="dialog" aria-labelledby="notify-title" hidden data-csrf="' . e(csrf_token()) . '">'
+            . '<div class="notify-panel-head"><h2 id="notify-title">Notifications</h2>'
+            . '<button type="button" class="link-button" id="notify-mark-all"' . ($unread ? '' : ' hidden') . '>Mark all as read</button></div>'
+            . '<div class="notify-panel-body" id="notify-list" aria-live="polite"><p class="hint">Loading…</p></div>'
+            . '<a class="notify-panel-all" href="notifications">See all notifications</a></div>';
+    }
+    return $html . '</div>';
 }
 
 /**

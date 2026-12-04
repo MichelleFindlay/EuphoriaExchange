@@ -21,6 +21,8 @@
       if (ev.key !== 'Escape') return;
       var panel = document.getElementById('a11y-panel');
       if (panel && !panel.hidden) return; // Esc closes the accessibility panel first
+      var notifications = document.getElementById('notify-panel');
+      if (notifications && !notifications.hidden) return; // ...and the notifications dropdown
       if (document.querySelector('dialog.lightbox[open]')) return; // ...and the photo viewer
       var now = Date.now();
       if (now - lastEsc < 1000) {
@@ -1371,6 +1373,162 @@
         });
       });
     }
+  }
+
+  // Notifications dropdown: the bell opens the latest notifications (loaded when opened,
+  // so ordinary pages don't do the work). Each one opens through the same form as the
+  // Notifications page, which marks it read. Without JavaScript the bell is a link to that page.
+  var notifyToggle = document.getElementById('notify-toggle');
+  var notifyPanel = document.getElementById('notify-panel');
+  if (notifyToggle && notifyPanel) {
+    var notifyList = document.getElementById('notify-list');
+    var notifyBadge = document.getElementById('notify-badge');
+    var notifyMarkAll = document.getElementById('notify-mark-all');
+    var notifyCsrf = notifyPanel.getAttribute('data-csrf');
+    var notifyMessage = function (text, withLink) {
+      notifyList.textContent = '';
+      var p = document.createElement('p');
+      p.className = 'hint notify-empty';
+      p.textContent = text;
+      if (withLink) {
+        var a = document.createElement('a');
+        a.href = 'notifications';
+        a.textContent = 'Open the notifications page';
+        p.appendChild(document.createTextNode(' '));
+        p.appendChild(a);
+      }
+      notifyList.appendChild(p);
+    };
+    var setUnread = function (count) {
+      notifyBadge.textContent = String(count);
+      notifyBadge.hidden = count <= 0;
+      notifyMarkAll.hidden = count <= 0;
+      notifyToggle.setAttribute('aria-label', 'Notifications' + (count > 0 ? ' (' + count + ' unread)' : ''));
+    };
+    var hiddenInput = function (form, name, value) {
+      var input = document.createElement('input');
+      input.type = 'hidden';
+      input.name = name;
+      input.value = value;
+      form.appendChild(input);
+    };
+    var renderNotifications = function (items) {
+      if (!items.length) {
+        notifyMessage('No notifications yet. Messages, listing updates and account news will appear here.', false);
+        return;
+      }
+      notifyList.textContent = '';
+      var list = document.createElement('ol');
+      list.className = 'notify-items';
+      items.forEach(function (item) {
+        var li = document.createElement('li');
+        li.className = 'notify-item' + (item.unread ? ' is-unread' : '');
+        var form = document.createElement('form');
+        form.method = 'post';
+        form.action = 'notifications';
+        hiddenInput(form, 'csrf', notifyCsrf);
+        hiddenInput(form, 'action', 'open');
+        hiddenInput(form, 'id', String(item.id));
+        var button = document.createElement('button');
+        button.type = 'submit';
+        button.className = 'notify-open';
+        var title = document.createElement('strong');
+        title.textContent = item.title;
+        button.appendChild(title);
+        if (item.unread) {
+          var marker = document.createElement('span');
+          marker.className = 'notify-dot';
+          marker.setAttribute('aria-hidden', 'true');
+          button.appendChild(marker);
+          var srNew = document.createElement('span');
+          srNew.className = 'sr-only';
+          srNew.textContent = ' (new)';
+          title.appendChild(srNew);
+        }
+        var body = document.createElement('span');
+        body.className = 'notify-body';
+        body.textContent = item.body;
+        var time = document.createElement('span');
+        time.className = 'meta';
+        time.textContent = item.time;
+        button.appendChild(body);
+        button.appendChild(time);
+        form.appendChild(button);
+        li.appendChild(form);
+        list.appendChild(li);
+      });
+      notifyList.appendChild(list);
+    };
+    var loadNotifications = function () {
+      notifyMessage('Loading…', false);
+      fetch('notifications?format=json', {
+        credentials: 'same-origin',
+        headers: { 'Accept': 'application/json' },
+        cache: 'no-store'
+      }).then(function (response) {
+        if (!response.ok) throw new Error('failed');
+        return response.json();
+      }).then(function (data) {
+        setUnread(data.unread || 0);
+        renderNotifications(data.notifications || []);
+      }).catch(function () {
+        notifyMessage('Couldn\'t load your notifications just now.', true);
+      });
+    };
+    var openNotify = function () {
+      notifyPanel.hidden = false;
+      notifyToggle.setAttribute('aria-expanded', 'true');
+      notifyPanel.setAttribute('tabindex', '-1');
+      notifyPanel.focus();
+      loadNotifications();
+    };
+    var closeNotify = function (returnFocus) {
+      if (notifyPanel.hidden) return;
+      notifyPanel.hidden = true;
+      notifyToggle.setAttribute('aria-expanded', 'false');
+      if (returnFocus) notifyToggle.focus();
+    };
+    notifyToggle.addEventListener('click', function (ev) {
+      if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button === 1) return; // opening the page in a new tab
+      ev.preventDefault();
+      if (notifyPanel.hidden) openNotify(); else closeNotify(true);
+    });
+    document.addEventListener('click', function (ev) {
+      if (!notifyPanel.hidden && !notifyPanel.contains(ev.target) && !notifyToggle.contains(ev.target)) closeNotify(false);
+    });
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && !notifyPanel.hidden) closeNotify(true);
+    });
+    // Leaving the dropdown with Tab closes it, so it never hides what comes next.
+    notifyPanel.addEventListener('focusout', function (ev) {
+      if (ev.relatedTarget && !notifyPanel.contains(ev.relatedTarget) && ev.relatedTarget !== notifyToggle) closeNotify(false);
+    });
+    notifyMarkAll.addEventListener('click', function () {
+      notifyMarkAll.disabled = true;
+      fetch('notifications', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Accept': 'application/json' },
+        body: new URLSearchParams({ csrf: notifyCsrf, action: 'mark_all_read', ajax: '1' }),
+        cache: 'no-store'
+      }).then(function (response) {
+        return response.json().then(function (data) {
+          if (!response.ok || data.error) throw new Error(data.error || 'failed');
+          return data;
+        });
+      }).then(function () {
+        setUnread(0);
+        notifyList.querySelectorAll('.notify-item.is-unread').forEach(function (li) {
+          li.classList.remove('is-unread');
+          li.querySelectorAll('.notify-dot, .sr-only').forEach(function (el) { el.remove(); });
+        });
+        notifyPanel.focus();
+      }).catch(function (error) {
+        notifyMessage(error.message && error.message !== 'failed' ? error.message : 'Couldn\'t mark them as read. Please try again.', true);
+      }).then(function () {
+        notifyMarkAll.disabled = false;
+      });
+    });
   }
 
   // Quick replies: with JavaScript, a tap puts the text in the message box to check (and

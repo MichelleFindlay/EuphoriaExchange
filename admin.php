@@ -707,7 +707,7 @@ $stats = db()->query(
         (SELECT COUNT(*) FROM users) AS members,
         (SELECT COUNT(*) FROM users WHERE is_banned = 1) AS suspended,
         (SELECT COUNT(*) FROM listings WHERE status = 'active') AS live,
-        (SELECT COUNT(*) FROM messages) AS messages"
+        (SELECT COUNT(*) FROM messages) AS message_count"
 )->fetch();
 
 $like = '%' . like_escape($q) . '%';
@@ -822,7 +822,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
 <div class="stats">
     <div><strong><?= (int) $stats['members'] ?></strong> members</div>
     <div><strong><?= (int) $stats['live'] ?></strong> live listings</div>
-    <div><strong><?= (int) $stats['messages'] ?></strong> messages</div>
+    <div><strong><?= (int) $stats['message_count'] ?></strong> messages</div>
     <div><strong><?= (int) $stats['suspended'] ?></strong> suspended</div>
 </div>
 

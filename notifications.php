@@ -2,15 +2,31 @@
 declare(strict_types=1);
 require __DIR__ . '/bootstrap.php';
 
+/*
+ * Notifications. The bell in the header opens a dropdown that asks this page for the latest
+ * ones (?format=json) when it's opened. This page is the full list, and works without
+ * JavaScript.
+ */
+$wantsJson = ($_GET['format'] ?? '') === 'json' || ($_POST['ajax'] ?? '') === '1';
+$user = current_user();
+if ($wantsJson && ($user === null || !is_approved($user))) {
+    json_response(['error' => 'Please sign in again to see notifications.'], 401);
+}
 $user = require_login();
 $uid = (int) $user['id'];
+if ($wantsJson) {
+    session_write_close(); // the dropdown's requests don't change the session, so don't hold it up
+}
 
 if (is_post()) {
-    verify_csrf();
+    $wantsJson ? verify_csrf_json() : verify_csrf();
     $action = input($_POST, 'action', 30);
     if ($action === 'mark_all_read') {
         db()->prepare('UPDATE notifications SET read_at = UTC_TIMESTAMP() WHERE user_id = ? AND read_at IS NULL')
             ->execute([$uid]);
+        if ($wantsJson) {
+            json_response(['ok' => true, 'unread' => 0]);
+        }
         redirect('notifications');
     }
     if ($action === 'open') {
@@ -36,11 +52,25 @@ $stmt = db()->prepare(
      FROM notifications
      WHERE user_id = ?
      ORDER BY created_at DESC, id DESC
-     LIMIT 50'
+     LIMIT ' . ($wantsJson ? NOTIFICATION_DROPDOWN_LIMIT : 50)
 );
 $stmt->execute([$uid]);
 $notifications = $stmt->fetchAll();
 $unread = unread_notification_count($uid);
+
+// The header dropdown: the latest few, opened through the same "open" action as this page.
+if ($wantsJson) {
+    json_response([
+        'unread' => $unread,
+        'notifications' => array_map(static fn (array $n): array => [
+            'id' => (int) $n['id'],
+            'title' => $n['title'],
+            'body' => $n['body'],
+            'time' => nice_date($n['created_at']),
+            'unread' => $n['read_at'] === null,
+        ], $notifications),
+    ]);
+}
 
 render_header('Notifications');
 ?>

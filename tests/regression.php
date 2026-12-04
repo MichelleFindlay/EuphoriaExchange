@@ -395,4 +395,21 @@ foreach (['admin.php', 'bootstrap.php', 'database/schema.sql', 'lib/core/updates
     $assert(is_file(dirname(__DIR__) . '/' . $currentRequired), "the current updater needs {$currentRequired} in every release");
 }
 
+/* Result names in SQL mustn't be table names: the demo renames every table name in a query
+   (FROM messages -> FROM demo_messages), aliases included, so code reading the result breaks. */
+preg_match_all('/CREATE TABLE IF NOT EXISTS\s+(\w+)/', (string) file_get_contents(dirname(__DIR__) . '/database/schema.sql'), $schemaTables);
+$tableAlternation = implode('|', $schemaTables[1]);
+$clashes = [];
+foreach (array_merge(glob(dirname(__DIR__) . '/*.php'), glob(dirname(__DIR__) . '/lib/*/*.php'), glob(dirname(__DIR__) . '/tools/*.php')) as $codeFile) {
+    foreach (file($codeFile) as $lineNumber => $codeLine) {
+        // "AS name" right after a closing bracket or a column, but not "FROM table AS t" / "JOIN table AS t".
+        // SQL here is always written with a capital AS, so English like "as listings grow" doesn't count.
+        if (preg_match('/[)\w]\s+AS\s+(' . $tableAlternation . ')\b/', $codeLine)
+            && !preg_match('/(FROM|JOIN)\s+\w+\s+AS\s+(' . $tableAlternation . ')\b/', $codeLine)) {
+            $clashes[] = basename($codeFile) . ':' . ($lineNumber + 1);
+        }
+    }
+}
+$assert($clashes === [], 'SQL result names must not be table names (they break in the demo): ' . implode(', ', $clashes));
+
 fwrite(STDOUT, "Passed {$checks} regression checks.\n");
