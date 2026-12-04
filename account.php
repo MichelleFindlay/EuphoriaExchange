@@ -144,6 +144,42 @@ if (is_post()) {
                 : 'Discreet mode is off.');
             redirect('account#discreet');
 
+        case 'pause':
+        case 'unpause':
+            set_listings_paused($uid, $action === 'pause');
+            flash('success', $action === 'pause'
+                ? 'Your listings are paused. Other members can\'t see them or start new conversations about them. Take all the time you need.'
+                : 'Welcome back. Your listings are visible again.');
+            $return = input($_POST, 'return', 200);
+            redirect($return !== '' ? safe_next($return) : 'account#pause');
+
+        case 'push_preferences':
+            $wanted = is_array($_POST['push_on'] ?? null) ? array_filter($_POST['push_on'], 'is_string') : [];
+            $off = array_values(array_diff(array_keys(PUSH_CATEGORIES), $wanted));
+            db()->prepare('UPDATE users SET push_muted = ? WHERE id = ?')->execute([implode(',', $off), $uid]);
+            flash('success', 'Push alert choices saved. They apply to every device you\'ve turned push on for.');
+            redirect('account#push-notifications');
+
+        case 'signout_others':
+            session_regenerate_id(true);
+            // Every other device signs out on its next page; this one stays signed in.
+            $_SESSION['session_version'] = bump_session_version($uid);
+            delete_sign_in_tokens($uid); // sign-in and reset links already emailed stop working too
+            security_email($user, 'You signed out of all your other devices. If that wasn\'t you, change your password straight away.');
+            flash('success', 'You\'ve been signed out everywhere else. If you think someone knows your password, change it below too.');
+            redirect('account#signout-others');
+
+        case 'muted':
+            $words = parse_muted_words(input($_POST, 'muted_words', 5000));
+            $categories = normalize_muted_categories(
+                is_array($_POST['muted_categories'] ?? null) ? $_POST['muted_categories'] : [], categories()
+            );
+            // Both columns hold up to 2000 characters; the limits on words keep well within that.
+            db()->prepare('UPDATE users SET muted_words = ?, muted_categories = ? WHERE id = ?')
+                ->execute([mb_substr(implode("\n", $words), 0, 2000), mb_substr(implode(',', $categories), 0, 2000), $uid]);
+            flash('success', $words || $categories ? 'Saved. Listings with these words and categories are hidden from you.' : 'Saved. Nothing is muted.');
+            redirect('account#muted');
+
         case 'email_preferences':
             // Column names come from the fixed EMAIL_NOTIFICATION_TYPES list, never from the form.
             $keys = array_map(static fn (string $type): string => 'email_notify_' . $type, array_keys(EMAIL_NOTIFICATION_TYPES));
@@ -251,8 +287,20 @@ render_header('Your account');
         <?php if (is_admin($user)): ?> · <span class="tag">admin</span><?php endif; ?>
     </p>
 
+    <?php if ($myWarnings = member_warnings($uid)): ?>
+        <section class="admin-panel warning-panel" id="warnings" aria-labelledby="warnings-title">
+            <h2 id="warnings-title">Messages from the site team</h2>
+            <p>You've been sent <?= count($myWarnings) === 1 ? 'a formal warning' : count($myWarnings) . ' formal warnings' ?>. Please read the <a href="rules">house rules</a>; if it happens again, your account may be suspended.</p>
+            <ul class="saved-list">
+                <?php foreach ($myWarnings as $w): ?>
+                    <li><span><?= nl2br(e($w['reason'])) ?></span> <span class="meta"><?= e(date('j F Y', strtotime($w['created_at'] . ' UTC'))) ?></span></li>
+                <?php endforeach; ?>
+            </ul>
+        </section>
+    <?php endif; ?>
+
     <nav class="account-jump" aria-label="Account sections">
-        <a href="#profile">Profile</a> <a href="#sizes">Sizes</a> <a href="#email">Email</a> <a href="#push-notifications">Push notifications</a> <a href="#email-notifications">Email notifications</a> <a href="saved">Favourites and saved searches</a> <a href="#password">Password</a> <a href="#two-factor">Two-factor sign-in</a> <a href="#delete">Delete account</a>
+        <a href="#profile">Profile</a> <a href="#sizes">Sizes</a> <a href="#email">Email</a> <a href="#push-notifications">Push notifications</a> <a href="#email-notifications">Email notifications</a> <a href="saved">Favourites and saved searches</a> <a href="#password">Password</a> <a href="#signout-others">Sign out everywhere</a> <a href="#two-factor">Two-factor sign-in</a> <a href="#muted">Muted words</a> <a href="#pause">Take a break</a> <a href="#delete">Delete account</a>
     </nav>
 
     <form method="post" class="admin-panel" id="profile" enctype="multipart/form-data" novalidate>
@@ -277,7 +325,7 @@ render_header('Your account');
         <label for="profile_photo">Profile photo <span class="hint">JPEG, PNG, WebP or GIF; JPEG/PNG/WebP stills are resized to 1600px and compressed, GIFs and animations are preserved</span></label>
         <?php if ($user['profile_photo']): ?>
             <div class="profile-photo-preview">
-                <img src="profile-photo?id=<?= $uid ?>" alt="Your current profile photo">
+                <img src="<?= e(profile_photo_url($uid, $user['profile_photo'])) ?>" alt="Your current profile photo">
                 <label class="check"><input type="checkbox" name="remove_profile_photo" value="1" <?= $removeProfilePhoto ? 'checked' : '' ?>> Remove this photo</label>
             </div>
         <?php endif; ?>
@@ -347,6 +395,23 @@ render_header('Your account');
             <button type="button" class="button ghost" id="push-disable" hidden>Turn off push on this device</button>
         </div>
             <p class="hint">On iPhone or iPad, add this site to your Home Screen and open it from there before enabling push. You can turn push off here or in your browser settings.</p>
+        <form method="post" class="push-choices">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="push_preferences">
+            <fieldset>
+                <legend>Which alerts do you want?</legend>
+                <p class="hint">For every device you've turned push on for. Notices about your account and safety, such as approval or a message from the site team, always come through.</p>
+                <?php $pushOff = push_muted_categories($user['push_muted'] ?? ''); ?>
+                <?php foreach (PUSH_CATEGORIES as $key => $label): ?>
+                    <?php if (($key === 'wanted' && !wanted_enabled())): ?>
+                        <?php if (!in_array($key, $pushOff, true)): ?><input type="hidden" name="push_on[]" value="<?= e($key) ?>"><?php endif; ?>
+                        <?php continue; ?>
+                    <?php endif; ?>
+                    <label class="check"><input type="checkbox" name="push_on[]" value="<?= e($key) ?>" <?= in_array($key, $pushOff, true) ? '' : 'checked' ?>> <?= e($label) ?></label>
+                <?php endforeach; ?>
+            </fieldset>
+            <button type="submit" class="button small">Save push choices</button>
+        </form>
     </section>
 
     <form method="post" class="admin-panel" id="discreet">
@@ -410,6 +475,15 @@ render_header('Your account');
         <?= field_error($errors['password'], 'new_password_confirm') ?>
 
         <button type="submit" class="button">Change password</button>
+    </form>
+
+    <form method="post" class="admin-panel" id="signout-others" data-confirm="Sign out on every other phone, tablet and computer?">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="signout_others">
+        <h2>Sign out everywhere else</h2>
+        <p>Think someone else has been using your account, or left it signed in on a shared device? This signs you out on every other phone, tablet and computer straight away. You'll stay signed in here.</p>
+        <p class="hint">Links we've already emailed you to sign in or reset your password will stop working too. If someone might know your password, change it above as well.</p>
+        <button type="submit" class="button ghost">Sign out everywhere else</button>
     </form>
 
     <?php
@@ -520,6 +594,49 @@ render_header('Your account');
             </ul>
         <?php endif; ?>
     </section>
+
+    <?php $mutedCategories = muted_categories($user); ?>
+    <form method="post" class="admin-panel" id="muted">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="muted">
+        <h2>Muted words and categories</h2>
+        <p class="hint">Hide listings you'd rather not see. They're left out of browsing, search, profiles, bundles and your alerts. This is private: nobody else can see what you've muted, and listers aren't told.</p>
+
+        <label for="muted_words">Words to hide <span class="hint">one per line, or separated by commas. Up to <?= MUTED_WORDS_MAX ?></span></label>
+        <textarea id="muted_words" name="muted_words" rows="4" aria-describedby="muted-words-help"><?= e(implode("\n", muted_words($user))) ?></textarea>
+        <p class="hint" id="muted-words-help">A word also hides longer words that start with it, so “binder” hides “binders” too. Capital letters don't matter.</p>
+
+        <fieldset class="muted-categories">
+            <legend>Categories to hide</legend>
+            <?php foreach (enabled_categories() as $cslug => $c): $wholeMuted = in_array($cslug, $mutedCategories, true); ?>
+                <details <?= $wholeMuted || array_filter($mutedCategories, static fn (string $m): bool => str_starts_with($m, $cslug . '/')) ? 'open' : '' ?>>
+                    <summary><?= e($c['name']) ?></summary>
+                    <label class="check"><input type="checkbox" name="muted_categories[]" value="<?= e($cslug) ?>" <?= $wholeMuted ? 'checked' : '' ?>> <strong>All of <?= e($c['name']) ?></strong></label>
+                    <?php foreach ($c['subs'] as $sslug => $s): $val = $cslug . '/' . $sslug; ?>
+                        <label class="check"><input type="checkbox" name="muted_categories[]" value="<?= e($val) ?>" <?= in_array($val, $mutedCategories, true) ? 'checked' : '' ?>> <?= e($s['name']) ?></label>
+                    <?php endforeach; ?>
+                </details>
+            <?php endforeach; ?>
+        </fieldset>
+        <p class="hint">If you open a hidden listing from a link, you'll be asked before it's shown.</p>
+        <button type="submit" class="button">Save muted words and categories</button>
+    </form>
+
+    <form method="post" class="admin-panel" id="pause">
+        <?= csrf_field() ?>
+        <?php if (listings_paused($user)): ?>
+            <input type="hidden" name="action" value="unpause">
+            <h2>Take a break <span class="tag">Paused</span></h2>
+            <p>Your listings have been paused since <?= e(date('j F Y', strtotime($user['listings_paused_at'] . ' UTC'))) ?>. Other members can't see them or start new conversations about them, and you won't get “still available?” reminders.</p>
+            <button type="submit" class="button">Bring my listings back</button>
+        <?php else: ?>
+            <input type="hidden" name="action" value="pause">
+            <h2>Take a break</h2>
+            <p>Away for a while, or not up to dealing with messages? Pause all your listings in one go. They're hidden from everyone else and nobody can start a new conversation about them. Everything stays exactly as it is, ready for when you come back.</p>
+            <p class="hint">Conversations you've already started carry on as normal.</p>
+            <button type="submit" class="button ghost">Pause all my listings</button>
+        <?php endif; ?>
+    </form>
 
     <form method="post" action="download-data" class="admin-panel" id="download">
         <?= csrf_field() ?>

@@ -6,7 +6,7 @@ if (PHP_SAPI !== 'cli' && !defined('EUPHORIA_CRON')) {
     http_response_code(404);
     exit;
 }
-require_once __DIR__ . '/bootstrap.php';
+require_once dirname(__DIR__) . '/bootstrap.php';
 
 if (mail_enabled() && (setting('site_url') ?? '') === '') {
     $msg = "Set the public site address in Admin → Email before sending daily notifications.";
@@ -32,7 +32,7 @@ $staleCandidates = db()->query(
     "SELECT l.id, l.title, l.availability_reminder_at, u.id AS user_id, u.email, u.display_name,
             u.email_notify_listing_availability
      FROM listings l JOIN users u ON u.id = l.user_id
-     WHERE l.status = 'active'
+     WHERE l.status = 'active' AND u.listings_paused_at IS NULL
        AND l.availability_reminder_at IS NOT NULL
        AND l.availability_reminder_at <= UTC_TIMESTAMP() - INTERVAL 7 DAY
        AND l.availability_confirmed_at <= l.availability_reminder_at
@@ -72,7 +72,7 @@ $reminderCandidates = db()->query(
      FROM listings l JOIN users u ON u.id = l.user_id
      WHERE l.status = 'active' AND l.availability_reminder_at IS NULL
        AND l.availability_confirmed_at <= UTC_TIMESTAMP() - INTERVAL 30 DAY
-       AND u.approval = 'approved' AND u.is_banned = 0
+       AND u.approval = 'approved' AND u.is_banned = 0 AND u.listings_paused_at IS NULL
      ORDER BY l.id"
 )->fetchAll();
 $markReminder = db()->prepare(
@@ -103,7 +103,8 @@ foreach ($reminderCandidates as $listing) {
 
 $due = db()->query(
     "SELECT s.id AS search_id, s.user_id, s.name, s.criteria, s.last_sent_at,
-            u.email, u.display_name, u.email_notify_search_digest, u.email_verified_at, u.search_digest_sent_at
+            u.email, u.display_name, u.email_notify_search_digest, u.email_verified_at, u.search_digest_sent_at,
+            u.muted_words, u.muted_categories
      FROM saved_searches s JOIN users u ON u.id = s.user_id
      WHERE s.last_sent_at <= UTC_TIMESTAMP() - INTERVAL 7 DAY
        AND u.search_digest_sent_at <= UTC_TIMESTAMP() - INTERVAL 7 DAY
@@ -124,7 +125,7 @@ $savedChanges = db()->query(
             OR s.last_seen_status <> l.status OR s.last_seen_reserved <> l.reserved)
        AND u.approval = 'approved' AND u.is_banned = 0
        AND u.search_digest_sent_at <= UTC_TIMESTAMP() - INTERVAL 7 DAY
-       AND owner.is_banned = 0
+       AND owner.is_banned = 0 AND owner.listings_paused_at IS NULL
        AND NOT EXISTS (
            SELECT 1 FROM member_blocks mb
            WHERE (mb.blocker_id = s.user_id AND mb.blocked_id = l.user_id)
@@ -182,7 +183,7 @@ foreach ($byUser as $userId => $group) {
         if (!is_array($criteria['details'])) {
             $criteria['details'] = [];
         }
-        [$sql, $params] = saved_search_query($criteria, (int) $userId, $search['last_sent_at']);
+        [$sql, $params] = saved_search_query($criteria, (int) $userId, $search['last_sent_at'], $search);
         $stmt = db()->prepare($sql);
         $stmt->execute($params);
         foreach ($stmt->fetchAll() as $listing) {

@@ -4,7 +4,7 @@ require __DIR__ . '/bootstrap.php';
 
 /*
  * The demo: start it (log in as an example member on the real site, using separate example
- * data) or exit it. See lib/demo_lib.php for how it stays separate from real data.
+ * data) or exit it. See lib/demo/demo_lib.php for how it stays separate from real data.
  */
 
 // Leaving the demo: forget everything and return to the real site.

@@ -38,6 +38,13 @@ CREATE TABLE IF NOT EXISTS users (
     totp_last_step BIGINT      NULL,
     webauthn_handle VARCHAR(64) NULL,
     session_version INT UNSIGNED NOT NULL DEFAULT 0,
+    listings_paused_at DATETIME NULL,
+    muted_words   VARCHAR(2000) NOT NULL DEFAULT '',
+    muted_categories VARCHAR(2000) NOT NULL DEFAULT '',
+    push_muted    VARCHAR(255) NOT NULL DEFAULT '',
+    signup_ip_hash CHAR(64)    NULL,
+    last_ip_hash  CHAR(64)     NULL,
+    checklist     VARCHAR(100) NOT NULL DEFAULT '',
     created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY users_username (username),
     UNIQUE KEY users_email (email)
@@ -131,11 +138,39 @@ CREATE TABLE IF NOT EXISTS listings (
     availability_confirmed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     availability_reminder_at DATETIME NULL,
     KEY listings_browse (status, category, subcategory, created_at),
+    KEY listings_recent (status, created_at),
+    KEY listings_photo (photo),
+    FULLTEXT KEY listings_search (title, description, size, swap_for, details),
     KEY listings_user (user_id),
     KEY listings_availability_confirmed (status, availability_confirmed_at),
     KEY listings_availability_reminder (status, availability_reminder_at),
     CONSTRAINT listings_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
     CONSTRAINT listings_charity_fk FOREIGN KEY (charity_id) REFERENCES charities (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Bundles: a seller groups several of their own listings ("all 5 for £20", "take the lot").
+CREATE TABLE IF NOT EXISTS bundles (
+    id          INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    user_id     INT UNSIGNED NOT NULL,
+    title       VARCHAR(120) NOT NULL,
+    description VARCHAR(1000) NOT NULL DEFAULT '',
+    price_pence INT UNSIGNED NULL,
+    status      ENUM('active','pending','rejected','done','removed') NOT NULL DEFAULT 'active',
+    review_note VARCHAR(500) NOT NULL DEFAULT '',
+    created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY bundles_user (user_id, status),
+    CONSTRAINT bundles_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS bundle_listings (
+    bundle_id  INT UNSIGNED NOT NULL,
+    listing_id INT UNSIGNED NOT NULL,
+    position   SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+    PRIMARY KEY (bundle_id, listing_id),
+    KEY bundle_listings_listing (listing_id),
+    CONSTRAINT bundle_listings_bundle_fk FOREIGN KEY (bundle_id) REFERENCES bundles (id) ON DELETE CASCADE,
+    CONSTRAINT bundle_listings_listing_fk FOREIGN KEY (listing_id) REFERENCES listings (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Seller-confirmed donations. Snapshots keep impact totals if a listing, member,
@@ -160,13 +195,18 @@ CREATE TABLE IF NOT EXISTS messages (
     recipient_id INT UNSIGNED NOT NULL,
     body         TEXT         NOT NULL,
     risk_flags   VARCHAR(120) NOT NULL DEFAULT '',
+    listing_refs VARCHAR(255) NOT NULL DEFAULT '',
+    bundle_id    INT UNSIGNED NULL,
     created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     read_at      DATETIME     NULL,
     KEY messages_recipient (recipient_id, read_at),
     KEY messages_thread (listing_id, sender_id, recipient_id),
+    KEY messages_sent (sender_id, listing_id, recipient_id),
+    KEY messages_received (recipient_id, listing_id, sender_id, read_at),
     CONSTRAINT messages_listing_fk FOREIGN KEY (listing_id) REFERENCES listings (id) ON DELETE CASCADE,
     CONSTRAINT messages_sender_fk FOREIGN KEY (sender_id) REFERENCES users (id) ON DELETE CASCADE,
-    CONSTRAINT messages_recipient_fk FOREIGN KEY (recipient_id) REFERENCES users (id) ON DELETE CASCADE
+    CONSTRAINT messages_recipient_fk FOREIGN KEY (recipient_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT messages_bundle_fk FOREIGN KEY (bundle_id) REFERENCES bundles (id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS member_blocks (
@@ -185,6 +225,7 @@ CREATE TABLE IF NOT EXISTS member_reports (
     target_user_id INT UNSIGNED NULL,
     listing_id INT UNSIGNED NULL,
     message_id INT UNSIGNED NULL,
+    bundle_id INT UNSIGNED NULL,
     reason VARCHAR(100) NOT NULL,
     details VARCHAR(1000) NOT NULL DEFAULT '',
     status ENUM('open','reviewed','dismissed') NOT NULL DEFAULT 'open',
@@ -197,6 +238,7 @@ CREATE TABLE IF NOT EXISTS member_reports (
     CONSTRAINT member_reports_target_fk FOREIGN KEY (target_user_id) REFERENCES users (id) ON DELETE SET NULL,
     CONSTRAINT member_reports_listing_fk FOREIGN KEY (listing_id) REFERENCES listings (id) ON DELETE SET NULL,
     CONSTRAINT member_reports_message_fk FOREIGN KEY (message_id) REFERENCES messages (id) ON DELETE SET NULL,
+    CONSTRAINT member_reports_bundle_fk FOREIGN KEY (bundle_id) REFERENCES bundles (id) ON DELETE SET NULL,
     CONSTRAINT member_reports_reviewer_fk FOREIGN KEY (reviewed_by) REFERENCES users (id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -238,10 +280,14 @@ CREATE TABLE IF NOT EXISTS meetup_proposals (
     status ENUM('pending','accepted','declined','cancelled','completed') NOT NULL DEFAULT 'pending',
     proposer_completed_at DATETIME NULL,
     recipient_completed_at DATETIME NULL,
+    proposer_checkin VARCHAR(10) NULL,
+    recipient_checkin VARCHAR(10) NULL,
+    checkin_sent_at DATETIME NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     KEY meetup_proposals_thread (listing_id, proposer_id, recipient_id, status),
     KEY meetup_proposals_meetup (meetup_id),
+    KEY meetup_proposals_checkin (checkin_sent_at, starts_at),
     CONSTRAINT meetup_proposals_listing_fk FOREIGN KEY (listing_id) REFERENCES listings (id) ON DELETE CASCADE,
     CONSTRAINT meetup_proposals_proposer_fk FOREIGN KEY (proposer_id) REFERENCES users (id) ON DELETE CASCADE,
     CONSTRAINT meetup_proposals_recipient_fk FOREIGN KEY (recipient_id) REFERENCES users (id) ON DELETE CASCADE
@@ -309,8 +355,10 @@ CREATE TABLE IF NOT EXISTS listing_photos (
     id         INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
     listing_id INT UNSIGNED NOT NULL,
     file       VARCHAR(64)  NOT NULL,
+    alt_text   VARCHAR(250) NOT NULL DEFAULT '',
     position   SMALLINT UNSIGNED NOT NULL DEFAULT 0,
     KEY listing_photos_listing (listing_id, position),
+    KEY listing_photos_file (file),
     CONSTRAINT listing_photos_listing_fk FOREIGN KEY (listing_id) REFERENCES listings (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -441,4 +489,45 @@ CREATE TABLE IF NOT EXISTS listing_offers (
     CONSTRAINT listing_offers_listing_fk FOREIGN KEY (listing_id) REFERENCES listings (id) ON DELETE CASCADE,
     CONSTRAINT listing_offers_buyer_fk FOREIGN KEY (buyer_id) REFERENCES users (id) ON DELETE CASCADE,
     CONSTRAINT listing_offers_seller_fk FOREIGN KEY (seller_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Site-wide notices from admins, shown at the top of every page until dismissed or ended.
+CREATE TABLE IF NOT EXISTS announcements (
+    id         INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    body       VARCHAR(500) NOT NULL,
+    link_url   VARCHAR(300) NOT NULL DEFAULT '',
+    audience   ENUM('everyone','members') NOT NULL DEFAULT 'everyone',
+    ends_at    DATETIME     NULL,
+    active     TINYINT(1)   NOT NULL DEFAULT 1,
+    pushed_at  DATETIME     NULL,
+    created_by INT UNSIGNED NULL,
+    created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY announcements_current (active, ends_at),
+    CONSTRAINT announcements_created_by_fk FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- A member's own view of a conversation: archived (hidden from their inbox) or kept in the inbox.
+-- Only applies to messages up to updated_at; a newer message brings an archived conversation back.
+CREATE TABLE IF NOT EXISTS conversation_states (
+    user_id    INT UNSIGNED NOT NULL,
+    listing_id INT UNSIGNED NOT NULL,
+    other_id   INT UNSIGNED NOT NULL,
+    archived   TINYINT(1)   NOT NULL DEFAULT 1,
+    updated_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, listing_id, other_id),
+    CONSTRAINT conversation_states_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT conversation_states_listing_fk FOREIGN KEY (listing_id) REFERENCES listings (id) ON DELETE CASCADE,
+    CONSTRAINT conversation_states_other_fk FOREIGN KEY (other_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Formal warnings from admins (a step before suspension), shown to the member and to admins.
+CREATE TABLE IF NOT EXISTS member_warnings (
+    id         INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    user_id    INT UNSIGNED NOT NULL,
+    admin_id   INT UNSIGNED NULL,
+    reason     VARCHAR(1000) NOT NULL,
+    created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY member_warnings_user (user_id, created_at),
+    CONSTRAINT member_warnings_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT member_warnings_admin_fk FOREIGN KEY (admin_id) REFERENCES users (id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

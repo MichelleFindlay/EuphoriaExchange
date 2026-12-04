@@ -40,7 +40,7 @@ function db(): PDO
 }
 
 /** Bump this whenever schema.sql changes, so existing sites upgrade themselves. */
-const SCHEMA_VERSION = 26;
+const SCHEMA_VERSION = 32;
 
 /**
  * Creates the tables from schema.sql the first time the site runs, and
@@ -50,8 +50,11 @@ const SCHEMA_VERSION = 26;
 function install_schema(PDO $pdo): void
 {
     try {
-        $stmt = $pdo->query("SELECT value FROM settings WHERE name = 'schema_version'");
-        if ((int) $stmt->fetchColumn() >= SCHEMA_VERSION) {
+        // Read every setting once: it's the version check, and it fills setting()'s cache,
+        // so the page doesn't read the settings table a second time.
+        $all = $pdo->query('SELECT name, value FROM settings')->fetchAll(PDO::FETCH_KEY_PAIR);
+        if ((int) ($all['schema_version'] ?? 0) >= SCHEMA_VERSION) {
+            setting('', $all);
             return;
         }
     } catch (PDOException) {
@@ -66,7 +69,7 @@ function install_schema(PDO $pdo): void
             ADD COLUMN is_banned TINYINT(1) NOT NULL DEFAULT 0 AFTER is_admin');
     }
 
-    $sql = file_get_contents(dirname(__DIR__) . '/database/schema.sql');
+    $sql = file_get_contents(dirname(__DIR__, 2) . '/database/schema.sql');
     $sql = preg_replace('/^--.*$/m', '', (string) $sql);
     foreach (array_filter(array_map('trim', explode(';', $sql))) as $statement) {
         $pdo->exec($statement);
@@ -239,15 +242,113 @@ function install_schema(PDO $pdo): void
         $pdo->exec('ALTER TABLE users ADD COLUMN session_version INT UNSIGNED NOT NULL DEFAULT 0 AFTER webauthn_handle');
     }
 
+    // Upgrade: pausing all your listings, and muted words and categories.
+    $memberControlColumns = [
+        'listings_paused_at' => 'ADD COLUMN listings_paused_at DATETIME NULL AFTER session_version',
+        'muted_words' => "ADD COLUMN muted_words VARCHAR(2000) NOT NULL DEFAULT '' AFTER listings_paused_at",
+        'muted_categories' => "ADD COLUMN muted_categories VARCHAR(2000) NOT NULL DEFAULT '' AFTER muted_words",
+    ];
+    foreach ($memberControlColumns as $column => $definition) {
+        if ($pdo->query("SHOW COLUMNS FROM users LIKE '{$column}'")->fetchColumn() === false) {
+            $pdo->exec('ALTER TABLE users ' . $definition);
+        }
+    }
+
+    // Upgrade: choosing which push alerts to get, and hashed sign-up / sign-in network
+    // addresses for spotting returning suspended members.
+    $safetyColumns = [
+        'push_muted' => "ADD COLUMN push_muted VARCHAR(255) NOT NULL DEFAULT '' AFTER muted_categories",
+        'signup_ip_hash' => 'ADD COLUMN signup_ip_hash CHAR(64) NULL AFTER push_muted',
+        'last_ip_hash' => 'ADD COLUMN last_ip_hash CHAR(64) NULL AFTER signup_ip_hash',
+    ];
+    foreach ($safetyColumns as $column => $definition) {
+        if ($pdo->query("SHOW COLUMNS FROM users LIKE '{$column}'")->fetchColumn() === false) {
+            $pdo->exec('ALTER TABLE users ' . $definition);
+        }
+    }
+
+    // Upgrade: photo descriptions for screen readers.
+    if ($pdo->query("SHOW COLUMNS FROM listing_photos LIKE 'alt_text'")->fetchColumn() === false) {
+        $pdo->exec("ALTER TABLE listing_photos ADD COLUMN alt_text VARCHAR(250) NOT NULL DEFAULT '' AFTER file");
+    }
+
+    // Upgrade: the private "did it go OK?" check-in after meet-ups. Meet-ups already past
+    // count as asked, so members aren't sent check-ins for old plans.
+    if ($pdo->query("SHOW COLUMNS FROM meetup_proposals LIKE 'checkin_sent_at'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE meetup_proposals
+            ADD COLUMN proposer_checkin VARCHAR(10) NULL AFTER recipient_completed_at,
+            ADD COLUMN recipient_checkin VARCHAR(10) NULL AFTER proposer_checkin,
+            ADD COLUMN checkin_sent_at DATETIME NULL AFTER recipient_checkin');
+        $pdo->exec('UPDATE meetup_proposals SET checkin_sent_at = UTC_TIMESTAMP() WHERE starts_at < UTC_TIMESTAMP()');
+    }
+
+    // Upgrade: reporting a bundle.
+    if ($pdo->query("SHOW COLUMNS FROM member_reports LIKE 'bundle_id'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE member_reports
+            ADD COLUMN bundle_id INT UNSIGNED NULL AFTER message_id,
+            ADD CONSTRAINT member_reports_bundle_fk FOREIGN KEY (bundle_id) REFERENCES bundles (id) ON DELETE SET NULL');
+    }
+
+    // Upgrade: messages that also ask about other listings, or about a bundle.
+    if ($pdo->query("SHOW COLUMNS FROM messages LIKE 'listing_refs'")->fetchColumn() === false) {
+        $pdo->exec("ALTER TABLE messages
+            ADD COLUMN listing_refs VARCHAR(255) NOT NULL DEFAULT '' AFTER risk_flags,
+            ADD COLUMN bundle_id INT UNSIGNED NULL AFTER listing_refs,
+            ADD CONSTRAINT messages_bundle_fk FOREIGN KEY (bundle_id) REFERENCES bundles (id) ON DELETE SET NULL");
+    }
+
+    // Upgrade: indexes for the busiest lookups (every photo request, the newest-first browse
+    // page and the meet-up check-in scan).
+    $indexes = [
+        'listings' => ['listings_recent' => '(status, created_at)', 'listings_photo' => '(photo)'],
+        'listing_photos' => ['listing_photos_file' => '(file)'],
+        'meetup_proposals' => ['meetup_proposals_checkin' => '(checkin_sent_at, starts_at)'],
+        'messages' => ['messages_sent' => '(sender_id, listing_id, recipient_id)',
+                       'messages_received' => '(recipient_id, listing_id, sender_id, read_at)'],
+    ];
+    foreach ($indexes as $table => $tableIndexes) {
+        foreach ($tableIndexes as $index => $columns) {
+            // Table, index and column names are the fixed values above.
+            if ($pdo->query("SHOW INDEX FROM {$table} WHERE Key_name = '{$index}'")->fetchColumn() === false) {
+                $pdo->exec("ALTER TABLE {$table} ADD KEY {$index} {$columns}");
+            }
+        }
+    }
+
+    // Upgrade: the first-visit checklist for new members.
+    if ($pdo->query("SHOW COLUMNS FROM users LIKE 'checklist'")->fetchColumn() === false) {
+        $pdo->exec("ALTER TABLE users ADD COLUMN checklist VARCHAR(100) NOT NULL DEFAULT '' AFTER last_ip_hash");
+        // Existing members have found their way around already.
+        $pdo->exec("UPDATE users SET checklist = 'dismissed'");
+    }
+
+    // Upgrade: a full-text index for search. If the database can't make one, search keeps
+    // working the old way (see listing_search_clause()).
+    $fulltext = $pdo->query("SHOW INDEX FROM listings WHERE Key_name = 'listings_search'")->fetchColumn() !== false;
+    if (!$fulltext) {
+        try {
+            $pdo->exec('ALTER TABLE listings ADD FULLTEXT KEY listings_search (title, description, size, swap_for, details)');
+            $fulltext = true;
+        } catch (PDOException $ex) {
+            error_log('Euphoria Exchange: full-text search index could not be added, so search uses LIKE: ' . $ex->getMessage());
+        }
+    }
+    $pdo->prepare('INSERT INTO settings (name, value) VALUES (?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value)')
+        ->execute(['search_fulltext', $fulltext ? '1' : '0']);
+
     $pdo->prepare('INSERT INTO settings (name, value) VALUES (?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value)')
         ->execute(['schema_version', (string) SCHEMA_VERSION]);
 }
 
 /* ---------- Site settings changed from the admin panel ---------- */
 
-function setting(string $name): ?string
+function setting(string $name, ?array $prime = null): ?string
 {
     static $cache = null;
+    if ($prime !== null) { // filled in by install_schema(), which has just read them all
+        $cache = $prime;
+        return null;
+    }
     if ($name === '') { // reset the cache after a change
         $cache = null;
         return null;

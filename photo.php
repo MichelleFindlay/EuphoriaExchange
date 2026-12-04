@@ -21,16 +21,25 @@ if (!preg_match('/^[a-f0-9]{32}\.(jpg|png|webp|gif)$/', $file)) {
 }
 
 $isLogo = hash_equals((string) (setting('site_logo') ?? ''), $file);
+$size = in_array($_GET['size'] ?? '', ['small', 'medium'], true) ? (string) $_GET['size'] : '';
 
-if (!$isLogo) {
+if ($isLogo) {
+    session_write_close();
+} else {
     $viewer = current_user();
+    // Done with the session: release its lock so the browser's other photo requests
+    // on this page can load at the same time instead of one after another.
+    session_write_close();
     if (members_only() && ($viewer === null || !is_approved($viewer))) {
         photo_not_found();
     }
+    // Two indexed lookups (listings_photo and listing_photos_file) rather than one OR.
     $stmt = db()->prepare(
-        'SELECT l.id, l.status, l.user_id AS owner_id, u.is_banned AS owner_banned
-         FROM listings l JOIN users u ON u.id = l.user_id
-         WHERE l.photo = ? OR l.id IN (SELECT p.listing_id FROM listing_photos p WHERE p.file = ?)'
+        'SELECT l.id, l.status, l.user_id AS owner_id, u.is_banned AS owner_banned, u.listings_paused_at AS owner_paused
+         FROM listings l JOIN users u ON u.id = l.user_id WHERE l.photo = ?
+         UNION
+         SELECT l.id, l.status, l.user_id, u.is_banned, u.listings_paused_at
+         FROM listing_photos p JOIN listings l ON l.id = p.listing_id JOIN users u ON u.id = l.user_id WHERE p.file = ?'
     );
     $stmt->execute([$file, $file]);
     $allowed = false;
@@ -48,4 +57,5 @@ if (!$isLogo) {
     }
 }
 
-serve_upload($file, 'private, max-age=3600');
+// Photo files never change (a turned photo gets a new name), so browsers can keep them a day.
+serve_upload($file, $isLogo ? 'public, max-age=86400' : 'private, max-age=86400', $size);

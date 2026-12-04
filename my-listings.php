@@ -43,6 +43,8 @@ if (!isset($filters[$filter])) {
     $filter = 'all';
 }
 $visibleListings = array_values(array_filter($listings, $filters[$filter]['matches']));
+$paused = listings_paused($user);
+$bundles = owner_bundles((int) $user['id']);
 $filterCounts = [
     'all' => $counts['all'],
     'available' => $counts['available'],
@@ -56,7 +58,7 @@ render_header('My Listings');
 <section class="my-profile">
     <div class="my-profile-avatar">
         <?php if ($user['profile_photo']): ?>
-            <img src="profile-photo?id=<?= (int) $user['id'] ?>" alt="Your profile photo">
+            <img src="<?= e(profile_photo_url((int) $user['id'], $user['profile_photo'])) ?>" alt="Your profile photo">
         <?php else: ?>
             <span aria-hidden="true"><?= e(mb_strtoupper(mb_substr($user['display_name'], 0, 1))) ?></span>
         <?php endif; ?>
@@ -86,6 +88,45 @@ render_header('My Listings');
     </div>
 </section>
 
+<?= render_checklist($user, 'my-listings') ?>
+
+<form method="post" action="account" class="pause-panel<?= $paused ? ' is-paused' : '' ?>" id="pause">
+    <?= csrf_field() ?>
+    <input type="hidden" name="return" value="my-listings">
+    <?php if ($paused): ?>
+        <input type="hidden" name="action" value="unpause">
+        <p><strong>You're taking a break.</strong> Your listings are hidden from everyone else and nobody can start a new conversation about them.</p>
+        <button type="submit" class="button">Bring my listings back</button>
+    <?php else: ?>
+        <input type="hidden" name="action" value="pause">
+        <p><strong>Need a break?</strong> Hide all your listings at once and stop new conversations. Everything stays as it is for when you're back.</p>
+        <button type="submit" class="button ghost">Pause all my listings</button>
+    <?php endif; ?>
+</form>
+
+<section class="my-bundles" aria-labelledby="my-bundles-title">
+    <div class="my-bundles-head">
+        <h2 id="my-bundles-title">Bundles</h2>
+        <?php if ($counts['available'] + $counts['reserved'] >= BUNDLE_MIN_ITEMS): ?>
+            <a class="button small" href="bundle-form">+ Make a bundle</a>
+        <?php endif; ?>
+    </div>
+    <?php if (!$bundles): ?>
+        <p class="hint">Selling a few things together? Group your listings into a bundle, such as “all 5 for <?= e(money(2000)) ?>”, so buyers can ask about everything in one conversation.<?= $counts['available'] + $counts['reserved'] < BUNDLE_MIN_ITEMS ? ' You need at least ' . BUNDLE_MIN_ITEMS . ' live listings.' : '' ?></p>
+    <?php else: ?>
+        <ul class="bundle-list">
+            <?php foreach ($bundles as $bundle): ?>
+                <li class="bundle-row">
+                    <?= bundle_summary_link($bundle) ?>
+                    <span class="tag"><?= e($bundle['status'] === 'active' && (int) $bundle['item_count'] < BUNDLE_MIN_ITEMS ? 'Hidden: fewer than ' . BUNDLE_MIN_ITEMS . ' items left' : BUNDLE_STATUSES[$bundle['status']]) ?></span>
+                    <?php if ($bundle['status'] === 'rejected' && $bundle['review_note'] !== ''): ?><span class="meta"><?= e($bundle['review_note']) ?></span><?php endif; ?>
+                    <?php if ($bundle['status'] !== 'done'): ?><a class="button small ghost" href="bundle-form?id=<?= (int) $bundle['id'] ?>">Edit</a><?php endif; ?>
+                </li>
+            <?php endforeach; ?>
+        </ul>
+    <?php endif; ?>
+</section>
+
 <nav class="my-listing-filters" aria-label="Filter your listings">
     <?php foreach ($filters as $key => $option): ?>
         <a href="my-listings<?= $key === 'all' ? '' : '?filter=' . e($key) ?>"
@@ -108,10 +149,14 @@ render_header('My Listings');
 <?php else: ?>
     <div class="grid my-listings-grid">
         <?php foreach ($visibleListings as $listing):
-            $photo = photo_url($listing['photo']);
+            $photo = photo_thumb_url($listing['photo']);
             $isReserved = $listing['status'] === 'active' && (int) $listing['reserved'] === 1;
             $statusKey = $isReserved ? 'reserved' : $listing['status'];
             $statusLabel = $isReserved ? 'Reserved' : LISTING_STATUSES[$listing['status']];
+            if ($paused && $listing['status'] === 'active') {
+                $statusKey = 'paused';
+                $statusLabel = 'Paused' . ($isReserved ? ' · reserved' : '');
+            }
         ?>
             <article class="card my-listing-card">
                 <a class="my-listing-link" href="listing?id=<?= (int) $listing['id'] ?>">
@@ -160,6 +205,7 @@ render_header('My Listings');
                         </form>
                     <?php endif; ?>
                     <a class="button small ghost" href="listing-form?id=<?= (int) $listing['id'] ?>">Edit</a>
+                    <a class="button small ghost" href="listing-form?copy=<?= (int) $listing['id'] ?>" aria-label="List another like <?= e($listing['title']) ?>">Copy</a>
                 </div>
             </article>
         <?php endforeach; ?>

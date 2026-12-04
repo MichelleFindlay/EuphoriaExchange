@@ -10,6 +10,8 @@ const ADMIN_TABS = [
     'review'   => 'Review',
     'reports'  => 'Reports',
     'activity' => 'Activity',
+    'stats'    => 'Stats',
+    'announcements' => 'Announcements',
     'users'    => 'Members',
     'listings' => 'Listings',
     'meetups'  => 'Events & places',
@@ -17,6 +19,7 @@ const ADMIN_TABS = [
     'pages'    => 'Pages',
     'email'    => 'E-mail',
     'updates'  => 'Updates',
+    'health'   => 'Site health',
     'settings' => 'Settings',
 ];
 $moderatorTabs = ['review' => ADMIN_TABS['review'], 'reports' => ADMIN_TABS['reports']];
@@ -45,7 +48,8 @@ $formValues = null;
 if (is_post()) {
     verify_csrf();
     $action = input($_POST, 'action', 30);
-    if (!$isSiteAdmin && !in_array($action, ['approve', 'reject', 'resolve_report', 'dismiss_report'], true)) {
+    if (!$isSiteAdmin && !in_array($action, ['approve', 'reject', 'approve_bundle', 'reject_bundle', 'resolve_report', 'dismiss_report'], true)) {
+        // Formal warnings, like suspensions, are for site admins only.
         http_response_code(403);
         exit('Moderators can only review listings and reports.');
     }
@@ -190,6 +194,7 @@ if (is_post()) {
             set_setting('require_member_approval', !empty($_POST['require_member_approval']) ? '1' : '0');
             set_setting('demo_enabled', !empty($_POST['demo_enabled']) ? '1' : '0');
             set_setting('join_question', input($_POST, 'join_question', 300));
+            set_setting('auto_archive_days', (string) max(0, min(3650, (int) input($_POST, 'auto_archive_days', 5))));
             $exit = input($_POST, 'exit_url', 500);
             if ($exit !== '' && (!preg_match('~^https://~i', $exit) || !filter_var($exit, FILTER_VALIDATE_URL))) {
                 flash('error', 'The quick exit address must be a full web address starting with https://, so it wasn\'t changed.');
@@ -199,6 +204,20 @@ if (is_post()) {
             record_admin_action($adminId, 'save_settings', 'setting', null, 'Site settings');
             flash('success', $hasEnabledSubcategory ? 'Settings saved.' : 'Other settings saved.');
             redirect($back);
+
+        case 'save_word_lists':
+            if (!empty($_POST['reset_banned'])) {
+                db()->prepare("DELETE FROM settings WHERE name = 'banned_terms'")->execute();
+                setting('');
+                $message = 'The blocked words are back to the built-in list.';
+            } else {
+                set_setting('banned_terms', implode("\n", parse_word_list(input($_POST, 'banned_terms', 20000))));
+                $message = 'Word lists saved.';
+            }
+            set_setting('review_terms', implode("\n", parse_word_list(input($_POST, 'review_terms', 20000))));
+            record_admin_action($adminId, 'save_word_lists', 'settings', null, 'Word lists');
+            flash('success', $message . ' They apply to new and edited listings, bundles and wanted posts.');
+            redirect('admin?tab=settings#word-lists');
 
         case 'delete_listing':
             $stmt = db()->prepare('SELECT id, title FROM listings WHERE id = ?');
@@ -220,10 +239,19 @@ if (is_post()) {
             $note = input($_POST, 'admin_note', 500);
             $stmt->execute([$reportStatus, $note, $adminId, $postId]);
             if ($stmt->rowCount()) {
-                $reportStmt = db()->prepare('SELECT reason FROM member_reports WHERE id = ?');
+                $reportStmt = db()->prepare('SELECT reason, reporter_id FROM member_reports WHERE id = ?');
                 $reportStmt->execute([$postId]);
-                record_admin_action($adminId, $action, 'report', $postId, 'Report: ' . (string) $reportStmt->fetchColumn(), $note);
-                flash('success', 'Report updated.');
+                $reportRow = $reportStmt->fetch();
+                record_admin_action($adminId, $action, 'report', $postId, 'Report: ' . (string) $reportRow['reason'], $note);
+                // Let the reporter know it was looked at, without any details about anyone else.
+                $toldReporter = false;
+                if (!empty($_POST['tell_reporter']) && $reportRow['reporter_id'] !== null) {
+                    $outcome = report_outcome_text($reportStatus);
+                    create_notification((int) $reportRow['reporter_id'], 'report_update', 'About your report', $outcome, 'notifications');
+                    send_push_to_user((int) $reportRow['reporter_id'], 'About your report', $outcome, 'notifications', 'account-report-' . $postId);
+                    $toldReporter = true;
+                }
+                flash('success', 'Report updated.' . ($toldReporter ? ' The person who reported it has been told it was looked at.' : ''));
             } else {
                 flash('info', 'That report was already reviewed.');
             }
@@ -297,6 +325,85 @@ if (is_post()) {
                 flash('success', 'Not approved. The lister has been sent a message.');
             }
             redirect('admin?tab=review');
+
+        case 'approve_bundle':
+        case 'reject_bundle':
+            $stmt = db()->prepare("SELECT * FROM bundles WHERE id = ? AND status = 'pending'");
+            $stmt->execute([$postId]);
+            $pendingBundle = $stmt->fetch();
+            if (!$pendingBundle) {
+                flash('error', 'That bundle is no longer waiting for review.');
+                redirect('admin?tab=review');
+            }
+            $bundleOwner = (int) $pendingBundle['user_id'];
+            if ($bundleOwner === $adminId && !$isSiteAdmin) {
+                flash('error', 'Your own bundles need reviewing by another moderator or an admin.');
+                redirect('admin?tab=review');
+            }
+            if ($action === 'approve_bundle') {
+                db()->prepare("UPDATE bundles SET status = 'active', review_note = '', updated_at = UTC_TIMESTAMP() WHERE id = ?")->execute([$postId]);
+                record_admin_action($adminId, 'approve_bundle', 'bundle', $postId, $pendingBundle['title']);
+                create_notification($bundleOwner, 'listing_approved', 'Bundle approved',
+                    "Your bundle \"{$pendingBundle['title']}\" is now live.", 'bundle?id=' . $postId);
+                flash('success', 'Approved: "' . $pendingBundle['title'] . '" is live.');
+            } else {
+                $reason = input($_POST, 'reason', 500);
+                db()->prepare("UPDATE bundles SET status = 'rejected', review_note = ? WHERE id = ?")->execute([$reason, $postId]);
+                record_admin_action($adminId, 'reject_bundle', 'bundle', $postId, $pendingBundle['title'], $reason);
+                create_notification($bundleOwner, 'listing_approved', 'Bundle not approved',
+                    "Your bundle \"{$pendingBundle['title']}\" wasn't approved." . ($reason !== '' ? " Reason: {$reason}" : ''), 'bundle?id=' . $postId);
+                flash('success', 'Not approved. The seller has been told.');
+            }
+            redirect('admin?tab=review');
+
+        /* --- Announcements --- */
+        case 'save_announcement':
+            $annBody = input($_POST, 'body', 500);
+            $annLink = clean_announcement_link(input($_POST, 'link_url', 300));
+            $annAudience = input($_POST, 'audience', 10) === 'members' ? 'members' : 'everyone';
+            $annEnds = input($_POST, 'ends_on', 10);
+            $annEndsAt = null;
+            if ($annBody === '') {
+                $formErrors['body'] = 'Write the announcement.';
+            }
+            if ($annLink === null) {
+                $formErrors['link_url'] = 'Use a page on this site (such as meetups) or a full address starting https://.';
+            }
+            if ($annEnds !== '') {
+                $endDate = DateTimeImmutable::createFromFormat('!Y-m-d', $annEnds, site_tz());
+                if (!$endDate || $endDate->format('Y-m-d') !== $annEnds || $endDate < new DateTimeImmutable('today', site_tz())) {
+                    $formErrors['ends_on'] = 'Choose today or a later date, or leave it blank.';
+                } else {
+                    // Shown until the end of that day, site time.
+                    $annEndsAt = $endDate->modify('+1 day')->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+                }
+            }
+            if (!$formErrors) {
+                db()->prepare('INSERT INTO announcements (body, link_url, audience, ends_at, created_by) VALUES (?, ?, ?, ?, ?)')
+                    ->execute([$annBody, $annLink, $annAudience, $annEndsAt, $adminId]);
+                $annId = (int) db()->lastInsertId();
+                record_admin_action($adminId, 'post_announcement', 'announcement', $annId, mb_strimwidth($annBody, 0, 190, '…'));
+                $message = 'Announcement posted. It shows at the top of every page.';
+                if (!empty($_POST['push'])) {
+                    $pushedTo = push_announcement(['id' => $annId, 'body' => $annBody, 'link_url' => $annLink, 'audience' => $annAudience]);
+                    $message .= ' Push alert ' . (should_queue() ? 'queued' : 'sent') . ' for ' . $pushedTo . ' ' . ($pushedTo === 1 ? 'member' : 'members') . ' with push turned on.';
+                }
+                flash('success', $message);
+                redirect('admin?tab=announcements');
+            }
+            $formValues = ['body' => $annBody, 'link_url' => input($_POST, 'link_url', 300), 'audience' => $annAudience,
+                'ends_on' => $annEnds, 'push' => !empty($_POST['push'])];
+            break;
+
+        case 'end_announcement':
+            db()->prepare('UPDATE announcements SET active = 0 WHERE id = ?')->execute([$postId]);
+            flash('success', 'Announcement ended. It no longer shows on the site.');
+            redirect('admin?tab=announcements');
+
+        case 'delete_announcement':
+            db()->prepare('DELETE FROM announcements WHERE id = ?')->execute([$postId]);
+            flash('success', 'Announcement deleted.');
+            redirect('admin?tab=announcements');
 
         /* --- Events & places --- */
         case 'save_meetup':
@@ -514,6 +621,24 @@ if (is_post()) {
             redirect($back);
 
         /* --- Members --- */
+        case 'warn_member':
+            $stmt = db()->prepare('SELECT * FROM users WHERE id = ?');
+            $stmt->execute([(int) ($_POST['user_id'] ?? 0)]);
+            $target = $stmt->fetch();
+            $warning = input($_POST, 'reason', 1000);
+            if (!$target || (int) $target['id'] === $adminId) {
+                flash('error', 'Member not found.');
+                redirect($back);
+            }
+            if ($warning === '') {
+                flash('error', 'Say what the warning is for, so ' . $target['username'] . ' knows what to change.');
+                redirect($back);
+            }
+            give_member_warning($target, $adminId, $warning);
+            record_admin_action($adminId, 'warn_member', 'member', (int) $target['id'], $target['username'], $warning);
+            flash('success', $target['username'] . ' has been sent a formal warning. It\'s recorded on their account.');
+            redirect($back);
+
         case 'make_admin':
         case 'remove_admin':
         case 'make_moderator':
@@ -587,6 +712,8 @@ $stats = db()->query(
 
 $like = '%' . like_escape($q) . '%';
 $users = $listings = $meetups = $charities = $pending = $pendingMembers = $reports = $activity = [];
+$pendingBundles = $announcements = [];
+$communityStats = null;
 
 if ($tab === 'review') {
     if ($isSiteAdmin) {
@@ -596,12 +723,33 @@ if ($tab === 'review') {
     }
     $pending = db()->query(
         "SELECT l.*, u.username, u.display_name, u.created_at AS member_since,
-            (SELECT COUNT(*) FROM listings x WHERE x.user_id = u.id AND x.status IN ('active','done')) AS approved_count
+            (SELECT COUNT(*) FROM listings x WHERE x.user_id = u.id AND x.status IN ('active','done')) AS approved_count,
+            (SELECT COUNT(*) FROM member_warnings w WHERE w.user_id = u.id) AS warning_count
          FROM listings l JOIN users u ON u.id = l.user_id
          WHERE l.status = 'pending' ORDER BY l.updated_at"
     )->fetchAll();
+    $pendingBundles = db()->query(
+        "SELECT b.*, u.username, u.display_name FROM bundles b JOIN users u ON u.id = b.user_id
+         WHERE b.status = 'pending' ORDER BY b.updated_at"
+    )->fetchAll();
+} elseif ($tab === 'stats') {
+    $communityStats = community_stats();
+    if (($_GET['format'] ?? '') === 'csv') {
+        header('Content-Type: text/csv; charset=utf-8');
+        header('Content-Disposition: attachment; filename="community-stats-' . gmdate('Y-m-d') . '.csv"');
+        header('Cache-Control: no-store');
+        echo community_stats_csv($communityStats);
+        exit;
+    }
+} elseif ($tab === 'announcements') {
+    $announcements = db()->query(
+        'SELECT a.*, u.username AS author FROM announcements a LEFT JOIN users u ON u.id = a.created_by
+         ORDER BY a.created_at DESC, a.id DESC LIMIT 50'
+    )->fetchAll();
+    $formValues ??= ['body' => '', 'link_url' => '', 'audience' => 'everyone', 'ends_on' => '', 'push' => false];
 } elseif ($tab === 'users') {
-    $sql = "SELECT u.*, (SELECT COUNT(*) FROM listings l WHERE l.user_id = u.id AND l.status <> 'removed') AS listing_count FROM users u";
+    $sql = "SELECT u.*, (SELECT COUNT(*) FROM listings l WHERE l.user_id = u.id AND l.status <> 'removed') AS listing_count,
+                (SELECT COUNT(*) FROM member_warnings w WHERE w.user_id = u.id) AS warning_count FROM users u";
     $params = [];
     if ($q !== '') {
         $sql .= ' WHERE u.username LIKE ? OR u.display_name LIKE ? OR u.email LIKE ?';
@@ -636,12 +784,14 @@ if ($tab === 'review') {
     $reports = db()->query(
         'SELECT r.*, reporter.username AS reporter_username, reporter.display_name AS reporter_name,
                 target.username AS target_username, target.display_name AS target_name,
-                l.title AS listing_title, m.body AS message_body
+                l.title AS listing_title, m.body AS message_body, b.title AS bundle_title,
+                (SELECT COUNT(*) FROM member_warnings w WHERE w.user_id = r.target_user_id) AS target_warnings
          FROM member_reports r
          LEFT JOIN users reporter ON reporter.id = r.reporter_id
          LEFT JOIN users target ON target.id = r.target_user_id
          LEFT JOIN listings l ON l.id = r.listing_id
          LEFT JOIN messages m ON m.id = r.message_id
+         LEFT JOIN bundles b ON b.id = r.bundle_id
          ORDER BY FIELD(r.status, \'open\', \'reviewed\', \'dismissed\'), r.created_at DESC
          LIMIT 200'
     )->fetchAll();
@@ -694,6 +844,8 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
 <?php endif; ?>
 
 <?php if ($tab === 'review'): ?>
+    <?= render_reason_list('listing-reasons', REVIEW_REASONS_LISTING) ?>
+    <?= render_reason_list('member-reasons', REVIEW_REASONS_MEMBER) ?>
     <?php if ($isSiteAdmin && ($pendingMembers || member_approval_on())): ?>
         <h2>New members</h2>
         <?php if (!member_approval_on()): ?>
@@ -712,6 +864,13 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                         <dt>Email</dt><dd><?= e($u['email']) ?> <?= is_email_verified($u) ? '<span class="tag">confirmed</span>' : '<span class="tag">not confirmed yet</span>' ?></dd>
                         <?php if ($u['area'] !== ''): ?><dt>Area</dt><dd><?= e($u['area']) ?></dd><?php endif; ?>
                     </dl>
+                    <?php if ($hints = returning_member_hints($u)): ?>
+                        <div class="flash flash-info returning-hint">
+                            <strong>Worth a look:</strong>
+                            <ul><?php foreach ($hints as $hint): ?><li><?= e($hint) ?></li><?php endforeach; ?></ul>
+                            <span class="hint">This is a hint, not proof: people share networks (homes, libraries, community centres) and workplaces. Nothing has been blocked.</span>
+                        </div>
+                    <?php endif; ?>
                     <?php if ($u['join_note'] !== ''): ?>
                         <p class="meta"><?= e(join_question()) ?></p>
                         <div class="description"><?= nl2br(e($u['join_note'])) ?></div>
@@ -725,8 +884,9 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                             <input type="hidden" name="action" value="reject_member">
                             <input type="hidden" name="user_id" value="<?= (int) $u['id'] ?>">
                             <label class="sr-only" for="mreason-<?= (int) $u['id'] ?>">Reason</label>
-                            <input id="mreason-<?= (int) $u['id'] ?>" name="reason" maxlength="500" placeholder="Reason (they'll see this when they log in)">
+                            <input id="mreason-<?= (int) $u['id'] ?>" name="reason" maxlength="500" list="member-reasons" placeholder="Reason (they'll see this when they log in)">
                             <button class="button small danger">Reject</button>
+                            <?= render_reason_chips('mreason-' . (int) $u['id'], REVIEW_REASONS_MEMBER) ?>
                         </form>
                     </div>
                 </div>
@@ -744,7 +904,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
     <?php foreach ($pending as $l): $photo = photo_url($l['photo']); $donation = listing_donation($l); $lm = listing_meetups((int) $l['id']); $detailValues = listing_detail_values($l); $detailFields = listing_detail_fields($l['category'], $l['subcategory']); ?>
         <article class="review-card">
             <div class="review-photo<?= $photo ? '' : ' no-photo' ?>">
-                <?php if ($photo): ?><a href="<?= e($photo) ?>" target="_blank"><img src="<?= e($photo) ?>" alt="Photo of <?= e($l['title']) ?>"></a>
+                <?php if ($photo): ?><a href="<?= e($photo) ?>" data-lightbox="review-<?= (int) $l['id'] ?>"><img src="<?= e(photo_thumb_url($l['photo'])) ?>" alt="Photo of <?= e($l['title']) ?>"></a>
                 <?php else: ?><span aria-hidden="true"><?= e(mb_substr(category_name($l['category']), 0, 1)) ?></span><?php endif; ?>
             </div>
             <div class="review-body">
@@ -764,18 +924,28 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                     <?php endforeach; ?>
                     <?php if ($l['area'] !== ''): ?><dt>Area</dt><dd><?= e($l['area']) ?><?= empty($l['show_area']) ? ' (hidden)' : '' ?></dd><?php endif; ?>
                     <?php if ($lm): ?><dt>Can bring to</dt><dd><?= e(implode(', ', array_map('meetup_label', $lm))) ?></dd><?php endif; ?>
-                    <dt>Lister</dt><dd><?= e($l['display_name']) ?> (@<?= e($l['username']) ?>), joined <?= e(nice_date($l['member_since'])) ?>, <?= (int) $l['approved_count'] ?> approved before</dd>
+                    <?php $listerWarnings = (int) $l['warning_count']; ?>
+                    <dt>Lister</dt><dd><?= e($l['display_name']) ?> (@<?= e($l['username']) ?>), joined <?= e(nice_date($l['member_since'])) ?>, <?= (int) $l['approved_count'] ?> approved before<?php if ($listerWarnings): ?> <span class="tag tag-warning"><?= $listerWarnings ?> <?= $listerWarnings === 1 ? 'warning' : 'warnings' ?></span><?php endif; ?></dd>
                 </dl>
                 <div class="description"><?= nl2br(e($l['description'])) ?></div>
                 <?php $allPhotos = listing_photos((int) $l['id']); if (count($allPhotos) > 1): ?>
                     <div class="thumbs" aria-label="All photos">
                         <?php foreach ($allPhotos as $i => $p): ?>
-                            <a class="thumb" href="<?= e(photo_url($p['file'])) ?>" target="_blank"><img src="<?= e(photo_url($p['file'])) ?>" alt="Photo <?= $i + 1 ?>"></a>
+                            <a class="thumb" href="<?= e(photo_url($p['file'])) ?>" data-lightbox="review-<?= (int) $l['id'] ?>" data-alt="<?= e(listing_photo_alt($p, $i, count($allPhotos), (string) $l['title'])) ?>"><img src="<?= e(photo_thumb_url($p['file'])) ?>" alt="Photo <?= $i + 1 ?>"></a>
                         <?php endforeach; ?>
                     </div>
                 <?php endif; ?>
-                <?php if ($flags = find_banned_terms($l['title'] . ' ' . $l['description'])): ?>
+                <?php $photoDescriptions = array_filter(array_map(static fn (array $p): string => trim((string) $p['alt_text']), $allPhotos)); ?>
+                <?php if ($photoDescriptions): ?>
+                    <p class="meta">Photo descriptions:</p>
+                    <ol class="photo-descriptions"><?php foreach ($allPhotos as $p): ?><li><?= trim((string) $p['alt_text']) !== '' ? e($p['alt_text']) : '<span class="meta">(none)</span>' ?></li><?php endforeach; ?></ol>
+                <?php endif; ?>
+                <?php $reviewText = $l['title'] . ' ' . $l['description'] . ' ' . $l['swap_for'] . ' ' . implode(' ', $detailValues) . ' ' . implode(' ', $photoDescriptions); ?>
+                <?php if ($flags = find_banned_terms($reviewText)): ?>
                     <p class="field-error">Flagged words: <?= e(implode(', ', $flags)) ?></p>
+                <?php endif; ?>
+                <?php if ($checkWords = find_review_terms($reviewText)): ?>
+                    <p class="flash flash-info">Sent for review because it mentions: <strong><?= e(implode(', ', $checkWords)) ?></strong></p>
                 <?php endif; ?>
                 <div class="review-actions">
                     <?= $button('approve', ['id' => $l['id']], 'Approve', '') ?>
@@ -784,13 +954,172 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                         <input type="hidden" name="action" value="reject">
                         <input type="hidden" name="id" value="<?= (int) $l['id'] ?>">
                         <label class="sr-only" for="reason-<?= (int) $l['id'] ?>">Reason</label>
-                        <input id="reason-<?= (int) $l['id'] ?>" name="reason" maxlength="500" placeholder="Reason for not approving (sent to the lister)">
+                        <input id="reason-<?= (int) $l['id'] ?>" name="reason" maxlength="500" list="listing-reasons" placeholder="Reason for not approving (sent to the lister)">
                         <button class="button small danger">Reject</button>
+                        <?= render_reason_chips('reason-' . (int) $l['id'], REVIEW_REASONS_LISTING) ?>
                     </form>
                 </div>
             </div>
         </article>
     <?php endforeach; ?>
+
+    <?php if ($pendingBundles): ?>
+        <h2>Bundles</h2>
+        <?php foreach ($pendingBundles as $b): $bItems = bundle_items((int) $b['id']); ?>
+            <article class="review-card">
+                <div class="review-body">
+                    <p class="meta">Bundle · submitted <?= e(nice_date($b['updated_at'])) ?> by <?= e($b['display_name']) ?> (@<?= e($b['username']) ?>)</p>
+                    <h2><a href="bundle?id=<?= (int) $b['id'] ?>"><?= e($b['title']) ?></a></h2>
+                    <p><strong><?= e(bundle_price_label($b, count($bItems))) ?></strong></p>
+                    <?php if ($b['description'] !== ''): ?><div class="description"><?= nl2br(e($b['description'])) ?></div><?php endif; ?>
+                    <p class="meta">Items: <?= e(implode(', ', array_column($bItems, 'title'))) ?: 'none still available' ?></p>
+                    <?php if ($flags = find_banned_terms($b['title'] . ' ' . $b['description'])): ?>
+                        <p class="field-error">Flagged words: <?= e(implode(', ', $flags)) ?></p>
+                    <?php endif; ?>
+                    <?php if ($checkWords = find_review_terms($b['title'] . ' ' . $b['description'])): ?>
+                        <p class="flash flash-info">Sent for review because it mentions: <strong><?= e(implode(', ', $checkWords)) ?></strong></p>
+                    <?php endif; ?>
+                    <div class="review-actions">
+                        <?= $button('approve_bundle', ['id' => $b['id']], 'Approve', '') ?>
+                        <form method="post" class="reject-form">
+                            <?= csrf_field() ?>
+                            <input type="hidden" name="action" value="reject_bundle">
+                            <input type="hidden" name="id" value="<?= (int) $b['id'] ?>">
+                            <label class="sr-only" for="breason-<?= (int) $b['id'] ?>">Reason</label>
+                            <input id="breason-<?= (int) $b['id'] ?>" name="reason" maxlength="500" list="listing-reasons" placeholder="Reason for not approving (sent to the seller)">
+                            <button class="button small danger">Reject</button>
+                            <?= render_reason_chips('breason-' . (int) $b['id'], REVIEW_REASONS_LISTING) ?>
+                        </form>
+                    </div>
+                </div>
+            </article>
+        <?php endforeach; ?>
+    <?php endif; ?>
+
+<?php elseif ($tab === 'health'): $healthChecks = site_health_checks();
+    $failing = count(array_filter($healthChecks, static fn (array $c): bool => $c['status'] === 'fail'));
+    $warnings = count(array_filter($healthChecks, static fn (array $c): bool => $c['status'] === 'warn')); ?>
+    <h2>Site health</h2>
+    <p class="flash <?= $failing ? 'flash-error' : ($warnings ? 'flash-info' : 'flash-success') ?>" role="status">
+        <?= $failing ? $failing . ' ' . ($failing === 1 ? 'problem stops a feature' : 'problems stop features') . ' working.' : 'Everything the site needs is working.' ?>
+        <?= $warnings ? $warnings . ' ' . ($warnings === 1 ? 'thing is' : 'things are') . ' worth a look.' : '' ?>
+    </p>
+    <p class="hint">What this server provides for the site's features. If something's missing, the “What to do” column says what to ask your hosting company. Checked each time you open this tab.</p>
+    <?php $groups = []; foreach ($healthChecks as $c) { $groups[$c['group']][] = $c; } ?>
+    <?php foreach ($groups as $group => $items): ?>
+        <h3><?= e($group) ?></h3>
+        <div class="table-wrap">
+            <table class="list-table health-table">
+                <thead><tr><th>Check</th><th>Status</th><th>What it's for</th><th>What to do</th></tr></thead>
+                <tbody>
+                <?php foreach ($items as $c): ?>
+                    <tr class="health-<?= e($c['status']) ?>">
+                        <td><?= e($c['label']) ?></td>
+                        <td><span class="health-status"><span aria-hidden="true"><?= $c['status'] === 'ok' ? '&#10003;' : ($c['status'] === 'warn' ? '!' : '&#10007;') ?></span>
+                            <?= $c['status'] === 'ok' ? 'Working' : ($c['status'] === 'warn' ? 'Worth a look' : 'Not working') ?></span></td>
+                        <td><?= e($c['detail']) ?></td>
+                        <td><?= $c['status'] === 'ok' ? '<span class="meta">Nothing</span>' : e($c['fix']) ?></td>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+    <?php endforeach; ?>
+
+<?php elseif ($tab === 'stats'): $s = $communityStats; ?>
+    <h2>Community stats</h2>
+    <p class="hint">Monthly totals for the last <?= STATS_MONTHS ?> months, counted from what the site already records. Nothing extra is collected, and no figure identifies a member. Months run in UTC.</p>
+    <p><a class="button small ghost" href="admin?tab=stats&amp;format=csv">Download as a spreadsheet (CSV)</a></p>
+    <div class="table-wrap stats-table-wrap" tabindex="0" role="region" aria-label="Community stats by month">
+        <table class="stats-table">
+            <caption class="sr-only">Community activity by month</caption>
+            <thead>
+                <tr><th scope="col">Measure</th>
+                    <?php foreach ($s['months'] as $m): ?><th scope="col"><?= e(stats_month_label($m)) ?></th><?php endforeach; ?>
+                    <th scope="col">Total</th></tr>
+            </thead>
+            <tbody>
+                <?php foreach (STATS_ROWS as $key => [$label, $help]): ?>
+                    <tr>
+                        <th scope="row"><?= e($label) ?><span class="hint"><?= e($help) ?></span></th>
+                        <?php foreach ($s['rows'][$key] as $value): ?><td><?= e(stats_value($key, $value)) ?></td><?php endforeach; ?>
+                        <td class="stats-total"><?= e(stats_value($key, (int) $s['totals'][$key])) ?></td>
+                    </tr>
+                <?php endforeach; ?>
+            </tbody>
+        </table>
+    </div>
+    <p class="hint">The active members total counts each person once across the whole period.</p>
+    <?php $byCategory = live_listings_by_category(); ?>
+    <h2>Live listings right now</h2>
+    <?php if (!$byCategory): ?>
+        <div class="empty"><p>No live listings.</p></div>
+    <?php else: ?>
+        <div class="table-wrap">
+            <table class="list-table">
+                <thead><tr><th>Category</th><th>Live listings</th></tr></thead>
+                <tbody>
+                    <?php foreach ($byCategory as $catSlug => $n): ?>
+                        <tr><td><?= e(category_name((string) $catSlug)) ?></td><td><?= (int) $n ?></td></tr>
+                    <?php endforeach; ?>
+                    <tr><td><strong>All categories</strong></td><td><strong><?= array_sum($byCategory) ?></strong></td></tr>
+                </tbody>
+            </table>
+        </div>
+    <?php endif; ?>
+
+<?php elseif ($tab === 'announcements'): $f = $formValues; ?>
+    <form method="post" class="admin-panel" action="admin?tab=announcements" novalidate>
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="save_announcement">
+        <h2>New announcement</h2>
+        <p class="hint">Shown in a banner at the top of every page until it ends, you end it, or the visitor dismisses it on their device.</p>
+        <label for="ann-body">Message</label>
+        <textarea id="ann-body" name="body" rows="3" maxlength="500" required placeholder="e.g. This Saturday's swap meet has moved to the library."><?= e($f['body']) ?></textarea>
+        <?= field_error($formErrors, 'body') ?>
+        <label for="ann-link">Link for “More details” <span class="hint">optional: a page here, such as meetups, or a full https:// address</span></label>
+        <input id="ann-link" name="link_url" maxlength="300" value="<?= e($f['link_url']) ?>" placeholder="meetups">
+        <?= field_error($formErrors, 'link_url') ?>
+        <fieldset>
+            <legend>Who sees it?</legend>
+            <div class="radio-row">
+                <label class="radio"><input type="radio" name="audience" value="everyone" <?= $f['audience'] === 'everyone' ? 'checked' : '' ?>> Everyone, including visitors</label>
+                <label class="radio"><input type="radio" name="audience" value="members" <?= $f['audience'] === 'members' ? 'checked' : '' ?>> Signed-in members only</label>
+            </div>
+        </fieldset>
+        <label for="ann-ends">Show until <span class="hint">optional. It stops at the end of this day</span></label>
+        <input id="ann-ends" name="ends_on" type="date" value="<?= e($f['ends_on']) ?>">
+        <?= field_error($formErrors, 'ends_on') ?>
+        <label class="check"><input type="checkbox" name="push" value="1" <?= $f['push'] ? 'checked' : '' ?>>
+            <span><strong>Also send it as a push alert</strong><br><span class="hint">To members who turned on push notifications. Members using discreet mode get a neutral alert.</span></span></label>
+        <button type="submit" class="button">Post announcement</button>
+    </form>
+
+    <h2>Announcements</h2>
+    <?php if (!$announcements): ?>
+        <div class="empty"><p>No announcements yet.</p></div>
+    <?php else: ?>
+        <div class="table-wrap">
+            <table class="list-table">
+                <thead><tr><th>Message</th><th>Who sees it</th><th>Status</th><th>Posted</th><th></th></tr></thead>
+                <tbody>
+                <?php foreach ($announcements as $a):
+                    $live = $a['active'] && ($a['ends_at'] === null || strtotime($a['ends_at'] . ' UTC') > time()); ?>
+                    <tr>
+                        <td><?= nl2br(e($a['body'])) ?><?php if ($a['link_url'] !== ''): ?><br><span class="meta">Link: <?= e($a['link_url']) ?></span><?php endif; ?></td>
+                        <td><?= $a['audience'] === 'members' ? 'Members' : 'Everyone' ?><?= $a['pushed_at'] ? ' · push sent' : '' ?></td>
+                        <td><?= $live ? '<span class="tag">Showing</span>' . ($a['ends_at'] ? ' <span class="meta">until ' . e((new DateTimeImmutable($a['ends_at'], new DateTimeZone('UTC')))->setTimezone(site_tz())->modify('-1 minute')->format('j M Y')) . '</span>' : '') : 'Ended' ?></td>
+                        <td><?= e(nice_date($a['created_at'])) ?><?= $a['author'] ? ' by ' . e($a['author']) : '' ?></td>
+                        <td>
+                            <?php if ($live): ?><?= $button('end_announcement', ['id' => $a['id']], 'End now') ?><?php endif; ?>
+                            <?= $button('delete_announcement', ['id' => $a['id']], 'Delete', 'danger', 'Delete this announcement?') ?>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+    <?php endif; ?>
 
 <?php elseif ($tab === 'reports'): ?>
     <h2>Member reports</h2>
@@ -802,8 +1131,12 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                     <?php if ($report['reporter_username']): ?> · by @<?= e($report['reporter_username']) ?><?php endif; ?></p>
                 <h3><?= e(ucfirst($report['reason'])) ?></h3>
                 <?php if ($report['details'] !== ''): ?><div class="description"><?= nl2br(e($report['details'])) ?></div><?php endif; ?>
-                <?php if ($report['target_name']): ?><p>Member: <?= e($report['target_name']) ?> (@<?= e($report['target_username']) ?>)</p><?php endif; ?>
+                <?php if ($report['target_name']): $targetWarnings = (int) $report['target_warnings']; ?>
+                    <p>Member: <?= e($report['target_name']) ?> (@<?= e($report['target_username']) ?>)
+                        <?php if ($targetWarnings): ?><span class="tag tag-warning"><?= $targetWarnings ?> earlier <?= $targetWarnings === 1 ? 'warning' : 'warnings' ?></span><?php endif; ?></p>
+                <?php endif; ?>
                 <?php if ($report['listing_title']): ?><p>Listing: <a href="listing?id=<?= (int) $report['listing_id'] ?>"><?= e($report['listing_title']) ?></a></p><?php endif; ?>
+                <?php if ($report['bundle_title']): ?><p>Bundle: <a href="bundle?id=<?= (int) $report['bundle_id'] ?>"><?= e($report['bundle_title']) ?></a></p><?php endif; ?>
                 <?php if ($report['message_body'] !== null): ?><div class="description"><?= nl2br(e($report['message_body'])) ?></div><?php endif; ?>
                 <?php if ($report['status'] === 'open'): ?>
                     <form method="post" class="report-review-form">
@@ -811,6 +1144,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                         <input type="hidden" name="id" value="<?= (int) $report['id'] ?>">
                         <label class="sr-only" for="report-note-<?= (int) $report['id'] ?>">Admin note</label>
                         <input id="report-note-<?= (int) $report['id'] ?>" name="admin_note" maxlength="500" placeholder="Optional admin note">
+                        <label class="check report-tell"><input type="checkbox" name="tell_reporter" value="1" checked> Let the person who reported it know it was looked at <span class="hint">(no details about anyone else are shared)</span></label>
                         <button class="button small" name="action" value="resolve_report">Mark reviewed</button>
                         <button class="button small danger" name="action" value="dismiss_report">Dismiss</button>
                     </form>
@@ -838,6 +1172,12 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                         'approve_listing' => 'Approved listing',
                         'reject_listing' => 'Rejected listing',
                         'remove_listing' => 'Removed listing',
+                        'approve_bundle' => 'Approved bundle',
+                        'reject_bundle' => 'Rejected bundle',
+                        'remove_bundle' => 'Removed bundle',
+                        'post_announcement' => 'Posted announcement',
+                        'warn_member' => 'Warned member',
+                        'save_word_lists' => 'Changed the word lists',
                         'make_admin_member' => 'Made member admin',
                         'remove_admin_member' => 'Removed admin rights',
                         'make_moderator_member' => 'Made member moderator',
@@ -917,6 +1257,10 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
         <label for="exit_url">Quick exit address <span class="hint">where the "Exit site" button and pressing Esc twice go</span></label>
         <input id="exit_url" name="exit_url" maxlength="500" value="<?= e(setting('exit_url') ?? '') ?>" placeholder="<?= e(exit_url()) ?>">
         <p class="hint">Pick an everyday site that won't draw attention, such as a weather or news page. Leave blank for BBC Weather.</p>
+
+        <label for="auto_archive_days">Archive old conversations automatically <span class="hint">days after the last message, for items that are sold or removed. 0 means never</span></label>
+        <input id="auto_archive_days" name="auto_archive_days" type="number" min="0" max="3650" step="1" inputmode="numeric" value="<?= auto_archive_days() ?>">
+        <p class="hint">Archived conversations leave members' inboxes but aren't deleted. Members can still open them under Messages → Archived, and a new message brings them back. Members can also archive conversations themselves at any time.</p>
 
         <label for="join_question">Question for new members <span class="hint">shown on the join form when member approval is on; answering is optional</span></label>
         <input id="join_question" name="join_question" maxlength="300" value="<?= e(setting('join_question') ?? '') ?>" placeholder="<?= e(join_question()) ?>">
@@ -1024,6 +1368,23 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
         <?php endif; ?>
     </section>
 
+    <form method="post" class="admin-panel" id="word-lists" action="admin?tab=settings">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="save_word_lists">
+        <h2>Word lists</h2>
+        <p class="hint">Checked whenever a listing, bundle or wanted post is saved, as whole words, ignoring capitals. One word or phrase per line.</p>
+        <label for="banned_terms">Words that stop it being saved <span class="hint">the member is asked to reword it</span></label>
+        <textarea id="banned_terms" name="banned_terms" rows="8"><?= e(implode("\n", banned_terms())) ?></textarea>
+        <p class="hint"><?= setting('banned_terms') === null ? 'This is the built-in list (hormones, prescription medication, needles and sharps).' : 'You\'ve changed this from the built-in list.' ?></p>
+        <label for="review_terms">Words that send it for review first <span class="hint">it waits in the Review tab, even when review is off</span></label>
+        <textarea id="review_terms" name="review_terms" rows="5" placeholder="e.g. a brand name that's often counterfeit"><?= e(implode("\n", review_terms())) ?></textarea>
+        <p class="hint">Admins' own listings aren't held back.</p>
+        <button type="submit" class="button">Save word lists</button>
+        <?php if (setting('banned_terms') !== null): ?>
+            <label class="check"><input type="checkbox" name="reset_banned" value="1"> Put the blocked words back to the built-in list when saving</label>
+        <?php endif; ?>
+    </form>
+
 <?php elseif ($tab === 'updates'): $release = app_update_cached_release(); ?>
     <section class="admin-panel wide-panel">
         <h2>Software updates</h2>
@@ -1064,7 +1425,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
             <?php if (($release['published_at'] ?? '') !== ''): ?><p class="meta">Published <?= e((string) $release['published_at']) ?></p><?php endif; ?>
             <p><a href="<?= e((string) $release['html_url']) ?>" target="_blank" rel="noopener noreferrer">Release details on GitHub</a></p>
             <?php if (($release['body'] ?? '') !== ''): ?>
-                <div class="description"><?= nl2br(e((string) $release['body'])) ?></div>
+                <div class="description markdown"><?= render_markdown((string) $release['body']) ?></div>
             <?php endif; ?>
             <?php if (app_update_is_newer($release)): ?>
                 <form method="post" action="admin?tab=updates">
@@ -1123,6 +1484,19 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                         <?php if ($u['approval'] === 'rejected'): ?><span class="tag">not approved</span><?php endif; ?>
                         <?php if (!is_email_verified($u)): ?><span class="tag">email not confirmed</span><?php endif; ?>
                         <?php if (has_two_factor($u)): ?><span class="tag">2FA on</span><?php endif; ?>
+                        <?php if ((int) $u['warning_count']): $warnings = member_warnings((int) $u['id']); ?>
+                            <details class="warning-history">
+                                <summary><span class="tag tag-warning"><?= (int) $u['warning_count'] ?> <?= (int) $u['warning_count'] === 1 ? 'warning' : 'warnings' ?></span></summary>
+                                <ol>
+                                    <?php foreach ($warnings as $w): ?>
+                                        <li><?= e($w['reason']) ?> <span class="meta"><?= e(nice_date($w['created_at'])) ?><?= $w['admin_username'] ? ' by ' . e($w['admin_username']) : '' ?></span></li>
+                                    <?php endforeach; ?>
+                                </ol>
+                            </details>
+                        <?php endif; ?>
+                        <?php if ($dupes = returning_member_hints($u)): ?>
+                            <?php foreach ($dupes as $hint): ?><span class="tag tag-warning" title="A hint to look into, not proof"><?= e($hint) ?></span><?php endforeach; ?>
+                        <?php endif; ?>
                     </td>
                     <td class="actions">
                         <?php if (!$self && has_two_factor($u)): ?>
@@ -1147,6 +1521,14 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                                     <?= $button('mark_verified', ['user_id' => $u['id']], 'Mark email confirmed', 'ghost', 'Mark ' . $u['username'] . '\'s email as confirmed without them clicking the link?') ?>
                                 <?php endif; ?>
                                 <?= $button('make_admin', ['user_id' => $u['id']], 'Make admin', 'ghost', 'Give ' . $u['username'] . ' full admin rights?') ?>
+                                <form method="post" class="warn-form">
+                                    <?= csrf_field() ?>
+                                    <input type="hidden" name="action" value="warn_member">
+                                    <input type="hidden" name="user_id" value="<?= (int) $u['id'] ?>">
+                                    <label class="sr-only" for="warn-<?= (int) $u['id'] ?>">Warning for <?= e($u['username']) ?></label>
+                                    <input id="warn-<?= (int) $u['id'] ?>" name="reason" maxlength="1000" required placeholder="Warning (they'll see this)">
+                                    <button class="button small ghost">Warn</button>
+                                </form>
                                 <?= $button('ban', ['user_id' => $u['id']], 'Suspend', 'ghost', 'Suspend ' . $u['username'] . '? They won\'t be able to log in and their listings will be hidden.') ?>
                             <?php else: ?>
                                 <?= $button('unban', ['user_id' => $u['id']], 'Unsuspend') ?>

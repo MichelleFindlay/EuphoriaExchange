@@ -13,7 +13,7 @@ $path = rawurldecode((string) parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_
 
 // Shared code, the schema and raw uploads are closed, as on the real server
 // (uploaded photos are served through photo.php).
-if (preg_match('#^/(lib|database|tests|tools|uploads)(/|$)#', $path)) {
+if (preg_match('#^/(lib|database|docs|tests|tools|uploads)(/|$)#', $path)) {
     http_response_code(403);
     echo 'Forbidden';
     return true;

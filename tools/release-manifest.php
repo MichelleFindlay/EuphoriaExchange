@@ -2,11 +2,11 @@
 declare(strict_types=1);
 
 /*
- * Signs releases so sites only install code you published (see lib/updates_lib.php).
+ * Signs releases so sites only install code you published (see lib/core/updates_lib.php).
  *
  *   php tools/release-manifest.php keygen ~/.config/euphoria-release.key
  *       Makes a signing key. Keep the key file private and backed up, and never commit it.
- *       Paste the printed public key into APP_UPDATE_PUBLIC_KEY in lib/updates_lib.php.
+ *       Paste the printed public key into APP_UPDATE_PUBLIC_KEY in lib/core/updates_lib.php.
  *
  *   php tools/release-manifest.php build v1.2.0 --key ~/.config/euphoria-release.key
  *       Writes release-manifest.json (the SHA-256 of every tracked file) and
@@ -14,7 +14,7 @@ declare(strict_types=1);
  *
  *   php tools/release-manifest.php verify
  *       Checks the committed manifest and signature against the working tree and the
- *       public key in lib/updates_lib.php.
+ *       public key in lib/core/updates_lib.php.
  */
 
 if (PHP_SAPI !== 'cli') {
@@ -24,7 +24,7 @@ if (PHP_SAPI !== 'cli') {
 
 $root = dirname(__DIR__);
 // Only the constants and pure functions are used; nothing here touches the database.
-require $root . '/lib/updates_lib.php';
+require $root . '/lib/core/updates_lib.php';
 
 function fail(string $message): never
 {
@@ -109,7 +109,7 @@ if ($command === 'keygen') {
     }
     chmod($keyFile, 0600);
     echo "Secret key saved to {$keyFile} (keep it private and backed up).\n";
-    echo "Public key for APP_UPDATE_PUBLIC_KEY in lib/updates_lib.php:\n\n";
+    echo "Public key for APP_UPDATE_PUBLIC_KEY in lib/core/updates_lib.php:\n\n";
     echo base64_encode(sodium_crypto_sign_publickey($keypair)), "\n";
     exit(0);
 }
@@ -120,7 +120,7 @@ if ($command === 'build') {
         fail('Usage: php tools/release-manifest.php build <tag, e.g. v1.2.0> [--key <secret key file>]');
     }
     if (APP_VERSION !== $tag) {
-        fwrite(STDERR, "Note: APP_VERSION in lib/updates_lib.php is " . APP_VERSION . ", not {$tag}.\n");
+        fwrite(STDERR, "Note: APP_VERSION in lib/core/updates_lib.php is " . APP_VERSION . ", not {$tag}.\n");
     }
     $dirty = array_filter(explode("\n", git($root, ['status', '--porcelain'])), static fn (string $line): bool =>
         $line !== '' && !str_ends_with($line, ' ' . APP_UPDATE_MANIFEST) && !str_ends_with($line, ' ' . APP_UPDATE_SIGNATURE));
@@ -148,7 +148,7 @@ if ($command === 'build') {
     file_put_contents($root . '/' . APP_UPDATE_SIGNATURE, $signature . "\n");
     echo 'Wrote ' . APP_UPDATE_SIGNATURE . "\n";
     if (APP_UPDATE_PUBLIC_KEY !== $publicKey) {
-        fwrite(STDERR, "Warning: this key doesn't match APP_UPDATE_PUBLIC_KEY in lib/updates_lib.php.\n"
+        fwrite(STDERR, "Warning: this key doesn't match APP_UPDATE_PUBLIC_KEY in lib/core/updates_lib.php.\n"
             . "Its public key is: {$publicKey}\n");
     }
     echo "Next: git add " . APP_UPDATE_MANIFEST . ' ' . APP_UPDATE_SIGNATURE . ", commit, then tag {$tag}.\n";

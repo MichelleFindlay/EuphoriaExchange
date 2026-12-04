@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const APP_VERSION = 'v1.1.0';
+const APP_VERSION = 'v1.2.5';
 const APP_UPDATE_REPOSITORY = 'MichelleFindlay/EuphoriaExchange';
 const APP_UPDATE_CHECK_INTERVAL = 21600;
 const APP_UPDATE_MAX_ARCHIVE_BYTES = 52428800;
@@ -32,7 +32,7 @@ function app_version(): string
 
 function app_update_root(): string
 {
-    return dirname(__DIR__);
+    return dirname(__DIR__, 2);
 }
 
 function app_update_is_newer(array $release): bool
@@ -346,7 +346,7 @@ function app_update_stage_archive(string $archivePath, string $stageDirectory): 
             }
             $staged[$relative] = $destination;
         }
-        foreach (['admin.php', 'bootstrap.php', 'database/schema.sql', 'lib/updates_lib.php'] as $requiredFile) {
+        foreach (['admin.php', 'bootstrap.php', 'database/schema.sql', 'lib/core/updates_lib.php'] as $requiredFile) {
             if (!isset($staged[$requiredFile])) {
                 throw new RuntimeException('The GitHub archive is missing a required application file.');
             }

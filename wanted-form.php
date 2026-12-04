@@ -25,6 +25,8 @@ if ($id) {
 }
 
 $errors = [];
+// Unsaved typing is kept in this browser (see "drafts" in js/app.js).
+$draftKey = (demo_active() ? 'demowanted' : 'wanted') . ':' . $uid . ':' . ($existing ? (int) $existing['id'] : 'new');
 $v = $existing
     ? ['category' => $existing['category'] . '/' . $existing['subcategory']] + $existing
     : ['category' => input($_GET, 'cat', 100), 'title' => '', 'description' => '', 'size' => '', 'area' => $user['area'], 'needed_by' => ''];
@@ -52,6 +54,7 @@ if (is_post()) {
             $id = (int) db()->lastInsertId();
             flash('success', 'Your wanted post is up. We\'ll let you know about offers and matching listings.');
         }
+        $_SESSION['clear_drafts'][] = $draftKey;
         redirect('wanted?id=' . $id);
     }
     $v = array_merge($v, $data);
@@ -69,7 +72,8 @@ render_header($existing ? 'Edit wanted post' : 'Post a wanted ask');
     </div>
     <?php if (isset($errors['rules'])): ?><div class="flash flash-error" role="alert"><?= e($errors['rules']) ?></div><?php endif; ?>
 
-    <form method="post" novalidate data-size-types="<?= e(json_encode(CATEGORY_SIZE_TYPES)) ?>">
+    <form method="post" novalidate data-size-types="<?= e(json_encode(CATEGORY_SIZE_TYPES)) ?>"
+          data-draft="<?= e($draftKey) ?>" <?= is_post() ? '' : 'data-draft-restore' ?>>
         <?= csrf_field() ?>
         <label for="category">Category</label>
         <select id="category" name="category" required>

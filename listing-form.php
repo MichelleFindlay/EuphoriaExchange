@@ -18,12 +18,36 @@ if ($id) {
     }
 }
 
+// "List another like this": start a new listing from one of your own (without its title or photos).
+$copyFrom = null;
+if (!$existing && ($copyId = (int) ($_GET['copy'] ?? 0)) > 0) {
+    $stmt = db()->prepare("SELECT * FROM listings WHERE id = ? AND user_id = ? AND status <> 'removed'");
+    $stmt->execute([$copyId, $user['id']]);
+    $copyFrom = $stmt->fetch() ?: null;
+}
+
 $errors = [];
+// Unsaved changes are kept in this browser while typing (see "drafts" in js/app.js), per member and listing.
+$draftKey = (demo_active() ? 'demolisting' : 'listing') . ':' . (int) $user['id'] . ':' . ($existing ? (int) $existing['id'] : 'new');
 if ($existing) {
     $v = $existing;
     $v['category'] = $existing['category'] . '/' . $existing['subcategory'];
     $v['price'] = $existing['price_pence'] !== null ? number_format($existing['price_pence'] / 100, 2, '.', '') : '';
     $v['details'] = listing_detail_values($existing);
+} elseif ($copyFrom) {
+    $v = [
+        'category' => $copyFrom['category'] . '/' . $copyFrom['subcategory'],
+        'title' => '', 'description' => $copyFrom['description'], 'kind' => $copyFrom['kind'],
+        'price' => $copyFrom['price_pence'] !== null ? number_format($copyFrom['price_pence'] / 100, 2, '.', '') : '',
+        'swap_for' => $copyFrom['swap_for'], 'item_condition' => (string) $copyFrom['item_condition'],
+        'washed' => 0, // binders and gaffs: confirm again for each item
+        'size' => $copyFrom['size'], 'area' => $copyFrom['area'] !== '' ? $copyFrom['area'] : $user['area'],
+        'show_area' => (int) $copyFrom['show_area'], 'details' => listing_detail_values($copyFrom),
+        'charity_id' => $copyFrom['charity_id'], 'charity_percent' => $copyFrom['charity_percent'],
+    ];
+    $copyPct = $copyFrom['charity_id'] ? (int) $copyFrom['charity_percent'] : 0;
+    $v['charity_choice'] = $copyFrom['kind'] !== 'sell' ? '' : ($copyPct === 0 ? '0' : (in_array($copyPct, DONATION_PRESETS, true) ? (string) $copyPct : 'other'));
+    $v['charity_other'] = $copyPct && !in_array($copyPct, DONATION_PRESETS, true) ? (string) $copyPct : '';
 } else {
     $v = [
         'category' => input($_GET, 'cat', 100),
@@ -35,8 +59,8 @@ if ($existing) {
 
 // Events and places this item can be brought to.
 $currentMeetups = current_meetups();
-if ($existing) {
-    $chosenMeetups = array_map('intval', array_column(listing_meetups((int) $existing['id']), 'id'));
+if ($existing || $copyFrom) {
+    $chosenMeetups = array_map('intval', array_column(listing_meetups((int) ($existing ?? $copyFrom)['id']), 'id'));
 } else {
     $chosenMeetups = isset($_GET['meetup']) ? [(int) $_GET['meetup']] : [];
 }
@@ -62,14 +86,29 @@ if (is_post()) {
     // Photos: keep the existing ones not ticked for removal, then add new uploads.
     $existingPhotos = $existing ? listing_photos((int) $existing['id']) : [];
     $removeIds = array_map('intval', is_array($_POST['remove_photos'] ?? null) ? $_POST['remove_photos'] : []);
-    $coverId = (int) ($_POST['cover_photo'] ?? 0);
+    // Photo order: the first photo is the cover. app.js moves photos straight away; without
+    // JavaScript, an up/down button saves the listing with that one photo moved.
+    $photoOrder = array_map('intval', is_array($_POST['photo_order'] ?? null) ? $_POST['photo_order'] : []);
+    $movePhoto = input($_POST, 'move_photo', 30);
     $kept = array_values(array_filter($existingPhotos, fn ($p) => !in_array((int) $p['id'], $removeIds, true)));
     $removed = array_values(array_filter($existingPhotos, fn ($p) => in_array((int) $p['id'], $removeIds, true)));
     $uploads = uploaded_files('photos');
+    // Descriptions for screen readers: one box per kept photo, and one per new upload (added by app.js).
+    $altInput = static fn (mixed $v): string => is_string($v) ? mb_substr(trim($v), 0, PHOTO_ALT_MAX) : '';
+    $keptAlts = is_array($_POST['photo_alt'] ?? null) ? array_map($altInput, $_POST['photo_alt']) : [];
+    $newAlts = is_array($_POST['new_photo_alt'] ?? null) ? array_values(array_map($altInput, $_POST['new_photo_alt'])) : [];
+    foreach ($kept as &$keptPhoto) {
+        $keptPhoto['alt_text'] = $keptAlts[(int) $keptPhoto['id']] ?? (string) $keptPhoto['alt_text'];
+    }
+    unset($keptPhoto);
     $maxPhotos = (int) (config('max_photos') ?: 6);
     if (count($kept) + count($uploads) > $maxPhotos) {
         $errors['photo'] = "You can have up to {$maxPhotos} photos on a listing"
             . ($kept ? ' (you\'re keeping ' . count($kept) . ').' : '.');
+    }
+    if (!isset($errors['rules']) && ($banned = find_banned_terms(implode(' ', [...array_column($kept, 'alt_text'), ...$newAlts])))) {
+        $errors['rules'] = 'Photo descriptions can\'t mention hormones, prescription medication, needles or sharps (flagged: '
+            . implode(', ', $banned) . '). If this was a false alarm, try rewording it.';
     }
 
     $newPhotos = [];
@@ -80,9 +119,37 @@ if (is_post()) {
             $errors['photo'] = $ex->getMessage();
         }
     }
+    // Turning photos the right way up: each turned photo is saved as a new file, and the
+    // old one is deleted once the listing is saved.
+    $rotations = is_array($_POST['photo_rotate'] ?? null) ? $_POST['photo_rotate'] : [];
+    $rotatedOriginals = [];
+    if (!$errors) {
+        try {
+            foreach ($kept as &$keptPhoto) {
+                $degrees = (int) ($rotations[(int) $keptPhoto['id']] ?? 0);
+                if ($degrees !== 0) {
+                    $turned = rotate_stored_photo($keptPhoto['file'], $degrees);
+                    $rotatedOriginals[$turned] = $keptPhoto['file'];
+                    $keptPhoto['file'] = $turned;
+                }
+            }
+            unset($keptPhoto);
+        } catch (RuntimeException $ex) {
+            unset($keptPhoto);
+            foreach ([...$newPhotos, ...array_keys($rotatedOriginals)] as $file) {
+                delete_photo($file);
+            }
+            $newPhotos = [];
+            $errors['photo'] = $ex->getMessage();
+        }
+    }
 
     if (!$errors) {
-        $review = needs_review($user);
+        // Review words set by admins send it for a check first, even when review is off.
+        $review = needs_review($user) || (!is_admin($user) && find_review_terms(implode(' ', [
+            $data['title'], $data['description'], $data['swap_for'], ...array_values($detailValues),
+            ...array_column($kept, 'alt_text'), ...$newAlts,
+        ])));
         $notificationStatus = null;
         if ($existing) {
             // Edits to a live (or waiting / rejected) listing go back for review; "gone" listings stay gone.
@@ -123,10 +190,16 @@ if (is_post()) {
                 : 'Your listing is live.');
         }
         // Chosen cover first, then the other kept photos, then new uploads.
-        usort($kept, fn ($a, $b) => ((int) $b['id'] === $coverId) <=> ((int) $a['id'] === $coverId));
-        save_listing_photos($listingId, [...array_column($kept, 'file'), ...$newPhotos]);
+        $kept = order_kept_photos($kept, $photoOrder, $movePhoto);
+        save_listing_photos($listingId, [
+            ...array_map(static fn (array $p): array => ['file' => $p['file'], 'alt' => $p['alt_text']], $kept),
+            ...array_map(static fn (string $file, int $i): array => ['file' => $file, 'alt' => $newAlts[$i] ?? ''], $newPhotos, array_keys($newPhotos)),
+        ]);
         foreach ($removed as $p) {
             delete_photo($p['file']);
+        }
+        foreach ($rotatedOriginals as $original) {
+            delete_photo($original);
         }
         set_listing_meetups($listingId, $chosenMeetups);
         // Listed in reply to a wanted post: offer it to that post straight away.
@@ -139,6 +212,13 @@ if (is_post()) {
         }
         if ($notificationStatus !== null) {
             send_listing_submission_email($user, $data['title'], $listingId, $notificationStatus === 'pending');
+        }
+        if (listings_paused($user)) {
+            flash('info', 'Your listings are paused, so other members won\'t see this one until you bring them back from My Listings.');
+        }
+        $_SESSION['clear_drafts'][] = $draftKey; // saved, so the browser can forget its unsaved copy
+        if ($movePhoto !== '' && $existing) {
+            redirect('listing-form?id=' . $listingId . '#photos-heading'); // keep arranging
         }
         redirect('listing?id=' . $listingId);
     }
@@ -193,9 +273,20 @@ render_header($existing ? 'Edit listing' : 'New listing');
         <div class="flash flash-error" role="alert"><?= e($errors['rules']) ?></div>
     <?php endif; ?>
 
+    <?php if ($copyFrom && !is_post()): ?>
+        <div class="flash flash-info">We've copied the details from “<?= e($copyFrom['title']) ?>”. Give this one its own title and photos, and change anything that's different.<?= subcategory_rules($copyFrom['category'], $copyFrom['subcategory'])['washed'] ? ' Please confirm it\'s been washed again.' : '' ?></div>
+    <?php endif; ?>
+
+    <?php if (listings_paused($user)): ?>
+        <div class="flash flash-info">Your listings are paused, so anything you list or change stays hidden until you <a href="my-listings#pause">bring them back</a>.</div>
+    <?php endif; ?>
+
     <form method="post" enctype="multipart/form-data" data-size-types="<?= e(json_encode(CATEGORY_SIZE_TYPES)) ?>" id="listing-form"
-          data-rules="<?= e(json_encode($rulesMap, JSON_THROW_ON_ERROR)) ?>" novalidate>
+          data-rules="<?= e(json_encode($rulesMap, JSON_THROW_ON_ERROR)) ?>" novalidate
+          data-draft="<?= e($draftKey) ?>" <?= is_post() || $copyFrom ? '' : 'data-draft-restore' ?>>
         <?= csrf_field() ?>
+        <?php // Pressing Enter in a field uses the first button in the form, so make that "save" rather than a photo arrow. ?>
+        <button type="submit" class="sr-only" tabindex="-1" aria-hidden="true"><?= $existing ? 'Save changes' : 'Publish listing' ?></button>
         <?php $forWanted = !$existing && wanted_enabled() ? find_wanted((int) ($_GET['wanted'] ?? $_POST['wanted_id'] ?? 0)) : null; ?>
         <?php if ($forWanted && $forWanted['status'] === 'open' && (int) $forWanted['user_id'] !== (int) $user['id']): ?>
             <input type="hidden" name="wanted_id" value="<?= (int) $forWanted['id'] ?>">
@@ -380,19 +471,44 @@ render_header($existing ? 'Edit listing' : 'New listing');
         <?php $maxPhotos = (int) (config('max_photos') ?: 6); $currentPhotos = $existing ? listing_photos((int) $existing['id']) : []; ?>
         <label for="photos">Photos <span class="hint">optional, up to <?= $maxPhotos ?> JPEG/PNG/WebP/GIF, <?= round(config('max_upload_bytes') / 1048576) ?> MB each. JPEG/PNG/WebP stills are resized to 1600px and compressed; GIFs and animations are preserved<?= $existing ? '' : '. The first is the cover photo' ?></span></label>
         <?php if ($currentPhotos): ?>
-            <div class="photo-manager">
-                <?php foreach ($currentPhotos as $i => $p): ?>
+            <p class="hint" id="photos-heading">The first photo is the cover. Use the arrows to change the order.</p>
+            <p class="sr-only" id="photo-order-status" aria-live="polite"></p>
+            <div class="photo-manager" id="photo-manager">
+                <?php foreach ($currentPhotos as $i => $p):
+                    $altValue = is_post() && is_string($_POST['photo_alt'][$p['id']] ?? null) ? (string) $_POST['photo_alt'][$p['id']] : (string) $p['alt_text']; ?>
                     <div class="photo-tile">
-                        <img src="<?= e(photo_url($p['file'])) ?>" alt="Photo <?= $i + 1 ?>">
-                        <label class="check"><input type="radio" name="cover_photo" value="<?= (int) $p['id'] ?>" <?= $i === 0 ? 'checked' : '' ?>> Cover</label>
+                        <img src="<?= e(photo_thumb_url($p['file'])) ?>" alt="<?= e(listing_photo_alt($p, $i, count($currentPhotos), (string) $v['title'])) ?>">
+                        <input type="hidden" name="photo_order[]" value="<?= (int) $p['id'] ?>">
+                        <p class="photo-position"><span class="photo-position-text">Photo <?= $i + 1 ?><?= $i === 0 ? ' (cover)' : '' ?></span></p>
+                        <div class="photo-move">
+                            <button type="submit" class="button small ghost" name="move_photo" value="<?= (int) $p['id'] ?>:up" data-move="up"
+                                    aria-label="Move photo <?= $i + 1 ?> earlier" <?= $i === 0 ? 'disabled' : '' ?>>&uarr;<span class="sr-only"> Earlier</span></button>
+                            <button type="submit" class="button small ghost" name="move_photo" value="<?= (int) $p['id'] ?>:down" data-move="down"
+                                    aria-label="Move photo <?= $i + 1 ?> later" <?= $i === count($currentPhotos) - 1 ? 'disabled' : '' ?>>&darr;<span class="sr-only"> Later</span></button>
+                        </div>
                         <label class="check"><input type="checkbox" name="remove_photos[]" value="<?= (int) $p['id'] ?>"> Remove</label>
+                        <?php if (photo_can_rotate($p['file'])): ?>
+                            <label for="photo-rotate-<?= (int) $p['id'] ?>" class="photo-alt-label">Turn</label>
+                            <select id="photo-rotate-<?= (int) $p['id'] ?>" name="photo_rotate[<?= (int) $p['id'] ?>]" data-rotate-photo>
+                                <option value="0">Keep as it is</option>
+                                <option value="90">Right (clockwise)</option>
+                                <option value="270">Left (anticlockwise)</option>
+                                <option value="180">Upside down</option>
+                            </select>
+                        <?php endif; ?>
+                        <label for="photo-alt-<?= (int) $p['id'] ?>" class="photo-alt-label">Describe this photo <span class="hint">optional</span></label>
+                        <input id="photo-alt-<?= (int) $p['id'] ?>" name="photo_alt[<?= (int) $p['id'] ?>]" maxlength="<?= PHOTO_ALT_MAX ?>"
+                               value="<?= e($altValue) ?>" placeholder="e.g. Front view, laid flat">
                     </div>
                 <?php endforeach; ?>
             </div>
             <p class="hint">Add more below. New photos go after the ones you keep.</p>
         <?php endif; ?>
-        <input id="photos" name="photos[]" type="file" multiple accept="image/jpeg,image/png,image/webp,image/gif" data-max="<?= $maxPhotos - count($currentPhotos) ?>">
+        <input id="photos" name="photos[]" type="file" multiple accept="image/jpeg,image/png,image/webp,image/gif" data-max="<?= $maxPhotos - count($currentPhotos) ?>"
+               aria-describedby="photo-alt-help">
         <p class="hint" id="photos-note" aria-live="polite"></p>
+        <div class="new-photo-alts" id="new-photo-alts" hidden></div>
+        <p class="hint" id="photo-alt-help">Describing your photos helps members who use screen readers, for example “Navy jumper laid flat, small bobbling on the cuffs”. <?= $currentPhotos ? 'You can describe each photo above.' : 'You can describe each one after picking them, or by editing the listing later.' ?></p>
         <?= field_error($errors, 'photo') ?>
 
         <button type="submit" class="button"><?= $existing ? 'Save changes' : 'Publish listing' ?></button>

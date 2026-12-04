@@ -111,7 +111,7 @@ function default_policy_text(string $page): string
 - Admins' moderation actions, including the action, target label and any note they record.
 - If you turn on two-factor sign-in: your authenticator app's secret key, the public part of any passkeys you add (never your fingerprint, face or PIN, which stay on your device), and scrambled copies of your recovery codes.
 - If we review new members, your answer to the joining question.
-- Technical information: your IP address when you log in (used only to stop password-guessing, and deleted after a short time) and basic server logs kept by our web host.
+- Technical information: your IP address when you log in (used only to stop password-guessing, and deleted after a short time), a scrambled one-way code made from your network address when you join and each time you sign in (we can't turn it back into your address; admins only see whether it matches a suspended account), and basic server logs kept by our web host.
 
 We don't ask for or want details about your health, medical history or transition. Please don't include them in listings or messages.
 

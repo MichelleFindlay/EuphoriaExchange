@@ -161,7 +161,7 @@ function wanted_offers(int $wantedId): array
     $stmt = db()->prepare(
         "SELECT l.*, o.created_at AS offered_at FROM wanted_offers o
          JOIN listings l ON l.id = o.listing_id JOIN users u ON u.id = l.user_id
-         WHERE o.wanted_id = ? AND l.status = 'active' AND u.is_banned = 0 ORDER BY o.created_at DESC"
+         WHERE o.wanted_id = ? AND l.status = 'active' AND u.is_banned = 0 AND u.listings_paused_at IS NULL ORDER BY o.created_at DESC"
     );
     $stmt->execute([$wantedId]);
     return $stmt->fetchAll();
@@ -180,13 +180,16 @@ function wanted_match_scan(): int
     // A listing matches when it's in the same category (and subcategory, if the post
     // chose one), mentions the size (if the post gave one), and appeared after the post.
     $rows = db()->query(
-        "SELECT w.id AS wanted_id, l.id AS listing_id, l.title AS listing_title
+        "SELECT w.id AS wanted_id, l.id AS listing_id, l.title AS listing_title,
+                l.category, l.subcategory, l.title, l.description, l.swap_for, l.size, l.details,
+                wu.muted_words, wu.muted_categories
          FROM wanted_posts w
+         JOIN users wu ON wu.id = w.user_id
          JOIN listings l ON l.category = w.category
               AND (w.subcategory = '' OR l.subcategory = w.subcategory)
               AND (w.size = '' OR l.size = w.size OR l.size LIKE CONCAT(w.size, ' %'))
               AND l.user_id <> w.user_id AND l.created_at >= w.created_at
-         JOIN users lu ON lu.id = l.user_id AND lu.is_banned = 0
+         JOIN users lu ON lu.id = l.user_id AND lu.is_banned = 0 AND lu.listings_paused_at IS NULL
          LEFT JOIN wanted_matches m ON m.wanted_id = w.id AND m.listing_id = l.id
          WHERE w.status = 'open' AND l.status = 'active' AND l.reserved = 0
            AND l.created_at > UTC_TIMESTAMP() - INTERVAL 14 DAY
@@ -205,6 +208,9 @@ function wanted_match_scan(): int
             continue;
         }
         $new++;
+        if (listing_is_muted($r, $r)) {
+            continue; // recorded, but the poster has muted something in it
+        }
         $wid = (int) $r['wanted_id'];
         $alerted[$wid] = ($alerted[$wid] ?? 0) + 1;
         if ($alerted[$wid] > 3) {

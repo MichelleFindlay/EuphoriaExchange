@@ -41,10 +41,36 @@ function listing_visible_to(?array $listing, ?array $viewer, bool $blocked): boo
     }
 
     $private = in_array($listing['status'], ['pending', 'rejected', 'stale', 'removed'], true)
-        || !empty($listing['owner_banned']);
+        || !empty($listing['owner_banned'])
+        || !empty($listing['owner_paused']); // the lister has paused all their listings
     return !$private
         || can_moderate($viewer)
         || ($viewer !== null && (int) $viewer['id'] === (int) $listing['owner_id'] && empty($listing['owner_banned']));
+}
+
+/**
+ * True when a member has paused all their listings (taking a break). Their listings stay
+ * as they are but are hidden from everyone else, and nobody can start a new conversation
+ * about them, until the member brings them back.
+ */
+function listings_paused(?array $user): bool
+{
+    return !empty($user['listings_paused_at']);
+}
+
+/** Pauses or un-pauses all of a member's listings. */
+function set_listings_paused(int $userId, bool $paused): void
+{
+    if ($paused) {
+        db()->prepare('UPDATE users SET listings_paused_at = COALESCE(listings_paused_at, UTC_TIMESTAMP()) WHERE id = ?')
+            ->execute([$userId]);
+        return;
+    }
+    db()->prepare('UPDATE users SET listings_paused_at = NULL WHERE id = ?')->execute([$userId]);
+    // Time away doesn't count against them: live listings start a fresh 30 days before the
+    // "still available?" reminder.
+    db()->prepare("UPDATE listings SET availability_confirmed_at = UTC_TIMESTAMP(), availability_reminder_at = NULL
+                   WHERE user_id = ? AND status = 'active'")->execute([$userId]);
 }
 
 function member_is_blocking(int $blocker, int $blocked): bool

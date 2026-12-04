@@ -49,6 +49,7 @@ $card = function (array $m) use ($user): void {
                 <?php if ($user): ?>
                     · <a href="listing-form?meetup=<?= (int) $m['id'] ?>">Bring something</a>
                 <?php endif; ?>
+                · <a href="meetup-flyer?id=<?= (int) $m['id'] ?>">Print a flyer</a>
                 <?php if ($occurrence): ?>
                     · <a href="meetup-calendar?id=<?= (int) $m['id'] ?>&amp;date=<?= e($eventDate) ?>">Add to calendar</a>
                     <?php if ($user && is_approved($user)): ?>

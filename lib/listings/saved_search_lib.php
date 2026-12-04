@@ -48,6 +48,37 @@ function listing_detail_filter_query(array $filters): array
     return [$where, $params];
 }
 
+/** Words MySQL/MariaDB full-text search ignores (InnoDB's default list), so they're left out of searches. */
+const SEARCH_STOPWORDS = ['a', 'about', 'an', 'are', 'as', 'at', 'be', 'by', 'com', 'de', 'en', 'for', 'from', 'how', 'i', 'in',
+    'is', 'it', 'la', 'of', 'on', 'or', 'that', 'the', 'this', 'to', 'was', 'what', 'when', 'where', 'who', 'will', 'with', 'und', 'www'];
+
+/**
+ * The search box as SQL. With the full-text index (listings_search), each word of three or
+ * more letters must appear, as a whole word or the start of one ("boot" finds "boots"),
+ * which stays fast as listings grow. Shorter words ("M", "UK 9") are matched as text.
+ * Without the index, or for a search of only short words, it falls back to LIKE.
+ * $fulltext is passed in by tests; normally it comes from the search_fulltext setting.
+ */
+function listing_search_clause(string $q, ?bool $fulltext = null): array
+{
+    $fulltext ??= function_exists('setting') && setting('search_fulltext') === '1';
+    $words = array_values(array_filter(preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower($q)) ?: [], 'strlen'));
+    $long = array_values(array_unique(array_filter($words,
+        static fn (string $w): bool => mb_strlen($w) >= 3 && !in_array($w, SEARCH_STOPWORDS, true))));
+    if (!$fulltext || !$long) {
+        $like = '%' . like_escape($q) . '%';
+        return ['(l.title LIKE ? OR l.description LIKE ? OR l.size LIKE ? OR l.item_condition LIKE ? OR l.details LIKE ?)',
+            [$like, $like, $like, $like, $like]];
+    }
+    $clauses = ['MATCH(l.title, l.description, l.size, l.swap_for, l.details) AGAINST (? IN BOOLEAN MODE)'];
+    $params = [implode(' ', array_map(static fn (string $w): string => '+' . $w . '*', $long))];
+    foreach (array_unique(array_filter($words, static fn (string $w): bool => mb_strlen($w) < 3)) as $short) {
+        $clauses[] = "CONCAT_WS(' ', l.title, l.description, l.size, COALESCE(l.details, '')) LIKE ?";
+        $params[] = '%' . like_escape($short) . '%';
+    }
+    return ['(' . implode(' AND ', $clauses) . ')', $params];
+}
+
 /** Detail fields searched by the general Brand, Colour and Material filters (any category). */
 const BRAND_DETAIL_KEYS = ['brand', 'brand_model', 'make_model', 'author'];
 const COLOUR_DETAIL_KEYS = ['colour', 'accessory_colour', 'shade'];
@@ -189,14 +220,18 @@ function saved_search_name(array $criteria): string
     return mb_substr(implode(' · ', $parts) ?: 'All listings', 0, 120);
 }
 
-/** Returns a parameterized query for recent active listings matching saved criteria. */
-function saved_search_query(array $criteria, int $userId, ?string $createdAfter = null): array
+/**
+ * Returns a parameterized query for recent active listings matching saved criteria.
+ * Pass the member's row as $member to leave out listings they've muted.
+ */
+function saved_search_query(array $criteria, int $userId, ?string $createdAfter = null, ?array $member = null): array
 {
     [$blockSql, $blockParams] = member_listing_visibility_filter($userId);
     $where = [
         "l.status = 'active'",
         'l.reserved = 0',
         'u.is_banned = 0',
+        'u.listings_paused_at IS NULL',
         'l.user_id <> ?',
         $blockSql,
     ];
@@ -223,9 +258,9 @@ function saved_search_query(array $criteria, int $userId, ?string $createdAfter 
         $params[] = $sizeParam;
     }
     if ($criteria['q'] !== '') {
-        $where[] = '(l.title LIKE ? OR l.description LIKE ? OR l.size LIKE ? OR l.item_condition LIKE ? OR l.details LIKE ?)';
-        $like = '%' . like_escape($criteria['q']) . '%';
-        array_push($params, $like, $like, $like, $like, $like);
+        [$searchSql, $searchParams] = listing_search_clause($criteria['q']);
+        $where[] = $searchSql;
+        array_push($params, ...$searchParams);
     }
     if ($criteria['area'] !== '') {
         $where[] = 'l.show_area = 1 AND l.area LIKE ?'; // hidden areas are never searchable
@@ -241,6 +276,13 @@ function saved_search_query(array $criteria, int $userId, ?string $createdAfter 
     [$detailWhere, $detailParams] = listing_detail_filter_query($criteria['details'] ?? []);
     array_push($where, ...$detailWhere);
     array_push($params, ...$detailParams);
+    if ($member !== null) {
+        [$muteSql, $muteParams] = muted_listing_filter($member);
+        if ($muteSql !== '') {
+            $where[] = $muteSql;
+            array_push($params, ...$muteParams);
+        }
+    }
     if ($createdAfter !== null) {
         $where[] = 'l.created_at > ?';
         $params[] = $createdAfter;

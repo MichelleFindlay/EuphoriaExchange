@@ -61,7 +61,8 @@ $newUser = function (string $username, array $extra = []) use ($db, $hash): int 
         ->execute(array_values($cols));
     return (int) $db->lastInsertId();
 };
-$memberId = $newUser('member', ['size_clothing' => 'UK 14, M', 'size_shoes' => 'UK 7']);
+$memberId = $newUser('member', ['size_clothing' => 'UK 14, M', 'size_shoes' => 'UK 7',
+    'muted_words' => "sequins\nfaux fur", 'muted_categories' => 'gear/packers,books']);
 $sellerId = $newUser('seller');
 $moderatorId = $newUser('moderator', ['is_moderator' => 1]);
 $adminId = $newUser('admin', ['is_admin' => 1]);
@@ -104,10 +105,38 @@ $send->execute([$listingId, $sellerId, $memberId, 'Yes, it is.']);
 $db->prepare("INSERT INTO meetup_proposals (listing_id, proposer_id, recipient_id, meetup_id, meetup_name, starts_at, location, status, proposer_completed_at)
               VALUES (?, ?, ?, ?, 'Smoke swap', ?, 'Community hall', 'accepted', UTC_TIMESTAMP())")
     ->execute([$listingId, $memberId, $sellerId, $meetupId, gmdate('Y-m-d H:i:s', time() + 7 * 86400)]);
+$proposalId = (int) $db->lastInsertId();
+// A meet-up two hours ago, so both members are asked how it went.
+$db->prepare("INSERT INTO meetup_proposals (listing_id, proposer_id, recipient_id, starts_at, location, status)
+              VALUES (?, ?, ?, ?, 'Community hall', 'accepted')")
+    ->execute([$listingId, $sellerId, $memberId, gmdate('Y-m-d H:i:s', time() - 7200)]);
+$checkinProposalId = (int) $db->lastInsertId();
 $db->prepare('INSERT INTO saved_listings (user_id, listing_id) VALUES (?, ?)')->execute([$memberId, $listingId]);
 $db->prepare("INSERT INTO wanted_posts (user_id, category, subcategory, title, description, size) VALUES (?, 'clothing', 'tops', ?, ?, 'UK 14')")
     ->execute([$memberId, 'Looking for a navy top', 'Any style, size UK 14 please.']);
 $wantedId = (int) $db->lastInsertId();
+// Members a message must never reach (see the refused-message checks in section 6).
+$blockerId = $newUser('blocker');
+$blockerListingId = $newListing($blockerId, ['title' => 'Listed by a blocker']);
+$db->prepare('INSERT INTO member_blocks (blocker_id, blocked_id) VALUES (?, ?)')->execute([$blockerId, $memberId]);
+$suspendedId = $newUser('suspended', ['is_banned' => 1]);
+$waitingId = $newUser('waiting', ['approval' => 'pending']);
+// Bundles, photo descriptions, a paused member and an announcement.
+$bundleItemId = $newListing($sellerId, ['title' => 'Second bundle item', 'kind' => 'free', 'price_pence' => null]);
+$mutedListingId = $newListing($sellerId, ['title' => 'Sparkly sequins top']);
+$db->prepare("INSERT INTO bundles (user_id, title, description, price_pence) VALUES (?, 'Smoke test bundle', 'All together please.', 1200)")
+    ->execute([$sellerId]);
+$bundleId = (int) $db->lastInsertId();
+save_bundle_listings($bundleId, [$listingId, $bundleItemId, $mutedListingId]);
+$db->prepare("INSERT INTO bundles (user_id, title, status) VALUES (?, 'Bundle waiting for review', 'pending')")->execute([$sellerId]);
+$pendingBundleId = (int) $db->lastInsertId();
+save_bundle_listings($pendingBundleId, [$listingId, $swapId]);
+save_listing_photos($listingId, [['file' => str_repeat('a', 32) . '.jpg', 'alt' => 'Navy top laid flat']]);
+$pausedId = $newUser('paused', ['listings_paused_at' => gmdate('Y-m-d H:i:s')]);
+$pausedListingId = $newListing($pausedId, ['title' => 'Listed by someone on a break']);
+$db->prepare("INSERT INTO messages (listing_id, sender_id, recipient_id, body, listing_refs, bundle_id) VALUES (?, ?, ?, ?, ?, ?)")
+    ->execute([$listingId, $memberId, $sellerId, 'Could I take the whole bundle?', (string) $swapId, $bundleId]);
+$db->prepare("INSERT INTO announcements (body, link_url, audience) VALUES ('The swap meet has moved to the library this Saturday.', 'meetups', 'everyone')")->execute();
 if (function_exists('create_offer_for_tests')) {
     create_offer_for_tests($listingId, $memberId, $sellerId);
 }
@@ -181,6 +210,11 @@ $pages = array_merge($pages, [
     "member?id={$sellerId}", "member?id={$memberId}", "wanted?id={$wantedId}",
     "messages?listing={$listingId}&with={$sellerId}", "messages?listing={$listingId}&with={$memberId}",
     "listing-form?id={$listingId}", "listing-form?id={$freeId}", "listing-form?wanted={$wantedId}&cat=clothing/tops",
+    "bundle?id={$bundleId}", "bundle?id={$pendingBundleId}", "bundle-form?id={$bundleId}", "listing?id={$mutedListingId}",
+    "listing?id={$mutedListingId}&show=1", "listing?id={$pausedListingId}", "member?id={$pausedId}", 'admin?tab=stats&format=csv',
+    'messages?view=archived', "report?type=bundle&id={$bundleId}", "report?type=member&id={$sellerId}&proposal={$checkinProposalId}",
+    "wanted?id={$wantedId}&show=1", "listing-form?copy={$freeId}", "meetup-flyer?id={$meetupId}",
+    "messages?listing={$listingId}&with={$sellerId}&pages=2", '?q=navy+top', '?q=uk',
     "?cat=clothing", "?cat=clothing&sub=tops", "?size=UK+14", "?brand=test&price_max=20", "?might_fit=1", "?meetup={$meetupId}",
     "?q=top&kind=sell&condition=good&colour=navy&material=cotton&price_min=1&area=king",
     'demo?view=listing&id=1', 'demo?view=events', "meetups", "report?type=listing&id={$listingId}",
@@ -226,10 +260,93 @@ foreach ($roles as $role => $username) {
         if ($newLog !== '') {
             $issues[] = 'error.log: ' . mb_substr(str_replace("\n", ' | ', $newLog), 0, 400);
         }
+        if ($status === 200) {
+            array_push($issues, ...accessibility_issues($body));
+        }
         if ($issues) {
             $problems[] = sprintf('[%s] /%s → %s', $role, $page, implode('; ', $issues));
         }
     }
+}
+
+/**
+ * Basic automated accessibility checks on a page of HTML: one main heading, alt text on
+ * every image, a label for every form field, and a name for every button and link.
+ * These catch common slips; they don't replace the manual checks in ACCESSIBILITY.md.
+ */
+function accessibility_issues(string $html): array
+{
+    if (!str_contains($html, '<main') || !class_exists('DOMDocument')) {
+        return [];
+    }
+    $doc = new DOMDocument();
+    $previous = libxml_use_internal_errors(true);
+    $doc->loadHTML('<?xml encoding="utf-8"?>' . $html, LIBXML_NONET);
+    libxml_clear_errors();
+    libxml_use_internal_errors($previous);
+    $xpath = new DOMXPath($doc);
+    $issues = [];
+    $describe = static function (DOMElement $el): string {
+        $bits = [$el->tagName];
+        foreach (['id', 'name', 'type', 'class', 'href', 'src'] as $attr) {
+            if ($el->hasAttribute($attr)) {
+                $bits[] = $attr . '="' . mb_strimwidth($el->getAttribute($attr), 0, 40, '…') . '"';
+            }
+        }
+        return '<' . implode(' ', $bits) . '>';
+    };
+    $hidden = static function (DOMElement $el): bool {
+        for ($node = $el; $node instanceof DOMElement; $node = $node->parentNode) {
+            if ($node->getAttribute('aria-hidden') === 'true' || $node->hasAttribute('hidden')) {
+                return true;
+            }
+        }
+        return false;
+    };
+    $seenIds = [];
+    foreach ($xpath->query('//*[@id]') as $el) {
+        $id = $el->getAttribute('id');
+        if (isset($seenIds[$id])) {
+            $issues[] = 'a11y: duplicate id "' . $id . '"';
+        }
+        $seenIds[$id] = true;
+    }
+    $h1s = $xpath->query('//h1')->length;
+    if ($h1s !== 1) {
+        $issues[] = "a11y: {$h1s} main headings (h1), expected 1";
+    }
+    foreach ($xpath->query('//img[not(@alt)]') as $img) {
+        $issues[] = 'a11y: image without alt text ' . $describe($img);
+    }
+    $labelFor = [];
+    foreach ($xpath->query('//label[@for]') as $label) {
+        $labelFor[$label->getAttribute('for')] = true;
+    }
+    foreach ($xpath->query('//input | //select | //textarea') as $field) {
+        if (in_array(strtolower($field->getAttribute('type')), ['hidden', 'submit', 'button', 'image', 'reset'], true)) {
+            continue;
+        }
+        $labelled = trim($field->getAttribute('aria-label')) !== '' || $field->getAttribute('aria-labelledby') !== ''
+            || trim($field->getAttribute('title')) !== '' || isset($labelFor[$field->getAttribute('id')])
+            || $xpath->query('ancestor::label', $field)->length > 0;
+        if (!$labelled) {
+            $issues[] = 'a11y: form field without a label ' . $describe($field);
+        }
+    }
+    foreach ($xpath->query('//button | //a[@href]') as $control) {
+        if ($hidden($control)) {
+            continue;
+        }
+        $name = trim($control->textContent) !== '' || trim($control->getAttribute('aria-label')) !== ''
+            || trim($control->getAttribute('title')) !== '' || $control->getAttribute('aria-labelledby') !== '';
+        foreach ($xpath->query('.//img[@alt!=""]', $control) as $img) {
+            $name = true;
+        }
+        if (!$name) {
+            $issues[] = 'a11y: ' . $control->tagName . ' with no accessible name ' . $describe($control);
+        }
+    }
+    return array_values(array_unique($issues));
 }
 
 /* ---------- 5b. The demo: separate example data, nothing can change ---------- */
@@ -318,12 +435,157 @@ try {
     if (!str_contains($body, '"ok":true')) {
         $problems[] = "[member] favourite toggle (ajax) didn't return ok: HTTP {$status} " . mb_substr($body, 0, 200);
     }
+    $messageCount = fn (): int => (int) $db->query('SELECT COUNT(*) FROM messages')->fetchColumn();
+    $before = $messageCount();
     [$status] = http('POST', $base . 'messages?listing=' . $listingId . '&with=' . $sellerId, $cookies, ['csrf' => $csrf, 'body' => 'Smoke test reply']);
-    if ($status !== 302) {
-        $problems[] = "[member] sending a message returned HTTP {$status}";
+    if ($status !== 302 || $messageCount() !== $before + 1) {
+        $problems[] = "[member] sending a message returned HTTP {$status} and saved " . ($messageCount() - $before) . ' messages (expected 1)';
+    }
+
+    // Asking about a bundle and other items in one message: only the seller's own live listings are kept.
+    http('POST', $base . 'messages?listing=' . $listingId . '&with=' . $sellerId, $cookies, [
+        'csrf' => $csrf, 'body' => 'Smoke test: the bundle and the boots?', 'bundle_id' => $bundleId,
+        'also' => [$swapId, $pausedListingId, $pendingId],
+    ]);
+    $saved = $db->query("SELECT listing_refs, bundle_id FROM messages WHERE body = 'Smoke test: the bundle and the boots?'")->fetch();
+    if (!$saved || $saved['listing_refs'] !== (string) $swapId || (int) $saved['bundle_id'] !== $bundleId) {
+        $problems[] = '[member] a message about a bundle and other items saved the wrong references: ' . json_encode($saved);
+    }
+
+    // Muted words and categories, and paused members, are left out of browsing.
+    [, $body] = http('GET', $base, $cookies);
+    if (str_contains($body, 'Sparkly sequins top')) {
+        $problems[] = '[member] a listing with a muted word showed when browsing';
+    }
+    if (str_contains($body, 'Listed by someone on a break')) {
+        $problems[] = '[member] a paused member\'s listing showed when browsing';
+    }
+    [, $body] = http('GET', $base . "listing?id={$mutedListingId}", $cookies);
+    if (!str_contains($body, 'This listing is hidden')) {
+        $problems[] = '[member] opening a muted listing didn\'t ask first';
+    }
+    // The meet-up check-in shows in the conversation, and answering it is private.
+    [, $body] = http('GET', $base . "messages?listing={$listingId}&with={$sellerId}", $cookies);
+    if (!str_contains($body, 'How did your meet-up go?')) {
+        $problems[] = '[member] the meet-up check-in didn\'t show in the conversation';
+    }
+    $sellerMessages = (int) $db->query("SELECT COUNT(*) FROM messages WHERE recipient_id = {$sellerId}")->fetchColumn();
+    http('POST', $base . 'meetup-proposal', $cookies, ['csrf' => $csrf, 'listing_id' => $listingId, 'with_id' => $sellerId,
+        'proposal_id' => $checkinProposalId, 'action' => 'checkin_missed']);
+    $answer = $db->query("SELECT recipient_checkin FROM meetup_proposals WHERE id = {$checkinProposalId}")->fetchColumn();
+    if ($answer !== 'missed') {
+        $problems[] = "[member] the check-in answer wasn't saved (got " . var_export($answer, true) . ')';
+    }
+    if ((int) $db->query("SELECT COUNT(*) FROM messages WHERE recipient_id = {$sellerId}")->fetchColumn() !== $sellerMessages) {
+        $problems[] = '[member] answering a check-in sent the other member a message';
+    }
+
+    // A quick reply without JavaScript sends its text.
+    http('POST', $base . 'messages?listing=' . $listingId . '&with=' . $sellerId, $cookies, ['csrf' => $csrf, 'body' => '', 'quick' => 'event']);
+    if (!(int) $db->query("SELECT COUNT(*) FROM messages WHERE body = 'Could we meet at the next site event?'")->fetchColumn()) {
+        $problems[] = '[member] a quick reply wasn\'t sent';
+    }
+
+    // Archiving hides a conversation from the inbox only.
+    $threadLink = "messages?listing={$listingId}&amp;with={$sellerId}";
+    http('POST', $base . 'conversation-action', $cookies, ['csrf' => $csrf, 'listing_id' => $listingId, 'with_id' => $sellerId, 'action' => 'archive']);
+    [, $inbox] = http('GET', $base . 'messages', $cookies);
+    [, $archive] = http('GET', $base . 'messages?view=archived', $cookies);
+    if (str_contains($inbox, $threadLink) || !str_contains($archive, $threadLink)) {
+        $problems[] = '[member] an archived conversation should leave the inbox and show under Archived';
+    }
+    http('POST', $base . 'conversation-action', $cookies, ['csrf' => $csrf, 'listing_id' => $listingId, 'with_id' => $sellerId, 'action' => 'unarchive']);
+
+    // Reporting a bundle.
+    http('POST', $base . "report?type=bundle&id={$bundleId}", $cookies, ['csrf' => $csrf, 'reason' => 'spam', 'details' => 'Smoke test bundle report']);
+    if ((int) $db->query("SELECT bundle_id FROM member_reports WHERE details = 'Smoke test bundle report'")->fetchColumn() !== $bundleId) {
+        $problems[] = '[member] a bundle report wasn\'t saved against the bundle';
+    }
+
+    // Push choices.
+    http('POST', $base . 'account', $cookies, ['csrf' => $csrf, 'action' => 'push_preferences', 'push_on' => ['messages', 'checkins']]);
+    $muted = (string) $db->query("SELECT push_muted FROM users WHERE id = {$memberId}")->fetchColumn();
+    if (str_contains($muted, 'messages') || !str_contains($muted, 'digest')) {
+        $problems[] = "[member] push choices weren't saved (push_muted = '{$muted}')";
+    }
+
+    // Signing out everywhere else keeps this device signed in.
+    $versionBefore = (int) $db->query("SELECT session_version FROM users WHERE id = {$memberId}")->fetchColumn();
+    [, , $cookies] = http('POST', $base . 'account', $cookies, ['csrf' => $csrf, 'action' => 'signout_others']);
+    [$status, $body] = http('GET', $base . 'account', $cookies);
+    if ((int) $db->query("SELECT session_version FROM users WHERE id = {$memberId}")->fetchColumn() !== $versionBefore + 1
+        || $status !== 200 || !str_contains($body, 'Sign out everywhere else')) {
+        $problems[] = '[member] "Sign out everywhere else" should sign out other devices but keep this one signed in';
+    }
+    preg_match('/name="csrf" value="([^"]+)"/', $body, $m);
+    $csrf = $m[1] ?? $csrf;
+
+    [, $body] = http('GET', $base);
+    if (!str_contains($body, 'Sparkly sequins top')) {
+        $problems[] = '[visitor] mutes leaked into someone else\'s browsing';
+    }
+    if (!str_contains($body, 'The swap meet has moved to the library')) {
+        $problems[] = '[visitor] the announcement wasn\'t shown';
+    }
+
+    // Messages that must be refused, each with a valid CSRF token: none may be saved.
+    $refused = [
+        'a conversation between two other members' => [$listingId, $moderatorId, $csrf],
+        'a conversation with yourself' => [$freeId, $memberId, $csrf],
+        'a listing that does not exist' => [999999, $sellerId, $csrf],
+        'a listing still waiting for review' => [$pendingId, $sellerId, $csrf],
+        'a member who has blocked you' => [$blockerListingId, $blockerId, $csrf],
+        'a member taking a break, cold' => [$pausedListingId, $pausedId, $csrf],
+        'a suspended member, cold (as the lister)' => [$freeId, $suspendedId, $csrf],
+        'a member waiting for approval, cold (as the lister)' => [$freeId, $waitingId, $csrf],
+        'a valid conversation without a CSRF token' => [$listingId, $sellerId, ''],
+        'a valid conversation with a wrong CSRF token' => [$listingId, $sellerId, str_repeat('0', strlen($csrf))],
+    ];
+    foreach ($refused as $label => [$toListing, $toUser, $token]) {
+        $before = $messageCount();
+        [$status] = http('POST', $base . "messages?listing={$toListing}&with={$toUser}", $cookies, ['csrf' => $token, 'body' => 'This must not be saved']);
+        if ($messageCount() !== $before) {
+            $problems[] = "[member] a message was saved for {$label} (HTTP {$status})";
+        }
+    }
+    $stray = (int) $db->query("SELECT COUNT(*) FROM messages WHERE body = 'This must not be saved'")->fetchColumn();
+    if ($stray !== 0) {
+        $problems[] = "[member] {$stray} refused message(s) ended up in the database";
     }
 } catch (Throwable $ex) {
     $problems[] = 'actions: ' . $ex->getMessage();
+}
+
+/* ---------- 6b. Admin: report outcomes and formal warnings ---------- */
+try {
+    $adminCookies = login($base, 'admin', $password);
+    [, $page, $adminCookies] = http('GET', $base . 'admin?tab=reports', $adminCookies);
+    preg_match('/name="csrf" value="([^"]+)"/', $page, $m);
+    $adminCsrf = $m[1] ?? '';
+    $reportId = (int) $db->query("SELECT id FROM member_reports WHERE details = 'Smoke test bundle report'")->fetchColumn();
+    if ($reportId) {
+        http('POST', $base . 'admin?tab=reports', $adminCookies, ['csrf' => $adminCsrf, 'action' => 'resolve_report', 'id' => $reportId, 'tell_reporter' => '1']);
+        $told = (string) $db->query("SELECT body FROM notifications WHERE user_id = {$memberId} AND type = 'report_update' ORDER BY id DESC LIMIT 1")->fetchColumn();
+        if ($told === '' || str_contains($told, 'Seller') || str_contains($told, 'Smoke test bundle')) {
+            $problems[] = '[admin] the reporter should be told their report was looked at, with no details about anyone else';
+        }
+    }
+    http('POST', $base . 'admin?tab=users', $adminCookies, ['csrf' => $adminCsrf, 'action' => 'warn_member', 'user_id' => $sellerId, 'reason' => 'Smoke test warning']);
+    if (!(int) $db->query("SELECT COUNT(*) FROM member_warnings WHERE user_id = {$sellerId} AND reason = 'Smoke test warning'")->fetchColumn()
+        || !(int) $db->query("SELECT COUNT(*) FROM notifications WHERE user_id = {$sellerId} AND type = 'account_warning'")->fetchColumn()) {
+        $problems[] = '[admin] a formal warning wasn\'t recorded and sent to the member';
+    }
+    [, $page] = http('GET', $base . 'admin?tab=users', $adminCookies);
+    if (!str_contains($page, '1 warning')) {
+        $problems[] = '[admin] the Members tab should show the member\'s warning';
+    }
+    $sellerCookies = login($base, 'seller', $password);
+    [, $page] = http('GET', $base . 'account', $sellerCookies);
+    if (!str_contains($page, 'Smoke test warning')) {
+        $problems[] = '[seller] a member should see their warning on their account page';
+    }
+} catch (Throwable $ex) {
+    $problems[] = 'admin actions: ' . $ex->getMessage();
 }
 
 /* ---------- 7. Report ---------- */

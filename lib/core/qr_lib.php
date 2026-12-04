@@ -5,9 +5,10 @@ declare(strict_types=1);
  * A small QR code generator (byte mode, error correction level M, versions 1-9,
  * up to 180 bytes), used to show the authenticator app setup code as an SVG.
  *
- * Ported from a reference implementation that was checked against the published
- * Reed-Solomon example, the format/version information tables, and a separate
- * QR reader (format bits, mask, version bits, every block's checksums, decoded text).
+ * Written for this project from the QR Code specification (ISO/IEC 18004), and
+ * checked against the published Reed-Solomon example, the format/version
+ * information tables, and a separate QR reader (format bits, mask, version bits,
+ * every block's checksums, decoded text).
  */
 
 const QR_BLOCKS_M = [ // version => [EC codewords per block, [[blocks, data codewords], ...]]

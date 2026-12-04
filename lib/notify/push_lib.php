@@ -137,9 +137,55 @@ function push_user_has_subscriptions(int $userId): bool
     return (bool) $stmt->fetchColumn();
 }
 
+/** Kinds of push alert a member can turn off (Account → Browser and mobile notifications). */
+const PUSH_CATEGORIES = [
+    'messages'      => 'New messages',
+    'checkins'      => '“How did your meet-up go?” check-ins',
+    'listings'      => 'Updates about my listings (submitted, approved, availability reminders)',
+    'wanted'        => 'Offers and matches for my wanted posts',
+    'digest'        => 'My weekly saved-search and favourites update',
+    'announcements' => 'Announcements from the site team',
+];
+
+/**
+ * The category of a push alert, from its tag. Account and safety notices (approval,
+ * warnings, report updates) have no category, so they're always sent.
+ */
+function push_category_for_tag(string $tag): ?string
+{
+    foreach ([
+        'message-' => 'messages', 'checkin-' => 'checkins', 'listing-' => 'listings', 'wanted-' => 'wanted',
+        'weekly-listing-digest' => 'digest', 'announcement-' => 'announcements',
+    ] as $prefix => $category) {
+        if (str_starts_with($tag, $prefix)) {
+            return $category;
+        }
+    }
+    return null;
+}
+
+/** The push categories a member has turned off. */
+function push_muted_categories(?string $stored): array
+{
+    return array_values(array_intersect(array_keys(PUSH_CATEGORIES), explode(',', (string) $stored)));
+}
+
 /** Sends a short, privacy-conscious notification to every active browser/device for a member. */
 function send_push_to_user(int $userId, string $title, string $body, string $url, string $tag): bool
 {
+    // The member may have turned this kind of alert off.
+    $category = push_category_for_tag($tag);
+    if ($category !== null) {
+        try {
+            $stmt = db()->prepare('SELECT push_muted FROM users WHERE id = ?');
+            $stmt->execute([$userId]);
+            if (in_array($category, push_muted_categories((string) $stmt->fetchColumn()), true)) {
+                return false;
+            }
+        } catch (PDOException) {
+            // Before the database upgrade: send as before.
+        }
+    }
     // Discreet mode: neutral wording on the lock screen.
     if (function_exists('prepare_push')) {
         [$title, $body] = prepare_push($userId, $title, $body);

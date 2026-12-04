@@ -14,7 +14,7 @@ if ($listingId && $withId) {
     $stmt->execute([$listingId]);
     $listing = $stmt->fetch();
 
-    $stmt = db()->prepare('SELECT id, email, display_name, pronouns, email_notify_new_message, is_banned, approval, email_verified_at FROM users WHERE id = ?');
+    $stmt = db()->prepare('SELECT id, email, display_name, pronouns, email_notify_new_message, is_banned, approval, email_verified_at, listings_paused_at FROM users WHERE id = ?');
     $stmt->execute([$withId]);
     $other = $stmt->fetch();
 
@@ -27,28 +27,41 @@ if ($listingId && $withId) {
     }
     $blocked = member_blocked_between($me, $withId);
     $blockingOther = member_is_blocking($me, $withId);
+    // How many of the latest messages to show (50 at a time; see "Show earlier messages").
+    $showCount = MESSAGES_PER_PAGE * max(1, min(40, (int) ($_GET['pages'] ?? 1)));
+    // The lister is taking a break: existing conversations carry on, but no new ones start.
+    $ownerPaused = $ownerId !== $me && listings_paused($other);
 
     $error = '';
     $body = '';
     if (is_post()) {
         verify_csrf();
         $body = input($_POST, 'body', 2000);
+        // A quick reply button pressed without JavaScript (with it, the text goes into the box to check first).
+        if ($body === '' && ($quick = input($_POST, 'quick', 20)) !== '') {
+            $body = quick_reply_text($quick, $ownerId === $me);
+        }
         if ($blocked) {
             $error = 'Messaging is unavailable because one of you has blocked the other.';
         } elseif ($body === '') {
             $error = 'Write a message first.';
         } elseif (($listing['status'] !== 'active' || $listing['reserved']) && $ownerId !== $me && !thread_exists($listingId, $me, $withId)) {
             $error = 'This listing is no longer available.';
+        } elseif ($ownerPaused && !thread_exists($listingId, $me, $withId)) {
+            $error = $other['display_name'] . ' is taking a break and isn\'t starting new conversations right now.';
         } elseif (($other['is_banned'] || !is_approved($other)) && !thread_exists($listingId, $me, $withId)) {
             // A lister can't use a listing to cold-message suspended or not-yet-approved accounts.
             $error = 'This member can\'t receive new messages right now.';
         } elseif (($problem = message_send_problem($user, $listingId, $withId, $body, !thread_exists($listingId, $me, $withId))) !== '') {
-            $error = $problem; // brand-new account limits (see lib/scam_lib.php)
+            $error = $problem; // brand-new account limits (see lib/community/scam_lib.php)
         } else {
             // Flag scam and safety risks, so the recipient sees a gentle warning under this message.
             $riskFlags = implode(',', message_risks($body, !thread_exists($listingId, $me, $withId)));
-            db()->prepare('INSERT INTO messages (listing_id, sender_id, recipient_id, body, risk_flags) VALUES (?, ?, ?, ?, ?)')
-                ->execute([$listingId, $me, $withId, $body, $riskFlags]);
+            // A buyer can ask about other items from the same seller, or a whole bundle, in this one conversation.
+            $listingRefs = $ownerId !== $me ? valid_listing_refs($_POST['also'] ?? null, $ownerId, $listingId) : [];
+            $bundleRef = $ownerId !== $me ? valid_message_bundle($_POST['bundle_id'] ?? null, $ownerId, $listingId) : null;
+            db()->prepare('INSERT INTO messages (listing_id, sender_id, recipient_id, body, risk_flags, listing_refs, bundle_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
+                ->execute([$listingId, $me, $withId, $body, $riskFlags, implode(',', $listingRefs), $bundleRef]);
             send_message_notification($other, $user, $listing);
             redirect("messages?listing=$listingId&with=$withId#latest");
         }
@@ -61,10 +74,16 @@ if ($listingId && $withId) {
     $stmt = db()->prepare(
         'SELECT * FROM messages
          WHERE listing_id = ? AND ((sender_id = ? AND recipient_id = ?) OR (sender_id = ? AND recipient_id = ?))
-         ORDER BY id'
+         ORDER BY id DESC LIMIT ' . ($showCount + 1)
     );
     $stmt->execute([$listingId, $me, $withId, $withId, $me]);
+    // Long conversations load the latest messages first; "Show earlier messages" adds more.
     $thread = $stmt->fetchAll();
+    $hasEarlier = count($thread) > $showCount;
+    $thread = array_reverse(array_slice($thread, 0, $showCount));
+    $isArchived = $thread && thread_is_archived($me, $listingId, $withId, (string) $thread[count($thread) - 1]['created_at'], (string) $listing['status']);
+    $messageRefs = message_refs_for($thread, $me);
+    $threadHasBundle = (bool) array_filter(array_column($thread, 'bundle_id'));
     $meetupProposals = thread_meetup_proposals($listingId, $me, $withId);
     $feedbackGiven = feedback_given_for($me, array_column($meetupProposals, 'id'));
     $proposalMeetups = proposal_meetup_options();
@@ -83,22 +102,26 @@ if ($listingId && $withId) {
         default => $listing['reserved'] ? 'This item is reserved right now. Your conversation remains available.' : '',
     };
 
-    $inboxThreads = message_threads_for_user($me);
+    $inboxThreads = message_threads_for_user($me, $isArchived);
     $inboxSnapshot = message_threads_snapshot($inboxThreads);
+    // Meet-ups to check in about ("Did it go OK?"), and ones where "This swap went well" can follow a "Yes".
+    $checkinsDue = $blocked ? [] : array_values(array_filter($meetupProposals, static fn (array $p): bool => checkin_due($p, $me)));
+    $wentWellNext = $blocked ? [] : array_values(array_filter($meetupProposals, static fn (array $p): bool =>
+        ($p[checkin_column($p, $me) ?? 'proposer_checkin'] ?? null) === 'ok' && can_give_feedback($p, $me, $feedbackGiven)));
     render_header('Messages with ' . $other['display_name']);
     ?>
     <div class="message-workspace conversation-workspace">
         <aside class="message-sidebar" aria-label="Conversations">
-            <h2 class="message-sidebar-title">Messages</h2>
+            <h2 class="message-sidebar-title"><?= $isArchived ? 'Archived' : 'Messages' ?></h2>
             <div class="message-list-scroll">
                 <div class="empty message-inbox-empty" id="messages-empty" <?= $inboxThreads ? 'hidden' : '' ?>>
-                    <p>No conversations yet. Find something you like and message the lister to arrange a meet-up.</p>
+                    <p><?= $isArchived ? 'No archived conversations.' : 'No conversations yet. Find something you like and message the lister to arrange a meet-up.' ?></p>
                 </div>
-                <?php render_message_inbox($inboxThreads, $me, $inboxSnapshot, $listingId, $withId); ?>
+                <?php render_message_inbox($inboxThreads, $me, $inboxSnapshot, $listingId, $withId, $isArchived); ?>
             </div>
         </aside>
         <section class="message-conversation" aria-label="Conversation">
-    <a class="message-mobile-back" href="messages">&larr; All messages</a>
+    <a class="message-mobile-back" href="messages<?= $isArchived ? '?view=archived' : '' ?>">&larr; <?= $isArchived ? 'Archived conversations' : 'All messages' ?></a>
     <div class="thread-head">
         <h1><a href="member?id=<?= (int) $other['id'] ?>"><?= e($other['display_name']) ?></a> <?php if ($other['pronouns'] !== ''): ?><span class="pronouns">(<?= e($other['pronouns']) ?>)</span><?php endif; ?></h1>
         <p>About:
@@ -119,6 +142,16 @@ if ($listingId && $withId) {
             </span>
         </p>
         <div class="member-safety-actions">
+            <form method="post" action="conversation-action" class="inline">
+                <?= csrf_field() ?>
+                <input type="hidden" name="listing_id" value="<?= (int) $listingId ?>">
+                <input type="hidden" name="with_id" value="<?= (int) $withId ?>">
+                <?php if ($isArchived): ?>
+                    <button class="button small ghost" name="action" value="unarchive">Move back to inbox</button>
+                <?php elseif ($thread): ?>
+                    <button class="button small ghost" name="action" value="archive">Archive conversation</button>
+                <?php endif; ?>
+            </form>
             <a class="button small ghost" href="report?type=member&amp;id=<?= (int) $withId ?>">Report member</a>
             <form method="post" action="member-action" class="inline">
                 <?= csrf_field() ?>
@@ -133,6 +166,45 @@ if ($listingId && $withId) {
         </div>
     </div>
     <p class="flash flash-info thread-item-status" id="thread-item-status" role="status" <?= $itemStatusNotice === '' ? 'hidden' : '' ?>><?= e($itemStatusNotice) ?></p>
+    <?php if ($ownerPaused): ?>
+        <p class="flash flash-info"><?= e($other['display_name']) ?> is taking a break, so they may be slow to reply.</p>
+    <?php endif; ?>
+    <?php if ($isArchived): ?>
+        <p class="flash flash-info">This conversation is archived. It comes back to your inbox if either of you sends a new message.</p>
+    <?php endif; ?>
+    <?php foreach ($checkinsDue as $i => $proposal): ?>
+        <section class="checkin-box"<?= $i === 0 ? ' id="checkin"' : '' ?> aria-labelledby="checkin-title-<?= (int) $proposal['id'] ?>">
+            <h2 id="checkin-title-<?= (int) $proposal['id'] ?>">How did your meet-up go?</h2>
+            <p>You planned to meet <?= e($other['display_name']) ?> on <?= e(meetup_proposal_when($proposal['starts_at'])) ?> at <?= e($proposal['location']) ?>.
+                Your answer is private: <?= e($other['display_name']) ?> won't see it.</p>
+            <div class="checkin-actions">
+                <form method="post" action="meetup-proposal" class="inline">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="listing_id" value="<?= (int) $listingId ?>">
+                    <input type="hidden" name="with_id" value="<?= (int) $withId ?>">
+                    <input type="hidden" name="proposal_id" value="<?= (int) $proposal['id'] ?>">
+                    <button class="button small" name="action" value="checkin_ok">Yes, it went OK</button>
+                    <button class="button small ghost" name="action" value="checkin_missed">It didn't happen</button>
+                </form>
+                <a class="button small danger" href="report?type=member&amp;id=<?= (int) $withId ?>&amp;proposal=<?= (int) $proposal['id'] ?>">Report a problem</a>
+            </div>
+            <?php if ($proposal['status'] === 'accepted' && $proposal[(int) $proposal['proposer_id'] === $me ? 'proposer_completed_at' : 'recipient_completed_at'] === null): ?>
+                <p class="hint">“Yes” also confirms the exchange is complete.</p>
+            <?php endif; ?>
+        </section>
+    <?php endforeach; ?>
+    <?php foreach ($wentWellNext as $proposal): ?>
+        <section class="checkin-box is-done">
+            <p><strong>Glad it went well.</strong> Would you like to say so? Their profile only shows a count of good swaps, with no ratings or reviews.</p>
+            <form method="post" action="meetup-proposal" class="inline">
+                <?= csrf_field() ?>
+                <input type="hidden" name="listing_id" value="<?= (int) $listingId ?>">
+                <input type="hidden" name="with_id" value="<?= (int) $withId ?>">
+                <input type="hidden" name="proposal_id" value="<?= (int) $proposal['id'] ?>">
+                <button class="button small" name="action" value="went_well">&#10003; This swap went well</button>
+            </form>
+        </section>
+    <?php endforeach; ?>
     <?php if ($ownerId === $me && in_array($listing['status'], ['active', 'stale'], true)): ?>
         <form method="post" action="listing-action" class="owner-actions thread-listing-actions">
             <?= csrf_field() ?>
@@ -150,6 +222,9 @@ if ($listingId && $withId) {
     <?php endif; ?>
 
     <p class="hint message-poll-status" id="message-poll-status" role="status" hidden></p>
+    <?php if ($hasEarlier): ?>
+        <p class="earlier-messages"><a class="button small ghost" href="messages?listing=<?= (int) $listingId ?>&amp;with=<?= (int) $withId ?>&amp;pages=<?= intdiv($showCount, MESSAGES_PER_PAGE) + 1 ?>#message-thread">Show earlier messages</a></p>
+    <?php endif; ?>
     <ol class="thread" id="message-thread" aria-live="polite" aria-relevant="additions"
         data-listing-id="<?= (int) $listingId ?>" data-with-id="<?= (int) $withId ?>"
         data-csrf="<?= e(csrf_token()) ?>" data-last-id="<?= $thread ? (int) $thread[count($thread) - 1]['id'] : 0 ?>"
@@ -157,6 +232,7 @@ if ($listingId && $withId) {
         <?php foreach ($thread as $i => $m): $mine = (int) $m['sender_id'] === $me; ?>
             <li class="bubble <?= $mine ? 'mine' : 'theirs' ?>" data-message-id="<?= (int) $m['id'] ?>" <?= $i === count($thread) - 1 ? 'id="latest"' : '' ?>>
                 <div class="bubble-body"><?= e($m['body']) ?></div>
+                <?= render_message_refs($messageRefs[(int) $m['id']] ?? null) ?>
                 <div class="bubble-meta"><?= $mine ? 'You' : e($other['display_name']) ?> · <?= e(nice_date($m['created_at'])) ?></div>
                 <?php if (!$mine && ($warning = message_risk_warning((string) ($m['risk_flags'] ?? ''))) !== ''): ?>
                     <p class="message-warning" role="note"><span aria-hidden="true">&#9888;</span> <?= e($warning) ?></p>
@@ -175,8 +251,12 @@ if ($listingId && $withId) {
         <form class="reply" method="post">
             <?= csrf_field() ?>
             <?php if ($error): ?><p class="field-error"><?= e($error) ?></p><?php endif; ?>
+            <?= render_quick_replies($ownerId === $me) ?>
             <label for="body" class="sr-only">Reply</label>
             <textarea id="body" name="body" rows="3" maxlength="2000" required placeholder="Write a message…"><?= e($body) ?></textarea>
+            <?php if ($ownerId !== $me && !$ownerPaused): ?>
+                <?= render_also_ask_picker(also_ask_candidates($ownerId, $listingId, $user), (string) $other['display_name'], 'reply') ?>
+            <?php endif; ?>
             <button type="submit" class="button">Send</button>
         </form>
     <?php endif; ?>
@@ -315,6 +395,9 @@ if ($listingId && $withId) {
     <?php if ($listing['kind'] === 'sell' || $offers): ?>
     <section class="offer-panel" id="offers" data-offers-snapshot="<?= e(offers_snapshot($listingId, $buyerId)) ?>">
         <h2>Offers</h2>
+        <?php if ($threadHasBundle): ?>
+            <p class="hint">Offers here are for “<?= e($listing['title']) ?>” on its own. For the bundle, agree a price by message.</p>
+        <?php endif; ?>
         <?php if ($agreed): ?>
             <p class="agreed-price"><strong>Agreed price: <?= e(money((int) $agreed['amount_pence'])) ?></strong>
                 <span class="meta">(asking <?= e(money((int) $listing['price_pence'])) ?>)</span></p>
@@ -391,22 +474,35 @@ if ($listingId && $withId) {
     exit;
 }
 
-/* ---------- Inbox ---------- */
-$threads = message_threads_for_user($me);
+/* ---------- Inbox (or the archive) ---------- */
+$showArchived = ($_GET['view'] ?? '') === 'archived';
+$threads = message_threads_for_user($me, $showArchived);
 $threadSnapshot = message_threads_snapshot($threads);
-render_header('Messages');
+$archivedCount = $showArchived ? count($threads) : archived_thread_count($me);
+render_header($showArchived ? 'Archived messages' : 'Messages');
 ?>
-<h1>Messages</h1>
+<h1><?= $showArchived ? 'Archived messages' : 'Messages' ?></h1>
+<nav class="message-views" aria-label="Message folders">
+    <a href="messages" <?= $showArchived ? '' : 'aria-current="page"' ?>>Inbox</a>
+    <a href="messages?view=archived" <?= $showArchived ? 'aria-current="page"' : '' ?>>Archived <span class="count"><?= $archivedCount ?></span></a>
+</nav>
+<?php if ($showArchived): ?>
+    <p class="hint">Archived conversations are hidden from your inbox but nothing is deleted, and the other member isn't told. A new message from either of you brings a conversation back.<?php if (auto_archive_days()): ?> Conversations about sold or removed items are archived automatically after <?= auto_archive_days() ?> days without new messages.<?php endif; ?></p>
+<?php endif; ?>
 <p class="hint message-poll-status" id="message-poll-status" role="status" hidden></p>
 <div class="message-workspace inbox-workspace">
     <aside class="message-sidebar" aria-label="Conversations">
-        <h2 class="message-sidebar-title">Conversations</h2>
+        <h2 class="message-sidebar-title"><?= $showArchived ? 'Archived' : 'Conversations' ?></h2>
         <div class="message-list-scroll">
             <div class="empty message-inbox-empty" id="messages-empty" <?= $threads ? 'hidden' : '' ?>>
-                <p>No conversations yet. Find something you like and message the lister to arrange a meet-up.</p>
-                <p><a class="button" href="./">Browse listings</a></p>
+                <?php if ($showArchived): ?>
+                    <p>No archived conversations. Open a conversation and choose “Archive conversation” to tidy it away.</p>
+                <?php else: ?>
+                    <p>No conversations yet. Find something you like and message the lister to arrange a meet-up.</p>
+                    <p><a class="button" href="./">Browse listings</a></p>
+                <?php endif; ?>
             </div>
-            <?php render_message_inbox($threads, $me, $threadSnapshot); ?>
+            <?php render_message_inbox($threads, $me, $threadSnapshot, 0, 0, $showArchived); ?>
         </div>
     </aside>
     <section class="message-placeholder" aria-label="No conversation selected">
@@ -416,29 +512,6 @@ render_header('Messages');
 </div>
 <?php
 render_footer();
-
-function message_threads_for_user(int $me): array
-{
-    $stmt = db()->prepare(
-        "SELECT t.listing_id, t.other_id, t.unread, m.id AS last_id, m.body, m.created_at, m.sender_id,
-                l.title, l.status, l.reserved, l.user_id, u.display_name
-         FROM (
-             SELECT listing_id,
-                    CASE WHEN sender_id = :me1 THEN recipient_id ELSE sender_id END AS other_id,
-                    MAX(id) AS last_id,
-                    SUM(CASE WHEN recipient_id = :me2 AND read_at IS NULL THEN 1 ELSE 0 END) AS unread
-             FROM messages
-             WHERE sender_id = :me3 OR recipient_id = :me4
-             GROUP BY listing_id, other_id
-         ) t
-         JOIN messages m ON m.id = t.last_id
-         JOIN listings l ON l.id = t.listing_id
-         JOIN users u ON u.id = t.other_id
-         ORDER BY t.last_id DESC"
-    );
-    $stmt->execute([':me1' => $me, ':me2' => $me, ':me3' => $me, ':me4' => $me]);
-    return $stmt->fetchAll();
-}
 
 function message_threads_snapshot(array $threads): string
 {
@@ -456,10 +529,11 @@ function render_message_inbox(
     int $me,
     string $snapshot,
     int $activeListing = 0,
-    int $activeOther = 0
+    int $activeOther = 0,
+    bool $archived = false
 ): void {
     ?>
-    <ul class="inbox" id="message-inbox" data-csrf="<?= e(csrf_token()) ?>"
+    <ul class="inbox" id="message-inbox" data-csrf="<?= e(csrf_token()) ?>" data-view="<?= $archived ? 'archived' : 'inbox' ?>"
         data-active-listing-id="<?= $activeListing ?>" data-active-other-id="<?= $activeOther ?>"
         data-snapshot="<?= e($snapshot) ?>" <?= !$threads ? 'hidden' : '' ?>>
         <?php foreach ($threads as $t):

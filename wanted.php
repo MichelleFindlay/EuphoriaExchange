@@ -7,7 +7,7 @@ if (!wanted_enabled()) {
 }
 
 /*
- * The wanted board (?id= shows one post). See lib/wanted_lib.php.
+ * The wanted board (?id= shows one post). See lib/community/wanted_lib.php.
  */
 $user = current_user();
 $uid = $user && is_approved($user) ? (int) $user['id'] : 0;
@@ -30,7 +30,22 @@ if ($id) {
         render_footer();
         exit;
     }
-    $offers = wanted_offers($id);
+    // Something the viewer has muted: ask before showing it.
+    if ($uid && !$isOwner && ($_GET['show'] ?? '') !== '1' && listing_is_muted($w, $user)) {
+        render_header('Hidden wanted post');
+        ?>
+        <div class="empty muted-listing">
+            <h1>This wanted post is hidden</h1>
+            <p>It matches one of your muted words or categories, so we've hidden it.</p>
+            <p><a class="button ghost" href="wanted">Back to the wanted board</a>
+                <a class="button ghost" href="wanted?id=<?= (int) $id ?>&amp;show=1">Show it anyway</a></p>
+            <p class="hint"><a href="account#muted">Change what you've muted</a></p>
+        </div>
+        <?php
+        render_footer();
+        exit;
+    }
+    $offers = array_values(array_filter(wanted_offers($id), static fn (array $l): bool => !$uid || !listing_is_muted($l, $user)));
     $myListings = [];
     if ($uid && !$isOwner && $w['status'] === 'open') {
         $stmt = db()->prepare(
@@ -134,6 +149,12 @@ if ($cat !== '') {
     $where[] = 'w.category = ?';
     $params[] = $cat;
 }
+// The viewer's muted words and categories (see lib/members/mute_lib.php).
+[$muteSql, $muteParams] = $uid ? muted_wanted_filter($user) : ['', []];
+if ($muteSql !== '') {
+    $where[] = $muteSql;
+    array_push($params, ...$muteParams);
+}
 if ($q !== '') {
     $where[] = '(w.title LIKE ? OR w.description LIKE ? OR w.size LIKE ?)';
     $like = '%' . like_escape($q) . '%';
@@ -189,6 +210,9 @@ render_header('Wanted');
     <button type="submit" class="button">Search</button>
 </form>
 
+<?php if ($muteSql !== ''): ?>
+    <p class="hint muted-note">Wanted posts with your muted words or categories are hidden. <a href="account#muted">Change what you've muted</a></p>
+<?php endif; ?>
 <?php if (!$posts): ?>
     <div class="empty"><p>No open wanted posts<?= $cat !== '' || $q !== '' ? ' match' : ' yet' ?>.</p>
         <?php if ($uid): ?><p><a class="button" href="wanted-form">Post the first one</a></p><?php endif; ?></div>
