@@ -386,4 +386,13 @@ $assert(find_banned_terms('Selling my old syringes') === ['syringes'], 'blocked 
 $assert(ini_bytes('8M') === 8388608 && ini_bytes('2G') === 2147483648 && ini_bytes('512K') === 524288 && ini_bytes('100') === 100,
     'PHP size settings are read correctly');
 
+/* Files older updaters require. A site updates using the updater from the version it
+   already has, and v1.0.0 and v1.1.0 refuse any release missing one of these paths. */
+foreach (['admin.php', 'bootstrap.php', 'database/schema.sql', 'lib/updates_lib.php'] as $legacyRequired) {
+    $assert(is_file(dirname(__DIR__) . '/' . $legacyRequired), "older updaters need {$legacyRequired} in every release, so it must not be moved or deleted");
+}
+foreach (['admin.php', 'bootstrap.php', 'database/schema.sql', 'lib/core/updates_lib.php'] as $currentRequired) {
+    $assert(is_file(dirname(__DIR__) . '/' . $currentRequired), "the current updater needs {$currentRequired} in every release");
+}
+
 fwrite(STDOUT, "Passed {$checks} regression checks.\n");
