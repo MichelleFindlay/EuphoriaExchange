@@ -197,6 +197,14 @@ function run_cron(bool $forceDaily = false): string
         } catch (Throwable $ex) {
             error_log('Euphoria Exchange: expiring offers failed: ' . $ex->getMessage());
         }
+        try {
+            // Smaller photo copies, a few per run so cron stays quick.
+            if (microtime(true) < $deadline - 10 && ($copies = make_missing_photo_copies($deadline - 5, 25))) {
+                $report .= " Photo copies: {$copies} made.";
+            }
+        } catch (Throwable $ex) {
+            error_log('Euphoria Exchange: making photo copies failed: ' . $ex->getMessage());
+        }
         $cleaned = cron_cleanup();
         if ($cleaned) {
             $report .= " Tidied {$cleaned} old record(s).";

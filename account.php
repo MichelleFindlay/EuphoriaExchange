@@ -96,6 +96,9 @@ if (is_post()) {
                 if ($oldProfilePhoto && $oldProfilePhoto !== $profilePhoto) {
                     delete_photo($oldProfilePhoto);
                 }
+                if ($newProfilePhoto !== null) {
+                    photo_thumbnail_path($newProfilePhoto, 'small', true); // the small copy used for avatars
+                }
                 flash('success', 'Your profile is updated.');
                 redirect('account');
             }

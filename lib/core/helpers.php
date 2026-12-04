@@ -551,25 +551,43 @@ function photo_srcset(?string $file): string
 }
 
 /**
- * The path to a smaller copy of a photo ('small' or 'medium'), made the first time it's
- * asked for and kept in its own folder in uploads. GIFs and animations (and anything GD
- * can't read, or photos already that small) use the original.
+ * The path to a smaller copy of a photo ('small' or 'medium'), kept in its own folder in
+ * uploads. If the copy hasn't been made yet, the original is used.
+ *
+ * Copies are only made when $create is true: when a listing is saved, and a few at a time
+ * by cron or tools/make-photo-copies.php (see make_missing_photo_copies()). Never while
+ * serving a page: resizing a whole page of photos at once can use up every PHP worker on
+ * shared hosting and take the site down.
+ * GIFs, animations and photos already that small get a plain copy of the original.
  */
-function photo_thumbnail_path(string $name, string $size = 'small'): string
+function photo_thumbnail_path(string $name, string $size = 'small', bool $create = false): string
 {
     $original = config('upload_dir') . '/' . $name;
     [$edge, $folder] = PHOTO_SIZES[$size] ?? PHOTO_SIZES['small'];
-    if (!preg_match('/^[a-f0-9]{32}\.(jpg|png|webp)$/', $name) || !function_exists('imagecreatefromstring')) {
+    if (!preg_match('/^[a-f0-9]{32}\.(jpg|png|webp)$/', $name)) {
         return $original;
     }
-    $dir = photo_upload_directory() . '/' . $folder;
+    $dir = config('upload_dir') . '/' . $folder;
     $thumb = $dir . '/' . $name;
     if (is_file($thumb)) {
         return $thumb;
     }
+    if (!$create || !is_file($original) || !function_exists('imagecreatefromstring')) {
+        return $original;
+    }
+    if (!is_dir($dir)) {
+        @mkdir($dir, 0775, true);
+    }
+    if (!is_dir($dir) || !is_writable($dir)) {
+        return $original; // can't keep copies, so don't do the work (Admin → Site health shows this)
+    }
     $info = @getimagesize($original);
-    if ($info === false || max($info[0], $info[1]) <= $edge || !photo_can_rotate($name)) {
-        return $original; // already small, or animated
+    if ($info === false) {
+        return $original;
+    }
+    if (max($info[0], $info[1]) <= $edge || !photo_can_rotate($name)) {
+        // Already small enough, or animated: a plain copy, so it's never looked at again.
+        return @copy($original, $thumb) ? $thumb : $original;
     }
     $image = @imagecreatefromstring((string) file_get_contents($original));
     if (!$image) {
@@ -862,9 +880,59 @@ function save_listing_photos(int $listingId, array $photos): void
     // Make the smaller copies now (cheap if they already exist), so nobody browsing waits for them.
     foreach ($photos as $photo) {
         foreach (array_keys(PHOTO_SIZES) as $size) {
-            photo_thumbnail_path($photo['file'], $size);
+            photo_thumbnail_path($photo['file'], $size, true);
         }
     }
+}
+
+/**
+ * Makes smaller copies of photos that don't have them yet (listing photos, then profile
+ * photos), working through them in order and remembering where it got to, so each run only
+ * does a few. Used by cron.php and tools/make-photo-copies.php. Returns how many photos it did.
+ */
+function make_missing_photo_copies(float $deadline, int $limit = 25): int
+{
+    $done = 0;
+    $sources = [
+        // [setting that remembers progress, query for the next photos after an id, sizes to make]
+        ['photo_copies_listing_after', 'SELECT id, file FROM listing_photos WHERE id > ? ORDER BY id LIMIT 50', array_keys(PHOTO_SIZES)],
+        ['photo_copies_profile_after', 'SELECT id, profile_photo AS file FROM users WHERE id > ? AND profile_photo IS NOT NULL ORDER BY id LIMIT 50', ['small']],
+    ];
+    foreach ($sources as [$progressKey, $sql, $sizes]) {
+        $after = (int) (setting($progressKey) ?? 0);
+        while ($done < $limit && microtime(true) < $deadline) {
+            $stmt = db()->prepare($sql);
+            $stmt->execute([$after]);
+            $rows = $stmt->fetchAll();
+            if (!$rows) {
+                break; // this source is finished (new photos get copies when they're saved)
+            }
+            foreach ($rows as $row) {
+                if ($done >= $limit || microtime(true) >= $deadline) {
+                    break 2;
+                }
+                foreach ($sizes as $size) {
+                    photo_thumbnail_path((string) $row['file'], $size, true);
+                }
+                $after = (int) $row['id'];
+                $done++;
+            }
+            set_setting($progressKey, (string) $after);
+        }
+        set_setting($progressKey, (string) $after);
+    }
+    return $done;
+}
+
+/** How many listing and profile photos are still waiting for their smaller copies. */
+function photo_copies_waiting(): int
+{
+    $stmt = db()->prepare(
+        'SELECT (SELECT COUNT(*) FROM listing_photos WHERE id > ?)
+              + (SELECT COUNT(*) FROM users WHERE id > ? AND profile_photo IS NOT NULL)'
+    );
+    $stmt->execute([(int) (setting('photo_copies_listing_after') ?? 0), (int) (setting('photo_copies_profile_after') ?? 0)]);
+    return (int) $stmt->fetchColumn();
 }
 
 /**

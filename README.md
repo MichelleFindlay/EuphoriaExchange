@@ -71,10 +71,11 @@ A small PHP community marketplace for selling, swapping and giving away items in
 
 ## Speed
 
-- Cards, thumbnails, avatars and the logo use a small copy of each photo (at most 640px), and the main photo on a listing page uses a 1024px copy (with the full size offered to large, sharp screens). Copies are made the first time they're needed and kept in `uploads/thumbs` and `uploads/medium`. The photo viewer always shows the full size.
+- Cards, thumbnails, avatars and the logo use a small copy of each photo (at most 640px), and the main photo on a listing page uses a 1024px copy (with the full size offered to large, sharp screens). Copies are kept in `uploads/thumbs` and `uploads/medium`. They're made when a listing is saved, and for older photos a few at a time by cron (or all at once with `php tools/make-photo-copies.php`); until a photo has them, the full size is sent. Pages never resize photos while loading, because doing a whole page at once can overload shared hosting. The photo viewer always shows the full size.
 - Search uses a full-text index, so it stays quick as listings grow. If the database can't create it, search works as before (Admin → *Site health* says which).
 - Photos and avatars can be kept by browsers for a day (they're stored under names that never change) and answer "not modified" when they haven't changed. Photo requests release the session straight away, so a page's photos load side by side instead of one at a time.
 - `.htaccess` compresses text files and lets browsers keep the stylesheet and script for a year (their links change whenever the files do). Needs Apache's `mod_deflate`, `mod_expires` and `mod_headers`, which most hosts have.
+- The database upgrade after an update runs in one request at a time and finishes even if that visitor leaves; anyone else gets a short "being upgraded" page meanwhile.
 - Without cron, the wanted-match and meet-up check-in scans run after the page has been sent (on PHP-FPM or LiteSpeed), so nobody waits for them. Setting up cron is still best.
 
 ## Requirements

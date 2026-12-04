@@ -61,6 +61,36 @@ function install_schema(PDO $pdo): void
         // No settings table yet: a new or very old install.
     }
 
+    // Only one request upgrades at a time, and it keeps going even if the visitor leaves or
+    // the page times out for them, so a slow upgrade can't restart on every page and pile up.
+    @ignore_user_abort(true);
+    @set_time_limit(600);
+    $lock = $pdo instanceof DemoPDO ? 'euphoria-schema-upgrade-demo' : 'euphoria-schema-upgrade';
+    if ((int) $pdo->query("SELECT GET_LOCK('{$lock}', 20)")->fetchColumn() !== 1) {
+        // Another request is upgrading right now: ask this visitor to come back shortly.
+        http_response_code(503);
+        header('Retry-After: 30');
+        exit('The site is being upgraded. Please try again in a minute.');
+    }
+    try {
+        try {
+            // It may have finished while this request waited for the lock.
+            $version = (int) $pdo->query("SELECT value FROM settings WHERE name = 'schema_version'")->fetchColumn();
+            if ($version >= SCHEMA_VERSION) {
+                return;
+            }
+        } catch (PDOException) {
+            // No settings table yet.
+        }
+        run_schema_upgrade($pdo);
+    } finally {
+        $pdo->query("SELECT RELEASE_LOCK('{$lock}')");
+    }
+}
+
+/** Creates any missing tables from schema.sql and brings older databases up to date. */
+function run_schema_upgrade(PDO $pdo): void
+{
     // Upgrade: databases from before admin accounts existed.
     $hasUsers = $pdo->query("SHOW TABLES LIKE 'users'")->fetchColumn() !== false;
     if ($hasUsers && $pdo->query("SHOW COLUMNS FROM users LIKE 'is_admin'")->fetchColumn() === false) {

@@ -66,6 +66,10 @@ function site_health_checks(): array
             "Smaller {$edge}px copies make pages load faster. Without this folder, full-size photos are sent instead.",
             "Create uploads/{$folder} and let the web server write to it.");
     }
+    $waiting = photo_copies_waiting();
+    $add('Photos', $waiting ? "Smaller photo copies: {$waiting} photos still to do" : 'Smaller photo copies are all made', $waiting ? 'warn' : 'ok',
+        'Pages load faster with smaller copies. Until a photo has them, its full-size version is sent. New photos get them when they\'re saved; older ones are made a few at a time by cron.',
+        'Make sure cron is running, or make them all at once with: php tools/make-photo-copies.php');
     $maxUpload = min(ini_bytes((string) ini_get('upload_max_filesize')), ini_bytes((string) ini_get('post_max_size')) ?: PHP_INT_MAX);
     $wanted = (int) config('max_upload_bytes');
     $add('Photos', 'Upload size limit (' . ini_get('upload_max_filesize') . ' per file, ' . ini_get('post_max_size') . ' per form)',
