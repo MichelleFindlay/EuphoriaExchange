@@ -73,6 +73,13 @@ if ($sub !== '') {
 [$visibleWhere, $visibleParams, $muted] = browse_visible_where($viewer);
 $where = $visibleWhere;
 $params = $visibleParams;
+// "New since your last visit": a count, a filter for just those, and a tag on their cards.
+$newSince = browse_new_since($viewer);
+$onlyNew = $newSince !== null && ($_GET['new'] ?? '') === '1';
+if ($onlyNew) {
+    $where[] = 'l.created_at > ?';
+    $params[] = $newSince;
+}
 if ($cat !== '') {
     $where[] = 'l.category = ?';
     $params[] = $cat;
@@ -156,14 +163,22 @@ $countStmt = db()->prepare('SELECT l.category, COUNT(*) AS n FROM listings l JOI
 $countStmt->execute($visibleParams);
 $counts = $countStmt->fetchAll(PDO::FETCH_KEY_PAIR);
 
+$newCount = 0;
+if ($newSince !== null && !$onlyNew) {
+    $newStmt = db()->prepare('SELECT COUNT(*) FROM listings l JOIN users u ON u.id = l.user_id WHERE '
+        . implode(' AND ', $visibleWhere) . ' AND l.created_at > ? AND l.user_id <> ?');
+    $newStmt->execute([...$visibleParams, $newSince, (int) $viewer['id']]);
+    $newCount = (int) $newStmt->fetchColumn();
+}
+
 /** Build a browse URL keeping current filters, overriding some. */
 $url = function (array $override) use ($cat, $sub, $kind, $condition, $size, $q, $area, $meetupId, $detailsFilters, $mightFit,
-                                    $brand, $colour, $material, $priceMinText, $priceMaxText, $sort): string {
+                                    $brand, $colour, $material, $priceMinText, $priceMaxText, $sort, $onlyNew): string {
     $p = array_merge([
         'cat' => $cat, 'sub' => $sub, 'kind' => $kind, 'condition' => $condition, 'size' => $size, 'q' => $q,
         'area' => $area, 'meetup' => $meetupId, 'details' => $detailsFilters, 'might_fit' => $mightFit ? '1' : '',
         'brand' => $brand, 'colour' => $colour, 'material' => $material,
-        'price_min' => $priceMinText, 'price_max' => $priceMaxText, 'sort' => $sort,
+        'price_min' => $priceMinText, 'price_max' => $priceMaxText, 'sort' => $sort, 'new' => $onlyNew ? '1' : '',
     ], $override);
     if (($p['cat'] ?? '') !== $cat || ($p['sub'] ?? '') !== $sub) {
         $p['details'] = [];
@@ -212,6 +227,7 @@ $priceLabel = $priceMin || $priceMax
 
 // Active filters, each removable as a chip.
 $chips = [];
+if ($onlyNew) { $chips[] = ['New since your last visit', ['new' => '']]; }
 if ($q !== '') { $chips[] = ['“' . $q . '”', ['q' => '']]; }
 if ($cat !== '') { $chips[] = [category_name($cat), ['cat' => '', 'sub' => '']]; }
 if ($sub !== '') { $chips[] = [subcategory_name($cat, $sub), ['sub' => '']]; }
@@ -409,18 +425,24 @@ $facetList = function (string $param, string $current, string $anyLabel, string 
 
     <?php if (!$chips && $page === 1): ?>
         <?php /* Filled by app.js from this browser's own list; nothing about it is kept on the server. */ ?>
+        <?php /* The heading folds it away (a <details>); Clear sits beside it, outside the summary, so it's never a button inside a button. */ ?>
         <section class="recently-viewed" id="recently-viewed" aria-labelledby="recently-viewed-heading" hidden>
-            <div class="section-head">
-                <h2 id="recently-viewed-heading">Recently viewed</h2>
-                <button type="button" class="link-button" id="recently-viewed-clear">Clear<span class="sr-only"> recently viewed</span></button>
-            </div>
-            <div class="grid grid-row" id="recently-viewed-list"></div>
-            <p class="hint">Only kept in this browser. It's cleared when you log out or use Quick exit.</p>
+            <details class="collapsible" data-collapsible="recent"<?= section_collapsed('recent') ? '' : ' open' ?>>
+                <summary class="section-head"><h2 id="recently-viewed-heading">Recently viewed</h2></summary>
+                <div class="grid grid-row" id="recently-viewed-list"></div>
+                <p class="hint">Only kept in this browser. It's cleared when you log out or use Quick exit.</p>
+            </details>
+            <button type="button" class="link-button recently-viewed-clear" id="recently-viewed-clear">Clear<span class="sr-only"> recently viewed</span></button>
         </section>
     <?php endif; ?>
 
     <section class="results" id="listings" tabindex="-1" aria-label="Listings">
         <?= render_checklist($viewer, 'index' . substr($url([]), 2)) ?>
+        <?php if ($newCount > 0): ?>
+            <p class="new-since"><span class="new-dot" aria-hidden="true"></span>
+                <a href="<?= e($url(['new' => '1', 'page' => 1])) ?>"><?= $newCount ?> new listing<?= $newCount === 1 ? '' : 's' ?> since your last visit</a>
+                <span class="meta">(you were last here <?= e(nice_date($newSince)) ?>)</span></p>
+        <?php endif; ?>
         <?php if ($muted): ?>
             <p class="hint muted-note">Listings with your muted words or categories are hidden. <a href="account?section=muted">Change what you've muted</a></p>
         <?php endif; ?>
@@ -444,7 +466,7 @@ $facetList = function (string $param, string $current, string $anyLabel, string 
         <?php else: ?>
             <div class="grid">
                 <?php foreach ($listings as $l): ?>
-                    <?= listing_card($l) ?>
+                    <?= listing_card($l + ['is_new' => $newSince !== null && $l['created_at'] > $newSince && (int) $l['user_id'] !== (int) ($viewer['id'] ?? 0)]) ?>
                 <?php endforeach; ?>
             </div>
             <?php if ($pages > 1): ?>

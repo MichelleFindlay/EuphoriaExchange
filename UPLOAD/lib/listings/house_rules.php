@@ -248,3 +248,33 @@ function validate_listing(array $in): array
     ];
     return [$data, $errors];
 }
+
+/**
+ * Makes validated listing data safe to keep as a draft: only a title is required, so anything
+ * left out or not valid yet is stored as "not chosen" (it's all checked again on publishing).
+ */
+function draft_listing_data(array $data): array
+{
+    if (!isset(enabled_categories()[$data['category']]['subs'][$data['subcategory']])) {
+        $data['category'] = $data['subcategory'] = '';
+    }
+    if (!isset(LISTING_KINDS[$data['kind']])) {
+        $data['kind'] = 'sell';
+    }
+    if ($data['item_condition'] !== null && !isset(CONDITIONS[$data['item_condition']])) {
+        $data['item_condition'] = null;
+    }
+    if ($data['charity_id'] !== null && ($data['charity_percent'] === null || !find_charity((int) $data['charity_id']))) {
+        $data['charity_id'] = $data['charity_percent'] = null;
+    }
+    return $data;
+}
+
+/** The area and meet-up choices from a member's most recent listing (for starting a new one), or null. */
+function last_listing_choices(int $userId): ?array
+{
+    $stmt = db()->prepare("SELECT id, area, show_area, area_precision FROM listings
+        WHERE user_id = ? AND status <> 'removed' ORDER BY created_at DESC, id DESC LIMIT 1");
+    $stmt->execute([$userId]);
+    return $stmt->fetch() ?: null;
+}

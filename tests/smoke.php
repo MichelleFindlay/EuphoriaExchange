@@ -96,6 +96,8 @@ $listingId = $newListing($sellerId, ['charity_id' => $charityId, 'charity_percen
 $swapId = $newListing($sellerId, ['kind' => 'swap', 'price_pence' => null, 'swap_for' => 'Jeans', 'category' => 'shoes', 'subcategory' => 'boots-heels', 'size' => 'UK 7']);
 $freeId = $newListing($memberId, ['kind' => 'free', 'price_pence' => null, 'show_area' => 0, 'area' => '', 'area_shown' => '']);
 $pendingId = $newListing($sellerId, ['status' => 'pending', 'title' => 'Waiting for review']);
+$draftId = $newListing($memberId, ['status' => 'draft', 'title' => 'Half-finished draft', 'category' => '', 'subcategory' => '', 'item_condition' => null]);
+$soldId = $newListing($memberId, ['status' => 'done', 'title' => 'Already gone', 'sold_to' => $sellerId]);
 
 $db->prepare("INSERT INTO meetups (kind, name, location, description, starts_at, ends_at) VALUES ('event', ?, ?, ?, ?, ?)")
     ->execute(['Smoke swap', 'Community hall', 'Test event', gmdate('Y-m-d H:i:s', time() + 7 * 86400), gmdate('Y-m-d H:i:s', time() + 7 * 86400 + 7200)]);
@@ -227,6 +229,8 @@ $pages = array_merge($pages, [
     'demo?view=listing&id=1', 'demo?view=events', "meetups", "report?type=listing&id={$listingId}",
     "verify?token=" . str_repeat('a', 64), 'magic-link?token=bad', 'reset-password?token=bad',
     'help', 'easy-read', 'accessibility',
+    // Drafts (only their writer sees them), a sold listing, and "new since your last visit".
+    "listing-form?id={$draftId}", "listing?id={$draftId}", 'my-listings?filter=drafts', "listing?id={$soldId}", '?new=1',
     // Each Account page (see ACCOUNT_SECTIONS in lib/core/layout.php).
     'account?section=sizes', 'account?section=muted', 'account?section=notifications', 'account?section=password', 'account?section=security',
 ]);

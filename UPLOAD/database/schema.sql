@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS users (
     webauthn_handle VARCHAR(64) NULL,
     session_version INT UNSIGNED NOT NULL DEFAULT 0,
     listings_paused_at DATETIME NULL,
+    browse_seen_at DATETIME NULL,
     away_message  VARCHAR(200) NOT NULL DEFAULT '',
     muted_words   VARCHAR(2000) NOT NULL DEFAULT '',
     muted_categories VARCHAR(2000) NOT NULL DEFAULT '',
@@ -140,7 +141,7 @@ CREATE TABLE IF NOT EXISTS listings (
     charity_id     INT UNSIGNED NULL,
     charity_percent TINYINT UNSIGNED NULL,
     charity_name  VARCHAR(120) NOT NULL DEFAULT '',
-    status         ENUM('active','done','pending','rejected','stale','removed') NOT NULL DEFAULT 'active',
+    status         ENUM('active','done','pending','rejected','stale','removed','draft') NOT NULL DEFAULT 'active',
     reserved       TINYINT(1)   NOT NULL DEFAULT 0,
     chat_posted    TINYINT(1)   NOT NULL DEFAULT 0,
     review_note    VARCHAR(500) NOT NULL DEFAULT '',
@@ -149,6 +150,7 @@ CREATE TABLE IF NOT EXISTS listings (
     availability_confirmed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     availability_reminder_at DATETIME NULL,
     view_count     INT UNSIGNED NOT NULL DEFAULT 0,
+    sold_to        INT UNSIGNED NULL,
     KEY listings_browse (status, category, subcategory, created_at),
     KEY listings_recent (status, created_at),
     KEY listings_photo (photo),
@@ -158,7 +160,8 @@ CREATE TABLE IF NOT EXISTS listings (
     KEY listings_availability_confirmed (status, availability_confirmed_at),
     KEY listings_availability_reminder (status, availability_reminder_at),
     CONSTRAINT listings_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
-    CONSTRAINT listings_charity_fk FOREIGN KEY (charity_id) REFERENCES charities (id) ON DELETE SET NULL
+    CONSTRAINT listings_charity_fk FOREIGN KEY (charity_id) REFERENCES charities (id) ON DELETE SET NULL,
+    CONSTRAINT listings_sold_to_fk FOREIGN KEY (sold_to) REFERENCES users (id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Bundles: a seller groups several of their own listings ("all 5 for £20", "take the lot").

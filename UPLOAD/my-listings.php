@@ -8,9 +8,10 @@ $stmt = db()->prepare(
     "SELECT l.*,
         (SELECT COUNT(*) FROM messages m WHERE m.listing_id = l.id AND m.recipient_id = l.user_id AND m.read_at IS NULL) AS unread,
         (SELECT d.amount_pence FROM charity_donations d WHERE d.listing_id = l.id LIMIT 1) AS donation_amount_pence,
-        (SELECT COUNT(*) FROM saved_listings s WHERE s.listing_id = l.id) AS favourite_total
+        (SELECT COUNT(*) FROM saved_listings s WHERE s.listing_id = l.id) AS favourite_total,
+        (SELECT b.display_name FROM users b WHERE b.id = l.sold_to) AS sold_to_name
      FROM listings l WHERE l.user_id = ? AND l.status <> 'removed'
-     ORDER BY FIELD(l.status, 'stale', 'rejected', 'pending', 'active', 'done'), l.created_at DESC"
+     ORDER BY FIELD(l.status, 'draft', 'stale', 'rejected', 'pending', 'active', 'done'), l.created_at DESC"
 );
 $stmt->execute([$user['id']]);
 $listings = $stmt->fetchAll();
@@ -21,12 +22,15 @@ $counts = [
     'reserved' => 0,
     'sold' => 0,
     'attention' => 0,
+    'drafts' => 0,
 ];
 foreach ($listings as $listing) {
     if ($listing['status'] === 'active') {
         $counts[(int) $listing['reserved'] ? 'reserved' : 'available']++;
     } elseif ($listing['status'] === 'done') {
         $counts['sold']++;
+    } elseif ($listing['status'] === 'draft') {
+        $counts['drafts']++;
     } else {
         $counts['attention']++;
     }
@@ -39,7 +43,11 @@ $filters = [
     'reserved' => ['label' => 'Reserved', 'matches' => static fn (array $listing): bool => $listing['status'] === 'active' && (int) $listing['reserved'] === 1],
     'sold' => ['label' => 'Sold', 'matches' => static fn (array $listing): bool => $listing['status'] === 'done'],
     'attention' => ['label' => 'Needs attention', 'matches' => static fn (array $listing): bool => in_array($listing['status'], ['stale', 'rejected', 'pending'], true)],
+    'drafts' => ['label' => 'Drafts', 'matches' => static fn (array $listing): bool => $listing['status'] === 'draft'],
 ];
+if (!$counts['drafts']) {
+    unset($filters['drafts']); // the tab only appears once there's a draft
+}
 if (!isset($filters[$filter])) {
     $filter = 'all';
 }
@@ -52,6 +60,7 @@ $filterCounts = [
     'reserved' => $counts['reserved'],
     'sold' => $counts['sold'],
     'attention' => $counts['attention'],
+    'drafts' => $counts['drafts'],
 ];
 
 render_header('My Listings');
@@ -149,6 +158,21 @@ render_header('My Listings');
         <p><a href="my-listings">View all your listings</a></p>
     </div>
 <?php else: ?>
+    <?php // The tick boxes on each card belong to this form (form="bulk-form"), so the cards can keep their own forms. ?>
+    <form method="post" action="listing-action" id="bulk-form" class="bulk-bar" aria-labelledby="bulk-heading">
+        <?= csrf_field() ?>
+        <input type="hidden" name="filter" value="<?= e($filter) ?>">
+        <h2 id="bulk-heading" class="sr-only">Change several listings</h2>
+        <label class="check bulk-select-all" hidden><input type="checkbox" id="bulk-select-all"> Select all</label>
+        <p class="bulk-count" id="bulk-count" aria-live="polite">Tick listings below to change several at once.</p>
+        <div class="bulk-buttons">
+            <button type="submit" class="button small ghost" name="action" value="bulk_done">Mark sold</button>
+            <button type="submit" class="button small ghost" name="action" value="bulk_renew"
+                    title="Confirms they're still available, and brings back any hidden until you confirmed">Renew</button>
+            <button type="submit" class="button small danger" name="action" value="bulk_delete"
+                    data-confirm="Remove the selected listings from the site? Existing conversations and messages will be kept.">Delete</button>
+        </div>
+    </form>
     <div class="grid my-listings-grid">
         <?php foreach ($visibleListings as $listing):
             $photo = photo_thumb_url($listing['photo']);
@@ -161,7 +185,11 @@ render_header('My Listings');
             }
         ?>
             <article class="card my-listing-card">
-                <a class="my-listing-link" href="listing?id=<?= (int) $listing['id'] ?>">
+                <label class="my-listing-select">
+                    <input type="checkbox" name="ids[]" value="<?= (int) $listing['id'] ?>" form="bulk-form" data-bulk-item>
+                    <span class="sr-only">Select <?= e($listing['title']) ?></span>
+                </label>
+                <a class="my-listing-link" href="<?= $listing['status'] === 'draft' ? 'listing-form?id=' : 'listing?id=' ?><?= (int) $listing['id'] ?>">
                     <div class="card-photo<?= $photo ? '' : ' no-photo' ?>">
                         <?php if ($photo): ?>
                             <img src="<?= e($photo) ?>" alt="" loading="lazy">
@@ -173,6 +201,9 @@ render_header('My Listings');
                     </div>
                     <div class="card-body">
                         <h3><?= e($listing['title']) ?></h3>
+                        <?php if ($listing['status'] === 'done' && $listing['sold_to_name'] !== null): ?>
+                            <p class="meta">Sold to <?= e($listing['sold_to_name']) ?></p>
+                        <?php endif; ?>
                         <p class="price"><?= listing_price_label($listing) ?></p>
                         <p class="meta"><?= e(subcategory_name($listing['category'], $listing['subcategory'])) ?> · <?= e(nice_date($listing['created_at'])) ?></p>
                         <?php $views = (int) ($listing['view_count'] ?? 0); $favs = (int) $listing['favourite_total']; ?>
@@ -211,7 +242,7 @@ render_header('My Listings');
                             <button class="button small" name="action" value="confirm_available">Confirm available</button>
                         </form>
                     <?php endif; ?>
-                    <a class="button small ghost" href="listing-form?id=<?= (int) $listing['id'] ?>">Edit</a>
+                    <a class="button small<?= $listing['status'] === 'draft' ? '' : ' ghost' ?>" href="listing-form?id=<?= (int) $listing['id'] ?>"><?= $listing['status'] === 'draft' ? 'Finish' : 'Edit' ?></a>
                     <a class="button small ghost" href="listing-form?copy=<?= (int) $listing['id'] ?>" aria-label="List another like <?= e($listing['title']) ?>">Copy</a>
                 </div>
             </article>

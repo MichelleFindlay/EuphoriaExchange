@@ -67,6 +67,7 @@ if ($user && !$isOwner && ($_GET['show'] ?? '') !== '1' && listing_is_muted($l, 
 $bundles = $l['status'] === 'active' ? listing_bundles((int) $l['id'], $user) : [];
 record_listing_view($l, $viewer); // a total for the seller's stats; not who looked
 $similar = $l['status'] === 'active' ? similar_listings($l, $viewer) : [];
+$soldPartners = $isOwner && $l['status'] === 'active' ? listing_conversation_partners((int) $l['id'], (int) $l['owner_id']) : [];
 favourite_counts(array_column($similar, 'id'));
 
 render_header($l['title']);
@@ -77,6 +78,9 @@ render_header($l['title']);
     <a href="./?cat=<?= e(urlencode($l['category'])) ?>&amp;sub=<?= e(urlencode($l['subcategory'])) ?>"><?= e(subcategory_name($l['category'], $l['subcategory'])) ?></a>
 </p>
 
+<?php $backToResults = browse_return_url((string) ($_SERVER['HTTP_REFERER'] ?? '')); ?>
+<?php /* app.js also shows this after hopping between listings ("More like this"), and puts the page back where it was. */ ?>
+<p class="back-to-results"<?= $backToResults === '' ? ' hidden' : '' ?>><a href="<?= e($backToResults !== '' ? $backToResults : './') ?>" id="back-to-results">&larr; Back to results</a></p>
 <article class="listing"<?= $l['status'] === 'active' && !$isOwner ? ' data-recently-viewed="' . (int) $l['id'] . '"' : '' ?>>
     <div class="gallery">
         <div class="listing-photo<?= $photos ? '' : ' no-photo' ?>">
@@ -127,6 +131,13 @@ render_header($l['title']);
         <span class="kind kind-<?= e($l['kind']) ?>"><?= e(LISTING_KINDS[$l['kind']]) ?></span>
         <h1><?= e($l['title']) ?></h1>
         <p class="price big"><?= listing_price_label($l) ?></p>
+        <?php if ($l['status'] === 'active'): // Shown by app.js: the phone's share sheet, or copy the link. ?>
+            <p class="share-row" hidden>
+                <button type="button" class="button small ghost share-button" data-share-url="<?= e(site_url('listing?id=' . (int) $l['id'])) ?>"
+                        data-share-title="<?= e($l['title']) ?>"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></svg>Share</button>
+                <span class="share-status" role="status"></span>
+            </p>
+        <?php endif; ?>
 
         <?php if ($donation = listing_donation($l)): $charity = $donation['charity']; ?>
             <div class="donation">
@@ -220,7 +231,7 @@ render_header($l['title']);
                         <?php else: ?>
                             <button class="button ghost" name="action" value="reserve">Mark as reserved</button>
                         <?php endif; ?>
-                        <button class="button" name="action" value="done">Mark as sold</button>
+                        <?php if (!$soldPartners): ?><button class="button" name="action" value="done">Mark as sold</button><?php endif; ?>
                     <?php elseif ($l['status'] === 'done'): ?>
                         <button class="button ghost" name="action" value="reopen">Relist</button>
                     <?php endif; ?>
@@ -231,6 +242,25 @@ render_header($l['title']);
                     <button class="button danger" name="action" value="delete">Remove listing</button>
                 </form>
             </div>
+            <?php if ($soldPartners): // Who did it go to? Opens in place, and works without JavaScript. ?>
+                <details class="sold-picker">
+                    <summary class="button">Mark as sold&hellip;</summary>
+                    <form method="post" action="listing-action">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="id" value="<?= (int) $l['id'] ?>">
+                        <label for="sold_to">Who did it go to?</label>
+                        <select id="sold_to" name="sold_to">
+                            <?php foreach ($soldPartners as $partner): ?>
+                                <option value="<?= $partner['id'] ?>"><?= e($partner['display_name']) ?></option>
+                            <?php endforeach; ?>
+                            <option value="0">Someone else, not through the site</option>
+                        </select>
+                        <label class="check"><input type="checkbox" name="tell_others" value="1" checked> Send the others who asked a short “Sorry, it's gone” message</label>
+                        <p class="hint">The person you pick is told, with a link to your conversation, where you can both confirm the meet-up and say it went well.</p>
+                        <button class="button" name="action" value="done">Mark as sold</button>
+                    </form>
+                </details>
+            <?php endif; ?>
         <?php elseif ($user && $l['status'] === 'active' && !$l['reserved']): ?>
             <form class="contact" method="post" action="messages?listing=<?= (int) $l['id'] ?>&amp;with=<?= (int) $l['owner_id'] ?>">
                 <?= csrf_field() ?>

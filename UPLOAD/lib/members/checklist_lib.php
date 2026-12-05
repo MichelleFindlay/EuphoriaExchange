@@ -37,7 +37,7 @@ function checklist_steps(?array $user): array
     $uid = (int) $user['id'];
     $stmt = db()->prepare(
         "SELECT (SELECT COUNT(*) FROM push_subscriptions WHERE user_id = ?) AS push,
-                (SELECT COUNT(*) FROM listings WHERE user_id = ? AND status <> 'removed') AS listing_count"
+                (SELECT COUNT(*) FROM listings WHERE user_id = ? AND status NOT IN ('removed', 'draft')) AS listing_count"
     );
     $stmt->execute([$uid, $uid]);
     $counts = $stmt->fetch();
@@ -55,6 +55,16 @@ function checklist_steps(?array $user): array
 }
 
 /** The checklist panel. Already escaped; '' when there's nothing to show. */
+/** Sections that can be folded away; which are folded is remembered on the device (a cookie, set by app.js). */
+const COLLAPSIBLE_SECTIONS = ['checklist', 'recent'];
+
+/** True when this device has folded that section away. */
+function section_collapsed(string $key): bool
+{
+    $folded = is_string($_COOKIE['collapsed'] ?? null) ? explode(',', $_COOKIE['collapsed']) : [];
+    return in_array($key, COLLAPSIBLE_SECTIONS, true) && in_array($key, $folded, true);
+}
+
 function render_checklist(?array $user, string $return): string
 {
     $steps = checklist_steps($user);
@@ -62,9 +72,10 @@ function render_checklist(?array $user, string $return): string
         return '';
     }
     $done = count(array_filter($steps, static fn (array $s): bool => $s['done']));
-    $html = '<section class="checklist" aria-labelledby="checklist-title">'
-        . '<div class="checklist-head"><h2 id="checklist-title">Getting started</h2>'
-        . '<span class="meta">' . $done . ' of ' . count($steps) . ' done</span></div><ul>';
+    // A <details>, so it can be folded away (it works without JavaScript; app.js remembers the choice).
+    $html = '<details class="checklist collapsible" data-collapsible="checklist"' . (section_collapsed('checklist') ? '' : ' open') . '>'
+        . '<summary class="checklist-head"><h2 id="checklist-title">Getting started</h2>'
+        . '<span class="meta">' . $done . ' of ' . count($steps) . ' done</span></summary><ul>';
     foreach ($steps as $step) {
         $html .= '<li class="' . ($step['done'] ? 'is-done' : '') . '">'
             . '<span class="checklist-mark" aria-hidden="true">' . ($step['done'] ? '&#10003;' : '') . '</span>'
@@ -75,5 +86,5 @@ function render_checklist(?array $user, string $return): string
     }
     return $html . '</ul><form method="post" action="checklist-action" class="inline">' . csrf_field()
         . '<input type="hidden" name="return" value="' . e($return) . '">'
-        . '<button type="submit" class="link-button" name="action" value="dismiss">Hide this</button></form></section>';
+        . '<button type="submit" class="link-button" name="action" value="dismiss">Hide this</button></form></details>';
 }

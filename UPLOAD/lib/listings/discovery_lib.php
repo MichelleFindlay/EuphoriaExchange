@@ -228,3 +228,124 @@ function notify_price_drop(int $listingId, int $ownerId, string $title, int $old
     }
     return $told;
 }
+
+/**
+ * The members who've talked to the seller about a listing (newest conversation first), for
+ * "who did it go to?" when marking it sold. Each is ['id', 'display_name'].
+ */
+function listing_conversation_partners(int $listingId, int $ownerId): array
+{
+    $stmt = db()->prepare(
+        'SELECT u.id, u.display_name, MAX(m.id) AS last_id FROM messages m
+         JOIN users u ON u.id = IF(m.sender_id = ?, m.recipient_id, m.sender_id)
+         WHERE m.listing_id = ? AND (m.sender_id = ? OR m.recipient_id = ?) AND u.id <> ?
+         GROUP BY u.id, u.display_name ORDER BY last_id DESC LIMIT 50'
+    );
+    $stmt->execute([$ownerId, $listingId, $ownerId, $ownerId, $ownerId]);
+    return array_map(static fn (array $r): array => ['id' => (int) $r['id'], 'display_name' => (string) $r['display_name']], $stmt->fetchAll());
+}
+
+/**
+ * After a listing is marked sold: tells the buyer (if one was picked) with a link to their
+ * conversation, where a meet-up both of them confirm can be marked as having gone well, and,
+ * if asked, sends everyone else who asked about it a short "sorry, it's gone" message from the
+ * seller. Members blocked either way, and suspended members, are skipped. Returns how many
+ * others were told.
+ */
+function announce_listing_sold(array $listing, array $seller, ?int $buyerId, bool $tellOthers): int
+{
+    $listingId = (int) $listing['id'];
+    $sellerId = (int) $seller['id'];
+    $title = (string) $listing['title'];
+    if ($buyerId) {
+        try {
+            create_notification($buyerId, 'listing_sold', 'Marked as sold to you',
+                $seller['display_name'] . ' marked “' . $title . '” as sold to you. If you met up, you can confirm it and say it went well in your conversation.',
+                'messages?listing=' . $listingId . '&with=' . $sellerId);
+        } catch (Throwable $ex) {
+            error_log('Euphoria Exchange: could not tell a buyer about a sale: ' . $ex->getMessage());
+        }
+    }
+    if (!$tellOthers) {
+        return 0;
+    }
+    $told = 0;
+    foreach (listing_conversation_partners($listingId, $sellerId) as $partner) {
+        if ($partner['id'] === $buyerId || member_blocked_between($sellerId, $partner['id'])) {
+            continue;
+        }
+        $stmt = db()->prepare("SELECT 1 FROM users WHERE id = ? AND is_banned = 0 AND approval = 'approved'");
+        $stmt->execute([$partner['id']]);
+        if (!$stmt->fetchColumn()) {
+            continue;
+        }
+        try {
+            send_message($listingId, $sellerId, $partner['id'],
+                'Sorry, “' . $title . '” has gone now. Thanks for asking about it. (Sent automatically when it was marked as sold.)');
+            create_notification($partner['id'], 'new_message', 'New message', 'You have a new private message. Sign in to read it.',
+                'messages?listing=' . $listingId . '&with=' . $sellerId);
+            $told++;
+        } catch (Throwable $ex) {
+            error_log('Euphoria Exchange: could not send a "sorry, it\'s gone" message: ' . $ex->getMessage());
+        }
+    }
+    return $told;
+}
+
+/**
+ * "Back to results": the Browse page (with its filters and page number) a listing was opened
+ * from, worked out from the Referer header, or '' when it came from somewhere else. Only ever
+ * a link to this site's own Browse page, with the query string rebuilt from parsed values.
+ */
+function browse_return_url(string $referer): string
+{
+    $parts = $referer !== '' ? parse_url($referer) : false;
+    if (!$parts || empty($parts['host'])) {
+        return '';
+    }
+    $host = strtolower((string) ($_SERVER['HTTP_HOST'] ?? ''));
+    $from = strtolower($parts['host']);
+    if ($from !== $host && $from . ':' . ($parts['port'] ?? '') !== $host) {
+        return '';
+    }
+    $here = rtrim(str_replace('\\', '/', dirname((string) ($_SERVER['SCRIPT_NAME'] ?? '/'))), '/') . '/';
+    $path = (string) ($parts['path'] ?? '/');
+    if (!in_array($path, [$here, $here . 'index', $here . 'index.php'], true)) {
+        return '';
+    }
+    parse_str((string) ($parts['query'] ?? ''), $query);
+    return './' . ($query ? '?' . http_build_query($query) : '');
+}
+
+/** A Browse visit ends after this long without opening Browse; the next one counts "new" from then. */
+const BROWSE_VISIT_GAP_SECONDS = 2 * 3600;
+
+/**
+ * When this member's previous visit to Browse was (UTC, as stored), for "new since your last
+ * visit", or null (guests, the demo, and a member's first visit). It stays the same for the whole
+ * visit, so the "New" tags don't vanish while someone is still looking around.
+ */
+function browse_new_since(?array $viewer): ?string
+{
+    if (!$viewer || !is_approved($viewer) || (function_exists('demo_active') && demo_active()) || session_status() !== PHP_SESSION_ACTIVE) {
+        return null;
+    }
+    $now = time();
+    $last = (int) ($_SESSION['browse_last'] ?? 0);
+    if ($now - $last > BROWSE_VISIT_GAP_SECONDS) {
+        $stmt = db()->prepare('SELECT browse_seen_at FROM users WHERE id = ?');
+        $stmt->execute([(int) $viewer['id']]);
+        $seen = $stmt->fetchColumn();
+        $_SESSION['browse_since'] = is_string($seen) && $seen !== '' ? $seen : null;
+    }
+    if ($now - $last > 300) { // note this visit, at most every five minutes
+        try {
+            db()->prepare('UPDATE users SET browse_seen_at = UTC_TIMESTAMP() WHERE id = ?')->execute([(int) $viewer['id']]);
+        } catch (PDOException $ex) {
+            error_log('Euphoria Exchange: could not note a Browse visit: ' . $ex->getMessage());
+        }
+        $_SESSION['browse_last'] = $now;
+    }
+    $since = $_SESSION['browse_since'] ?? null;
+    return is_string($since) ? $since : null;
+}

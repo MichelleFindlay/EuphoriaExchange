@@ -89,7 +89,9 @@ function device_session_check(array $user): bool
     }
     $token = $_SESSION['device_token'] ?? null;
     if (!is_string($token) || $token === '') {
-        device_session_start((int) $user['id']);
+        if (!defined('EE_SESSION_READ_ONLY')) { // a read-only session couldn't keep the new token
+            device_session_start((int) $user['id']);
+        }
         return true;
     }
     try {
@@ -104,7 +106,7 @@ function device_session_check(array $user): bool
         unset($_SESSION['device_token']);
         return false;
     }
-    if (strtotime($row['last_seen_at'] . ' UTC') < time() - DEVICE_TOUCH_SECONDS) {
+    if (!defined('EE_SESSION_READ_ONLY') && strtotime($row['last_seen_at'] . ' UTC') < time() - DEVICE_TOUCH_SECONDS) {
         db()->prepare('UPDATE user_sessions SET last_seen_at = UTC_TIMESTAMP() WHERE id = ?')->execute([(int) $row['id']]);
     }
     return true;

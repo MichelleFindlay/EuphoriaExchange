@@ -40,7 +40,7 @@ function db(): PDO
 }
 
 /** Bump this whenever schema.sql changes, so existing sites upgrade themselves. */
-const SCHEMA_VERSION = 37;
+const SCHEMA_VERSION = 38;
 
 /**
  * Creates the tables from schema.sql the first time the site runs, and
@@ -123,7 +123,7 @@ function run_schema_upgrade(PDO $pdo): void
             ADD COLUMN review_note VARCHAR(500) NOT NULL DEFAULT '' AFTER status");
     }
     $pdo->exec("ALTER TABLE listings
-        MODIFY COLUMN status ENUM('active','done','pending','rejected','stale','removed') NOT NULL DEFAULT 'active'");
+        MODIFY COLUMN status ENUM('active','done','pending','rejected','stale','removed','draft') NOT NULL DEFAULT 'active'");
 
     // Optional category-specific listing details.
     if ($pdo->query("SHOW COLUMNS FROM listings LIKE 'details'")->fetchColumn() === false) {
@@ -402,6 +402,17 @@ function run_schema_upgrade(PDO $pdo): void
     // Upgrade: view counts sellers see on My Listings (a total only, not who looked).
     if ($pdo->query("SHOW COLUMNS FROM listings LIKE 'view_count'")->fetchColumn() === false) {
         $pdo->exec('ALTER TABLE listings ADD COLUMN view_count INT UNSIGNED NOT NULL DEFAULT 0 AFTER availability_reminder_at');
+    }
+
+    // Upgrade: who a listing was sold to (picked from its conversations when marking it sold).
+    if ($pdo->query("SHOW COLUMNS FROM listings LIKE 'sold_to'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE listings ADD COLUMN sold_to INT UNSIGNED NULL AFTER view_count,
+            ADD CONSTRAINT listings_sold_to_fk FOREIGN KEY (sold_to) REFERENCES users (id) ON DELETE SET NULL');
+    }
+
+    // Upgrade: when a member last looked at Browse, for "new since your last visit".
+    if ($pdo->query("SHOW COLUMNS FROM users LIKE 'browse_seen_at'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE users ADD COLUMN browse_seen_at DATETIME NULL AFTER listings_paused_at');
     }
 
     // Upgrade: a full-text index for search. If the database can't make one, search keeps

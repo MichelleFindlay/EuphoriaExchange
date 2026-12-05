@@ -255,7 +255,9 @@ if ($listingId && $withId) {
             <?php else: ?>
                 <button class="button ghost" name="action" value="reserve">Mark as reserved</button>
             <?php endif; ?>
-            <button class="button" name="action" value="done">Mark as sold</button>
+            <input type="hidden" name="sold_to" value="<?= (int) $withId ?>">
+            <button class="button" name="action" value="done">Mark as sold to <?= e($other['display_name']) ?></button>
+            <label class="check thread-tell-others"><input type="checkbox" name="tell_others" value="1" checked> If I mark it sold, send the others who asked a short “Sorry, it's gone” message</label>
         </form>
     <?php endif; ?>
 

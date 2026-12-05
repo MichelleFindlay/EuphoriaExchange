@@ -1851,3 +1851,104 @@ html.a11y-contrast .help-inline, html.a11y-contrast.a11y-helptext .help-tip-bubb
 .my-listing-stats { display: flex; gap: 12px; flex-wrap: wrap; margin: 4px 0 0; font-size: .85rem; color: var(--muted); }
 .my-listing-stats span { display: inline-flex; align-items: center; gap: 4px; }
 .my-listing-stats svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Dragging photos into order on the listing form. */
+.photo-drag {
+    display: flex; align-items: center; justify-content: center; gap: 4px; margin: 0 0 6px; padding: 6px;
+    border-radius: 6px; background: var(--surface); color: var(--muted); font-size: .8rem; font-weight: 600;
+    cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none;
+}
+.photo-drag:hover { color: var(--accent); }
+.photo-manager img, .new-photo-alts .photo-tile img { cursor: grab; }
+.photo-tile.is-dragging { opacity: .6; outline: 2px dashed var(--accent); outline-offset: 2px; }
+.is-sorting, .is-sorting * { cursor: grabbing !important; }
+html.a11y-targets .photo-drag { min-height: 44px; }
+@media (forced-colors: active) { .photo-drag { border: 1px solid CanvasText; } .photo-tile.is-dragging { outline-color: Highlight; } }
+
+/* Share a listing. */
+.share-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 4px 0 12px; }
+.share-row .button { margin: 0; display: inline-flex; align-items: center; gap: 6px; }
+.share-button svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.share-status { font-size: .9rem; color: var(--success-text); font-weight: 600; }
+
+/* My Listings: tick several listings and change them together. */
+.bulk-bar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 14px; padding: 10px 14px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+}
+.bulk-bar.has-selection {
+    position: sticky; top: calc(env(safe-area-inset-top, 0px) + 8px); z-index: 5;
+    border-color: var(--accent); box-shadow: var(--shadow);
+}
+.bulk-bar .bulk-select-all { margin: 0; font-weight: 600; }
+.bulk-bar .bulk-count { margin: 0; flex: 1 1 12rem; font-size: .9rem; color: var(--muted); }
+.bulk-bar.has-selection .bulk-count { color: var(--text); font-weight: 600; }
+.bulk-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.bulk-bar .bulk-buttons .button { margin: 0; }
+.bulk-buttons .button[disabled] { opacity: .45; cursor: default; }
+.my-listing-card { position: relative; }
+.my-listing-select {
+    position: absolute; top: 8px; left: 8px; z-index: 2; display: flex; align-items: center; justify-content: center;
+    width: 2.25rem; height: 2.25rem; margin: 0; border-radius: 8px; background: var(--surface); box-shadow: var(--shadow); cursor: pointer;
+}
+.my-listing-select input { width: 1.25rem; height: 1.25rem; margin: 0; padding: 0; accent-color: var(--accent); cursor: pointer; }
+.my-listing-card.is-selected { outline: 3px solid var(--accent); outline-offset: -1px; }
+html.a11y-targets .my-listing-select { width: 44px; height: 44px; }
+@media (forced-colors: active) { .bulk-bar.has-selection, .my-listing-card.is-selected { outline: 2px solid Highlight; } }
+.my-listing-card .card-photo .kind { top: auto; bottom: 8px; } /* the tick box has the top corner */
+
+/* Folding sections (Getting started, Recently viewed): the heading is the toggle, with a chevron. */
+details.collapsible > summary { cursor: pointer; list-style: none; }
+details.collapsible > summary::-webkit-details-marker { display: none; }
+details.collapsible > summary h2 { display: inline-flex; align-items: center; gap: 8px; }
+details.collapsible > summary h2::before {
+    content: ""; width: .5em; height: .5em; flex: none; margin: 0 .15em;
+    border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
+    transform: rotate(45deg) translateY(-.15em); transition: transform .15s;
+}
+details.collapsible:not([open]) > summary h2::before { transform: rotate(-45deg); }
+details.collapsible > summary:hover h2 { color: var(--accent); }
+details.collapsible > summary:focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; border-radius: 4px; }
+html.a11y-motion details.collapsible > summary h2::before { transition: none; }
+details.checklist:not([open]) { padding-block: 10px; }
+.recently-viewed { position: relative; }
+.recently-viewed details:not([open]) > summary { margin-bottom: 0; }
+.recently-viewed details:not([open]) { padding-bottom: 6px; }
+.recently-viewed > .recently-viewed-clear { position: absolute; top: .2rem; right: 0; font-size: .9rem; font-weight: 600; color: var(--accent); }
+.recently-viewed > details > summary { padding-right: 4rem; } /* room for Clear */
+
+/* Back to results (listing pages). */
+.back-to-results { margin: 0 0 10px; }
+.back-to-results a { font-weight: 600; color: var(--accent); text-decoration: none; }
+.back-to-results a:hover { text-decoration: underline; }
+
+/* New since your last visit (Browse). */
+.new-since { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin: 0 0 14px; }
+.new-since a { font-weight: 700; color: var(--accent); }
+.new-dot { width: .6rem; height: .6rem; border-radius: 50%; background: var(--accent); flex: none; }
+.card-flag-new { background: var(--accent); color: var(--accent-text, #fff); }
+@media (forced-colors: active) { .new-dot { background: Highlight; } .card-flag-new { border: 1px solid CanvasText; } }
+
+/* Drafts on My Listings. */
+.my-listing-status.status-draft { color: var(--blue-text); border-style: dashed; }
+
+/* Mark as sold: who did it go to? */
+.sold-picker { margin: 10px 0 0; }
+.sold-picker > summary { display: inline-flex; list-style: none; cursor: pointer; }
+.sold-picker > summary::-webkit-details-marker { display: none; }
+.sold-picker[open] > summary { margin-bottom: 10px; }
+.sold-picker form { padding: 12px 14px; background: var(--surface-2); border-radius: var(--radius); max-width: 32rem; }
+.sold-picker label[for] { display: block; font-weight: 600; margin: 0 0 4px; }
+.sold-picker form .button[type=submit], .sold-picker form button.button { margin-top: 8px; }
+.thread-tell-others { flex-basis: 100%; margin: 4px 0 0; font-size: .9rem; }
+
+/* Offline: the "You're offline" page, and the note on a saved conversation. */
+.offline-page { max-width: 36rem; margin: 0 auto; padding: 48px 16px; }
+.offline-list { padding-left: 1.2em; }
+.offline-list li { margin: 6px 0; }
+.offline-banner {
+    margin: 0; padding: 10px 16px; padding-top: calc(10px + env(safe-area-inset-top, 0px));
+    background: var(--blue-soft); color: var(--text); font-weight: 600; text-align: center;
+    border-bottom: 1px solid var(--border);
+}
+@media (forced-colors: active) { .offline-banner { border-bottom: 2px solid CanvasText; } }

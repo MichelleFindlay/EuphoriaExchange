@@ -123,7 +123,7 @@ function current_user(): ?array
     }
     if ($user === null) {
         unset($_SESSION['user_id'], $_SESSION['session_version'], $_SESSION['device_token']);
-    } elseif (!empty($user['show_last_seen'])) {
+    } elseif (!empty($user['show_last_seen']) && !defined('EE_SESSION_READ_ONLY')) { // background checks aren't being seen
         db()->prepare(
             'UPDATE users SET last_seen_at = UTC_TIMESTAMP()
              WHERE id = ? AND (last_seen_at IS NULL OR last_seen_at < UTC_TIMESTAMP() - INTERVAL 5 MINUTE)'
@@ -422,6 +422,7 @@ const LISTING_STATUSES = [
     'rejected' => 'Not approved',
     'stale'    => 'Needs confirmation',
     'removed'  => 'Removed',
+    'draft'    => 'Draft',
 ];
 
 function admin_count(): int
@@ -995,6 +996,9 @@ function listing_photo_alt(array $photo, int $index, int $count, string $title):
     $alt = trim((string) ($photo['alt_text'] ?? ''));
     return $alt !== '' ? $alt : 'Photo ' . ($index + 1) . ' of ' . $count . ': ' . $title;
 }
+
+/** Most listings one tick-box action on My Listings changes at once. */
+const BULK_LISTING_LIMIT = 200;
 
 /** Hides a listing while retaining its message history. */
 function delete_listing(int $listingId): void

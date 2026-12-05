@@ -50,10 +50,16 @@ if ($existing) {
     $v['charity_choice'] = $copyFrom['kind'] !== 'sell' ? '' : ($copyPct === 0 ? '0' : (in_array($copyPct, DONATION_PRESETS, true) ? (string) $copyPct : 'other'));
     $v['charity_other'] = $copyPct && !in_array($copyPct, DONATION_PRESETS, true) ? (string) $copyPct : '';
 } else {
+    // A new listing starts with the area choices from the member's last one, so a clear-out of
+    // ten things doesn't mean typing the same area ten times.
+    $lastListing = last_listing_choices((int) $user['id']);
     $v = [
         'category' => input($_GET, 'cat', 100),
         'title' => '', 'description' => '', 'kind' => 'sell', 'price' => '', 'swap_for' => '',
-        'item_condition' => '', 'washed' => 0, 'size' => '', 'area' => $user['area'], 'show_area' => 0, 'area_precision' => 'town',
+        'item_condition' => '', 'washed' => 0, 'size' => '',
+        'area' => $lastListing && $lastListing['show_area'] ? $lastListing['area'] : $user['area'],
+        'show_area' => $lastListing ? (int) $lastListing['show_area'] : 0,
+        'area_precision' => $lastListing['area_precision'] ?? 'town',
         'details' => [], 'charity_id' => null, 'charity_percent' => null,
     ];
 }
@@ -62,13 +68,26 @@ if ($existing) {
 $currentMeetups = current_meetups();
 if ($existing || $copyFrom) {
     $chosenMeetups = array_map('intval', array_column(listing_meetups((int) ($existing ?? $copyFrom)['id']), 'id'));
+} elseif (isset($_GET['meetup'])) {
+    $chosenMeetups = [(int) $_GET['meetup']];
 } else {
-    $chosenMeetups = isset($_GET['meetup']) ? [(int) $_GET['meetup']] : [];
+    // ...and the same events and places, where they're still coming up.
+    $currentIds = array_map('intval', array_column($currentMeetups, 'id'));
+    $chosenMeetups = $lastListing
+        ? array_values(array_intersect(array_map('intval', array_column(listing_meetups((int) $lastListing['id']), 'id')), $currentIds))
+        : [];
 }
 
 if (is_post()) {
     verify_csrf();
     [$data, $errors] = validate_listing($_POST);
+    // "Save as draft": kept on the server for only its writer to see, so it can be finished later
+    // (on another device too). Only a title is needed; everything is checked when it's published.
+    $asDraft = ($_POST['save_as'] ?? '') === 'draft' && (!$existing || $existing['status'] === 'draft');
+    if ($asDraft) {
+        $errors = array_intersect_key($errors, ['title' => true]);
+        $data = draft_listing_data($data);
+    }
     $detailValues = $data['details'];
     $data['details'] = json_encode($detailValues, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
     $preservePledge = $existing && $data['kind'] === 'sell'
@@ -107,7 +126,7 @@ if (is_post()) {
         $errors['photo'] = "You can have up to {$maxPhotos} photos on a listing"
             . ($kept ? ' (you\'re keeping ' . count($kept) . ').' : '.');
     }
-    if (!isset($errors['rules']) && ($banned = find_banned_terms(implode(' ', [...array_column($kept, 'alt_text'), ...$newAlts])))) {
+    if (!$asDraft && !isset($errors['rules']) && ($banned = find_banned_terms(implode(' ', [...array_column($kept, 'alt_text'), ...$newAlts])))) {
         $errors['rules'] = 'Photo descriptions can\'t mention hormones, prescription medication, needles or sharps (flagged: '
             . implode(', ', $banned) . '). If this was a false alarm, try rewording it.';
     }
@@ -155,7 +174,10 @@ if (is_post()) {
         if ($existing) {
             // Edits to a live (or waiting / rejected) listing go back for review; "gone" listings stay gone.
             $status = $existing['status'];
-            if ($review && $status !== 'done') {
+            $publishingDraft = $status === 'draft' && !$asDraft;
+            if ($status === 'draft') {
+                $status = $asDraft ? 'draft' : ($review ? 'pending' : 'active');
+            } elseif ($review && $status !== 'done') {
                 $status = 'pending';
             } elseif (!$review && in_array($status, ['pending', 'rejected', 'stale'], true)) {
                 $status = 'active';
@@ -166,6 +188,9 @@ if (is_post()) {
                 // A listing sent back for review starts with a clean slate.
                 'review_note' => $status === 'pending' ? '' : $existing['review_note'],
             ];
+            if ($publishingDraft) {
+                $row['created_at'] = gmdate('Y-m-d H:i:s'); // listed now, not when the draft was started
+            }
             // Column names are the fixed keys built in code (validate_listing() and above), never form input.
             $set = implode(', ', array_map(static fn (string $column): string => $column . ' = ?', array_keys($row)));
             db()->prepare(
@@ -174,25 +199,35 @@ if (is_post()) {
                  WHERE id = ? AND user_id = ?"
             )->execute([...array_values($row), $existing['id'], $user['id']]);
             $listingId = (int) $existing['id'];
-            $notificationStatus = $status === 'pending' ? 'pending' : null;
+            $notificationStatus = $publishingDraft ? $status : ($status === 'pending' ? 'pending' : null);
             // Cheaper and still live: tell the members who favourited it straight away.
             if ($status === 'active' && !(int) $existing['reserved'] && !listings_paused($user) && is_price_drop($existing, $data)) {
                 notify_price_drop($listingId, (int) $user['id'], $data['title'], (int) $existing['price_pence'], (int) $data['price_pence']);
             }
-            flash('success', $status === 'pending'
-                ? 'Changes saved. An admin will review your listing before it goes live again.'
-                : 'Listing updated.');
+            if ($status === 'draft') {
+                flash('success', 'Draft saved. Only you can see it. Finish it any time from My Listings, on any device.');
+            } elseif ($publishingDraft) {
+                flash('success', $status === 'pending'
+                    ? 'Thanks! An admin will review your listing, and it will go live once approved. You\'ll get a message.'
+                    : 'Your listing is live.');
+            } else {
+                flash('success', $status === 'pending'
+                    ? 'Changes saved. An admin will review your listing before it goes live again.'
+                    : 'Listing updated.');
+            }
         } else {
-            $row = $data + ['photo' => null, 'user_id' => $user['id'], 'status' => $review ? 'pending' : 'active'];
+            $row = $data + ['photo' => null, 'user_id' => $user['id'], 'status' => $asDraft ? 'draft' : ($review ? 'pending' : 'active')];
             db()->prepare(
                 'INSERT INTO listings (' . implode(', ', array_keys($row)) . ')
                  VALUES (' . implode(', ', array_fill(0, count($row), '?')) . ')'
             )->execute(array_values($row));
             $listingId = (int) db()->lastInsertId();
-            $notificationStatus = $review ? 'pending' : 'active';
-            flash('success', $review
-                ? 'Thanks! An admin will review your listing, and it will go live once approved. You\'ll get a message.'
-                : 'Your listing is live.');
+            $notificationStatus = $asDraft ? null : ($review ? 'pending' : 'active');
+            flash('success', $asDraft
+                ? 'Draft saved. Only you can see it. Finish it any time from My Listings, on any device.'
+                : ($review
+                    ? 'Thanks! An admin will review your listing, and it will go live once approved. You\'ll get a message.'
+                    : 'Your listing is live.'));
         }
         // Chosen cover first, then the other kept photos, then new uploads.
         $kept = order_kept_photos($kept, $photoOrder, $movePhoto);
@@ -210,7 +245,7 @@ if (is_post()) {
         chat_announce_listing($listingId); // to the community chat, if set up, once it's live
         // Listed in reply to a wanted post: offer it to that post straight away.
         $wantedId = (int) ($_POST['wanted_id'] ?? 0);
-        if (!$existing && $wantedId && wanted_enabled()) {
+        if (!$existing && !$asDraft && $wantedId && wanted_enabled()) {
             $problem = offer_for_wanted($wantedId, $listingId, $user);
             flash($problem === '' ? 'success' : 'info', $problem === ''
                 ? ($review ? 'It will be offered to the wanted post once it\'s approved.' : 'It\'s been offered to the wanted post, and they\'ve been told.')
@@ -225,6 +260,9 @@ if (is_post()) {
         $_SESSION['clear_drafts'][] = $draftKey; // saved, so the browser can forget its unsaved copy
         if ($movePhoto !== '' && $existing) {
             redirect('listing-form?id=' . $listingId . '#photos-heading'); // keep arranging
+        }
+        if ($asDraft) {
+            redirect('listing-form?id=' . $listingId); // carry on writing
         }
         redirect('listing?id=' . $listingId);
     }
@@ -259,10 +297,14 @@ $detailFieldCatalog = listing_detail_field_catalog();
 [$selectedDetailCategory, $selectedDetailSubcategory] = array_pad(explode('/', (string) $v['category'], 2), 2, '');
 $selectedDetailFields = listing_detail_fields($selectedDetailCategory, $selectedDetailSubcategory);
 
-render_header($existing ? 'Edit listing' : 'New listing');
+$isDraft = $existing && $existing['status'] === 'draft';
+render_header($isDraft ? 'Draft listing' : ($existing ? 'Edit listing' : 'New listing'));
 ?>
 <section class="form-page">
-    <h1><?= $existing ? 'Edit listing' : 'List something' ?></h1>
+    <h1><?= $isDraft ? 'Finish your draft' : ($existing ? 'Edit listing' : 'List something') ?></h1>
+    <?php if ($isDraft): ?>
+        <p class="flash flash-info">This is a draft, so only you can see it. Publish it when it's ready.</p>
+    <?php endif; ?>
 
     <?php if (needs_review($user)): ?>
         <div class="flash flash-info">New listings and changes are checked by an admin before they go live. This usually doesn't take long.</div>
@@ -292,7 +334,7 @@ render_header($existing ? 'Edit listing' : 'New listing');
           data-draft="<?= e($draftKey) ?>" <?= is_post() || $copyFrom ? '' : 'data-draft-restore' ?>>
         <?= csrf_field() ?>
         <?php // Pressing Enter in a field uses the first button in the form, so make that "save" rather than a photo arrow. ?>
-        <button type="submit" class="sr-only" tabindex="-1" aria-hidden="true"><?= $existing ? 'Save changes' : 'Publish listing' ?></button>
+        <button type="submit" class="sr-only" tabindex="-1" aria-hidden="true"><?= $existing && !$isDraft ? 'Save changes' : 'Publish listing' ?></button>
         <?php $forWanted = !$existing && wanted_enabled() ? find_wanted((int) ($_GET['wanted'] ?? $_POST['wanted_id'] ?? 0)) : null; ?>
         <?php if ($forWanted && $forWanted['status'] === 'open' && (int) $forWanted['user_id'] !== (int) $user['id']): ?>
             <input type="hidden" name="wanted_id" value="<?= (int) $forWanted['id'] ?>">
@@ -536,8 +578,11 @@ render_header($existing ? 'Edit listing' : 'New listing');
             <ul id="listing-tips-list"></ul>
         </section>
 
-        <button type="submit" class="button"><?= $existing ? 'Save changes' : 'Publish listing' ?></button>
-        <?php if ($existing): ?><a class="button ghost" href="listing?id=<?= (int) $existing['id'] ?>">Cancel</a><?php endif; ?>
+        <button type="submit" class="button"><?= $existing && !$isDraft ? 'Save changes' : 'Publish listing' ?></button>
+        <?php if (!$existing || $isDraft): ?>
+            <button type="submit" class="button ghost" name="save_as" value="draft" formnovalidate>Save as draft</button>
+        <?php endif; ?>
+        <?php if ($existing): ?><a class="button ghost" href="<?= $isDraft ? 'my-listings?filter=drafts' : 'listing?id=' . (int) $existing['id'] ?>">Cancel</a><?php endif; ?>
     </form>
 </section>
 <?php render_footer();

@@ -893,7 +893,7 @@ if ($tab === 'review') {
     $users = $stmt->fetchAll();
 } elseif ($tab === 'listings') {
     $sql = "SELECT l.id, l.title, l.status, l.category, l.subcategory, l.created_at, u.username, u.is_banned
-            FROM listings l JOIN users u ON u.id = l.user_id WHERE l.status <> 'removed'";
+            FROM listings l JOIN users u ON u.id = l.user_id WHERE l.status NOT IN ('removed', 'draft')";
     $params = [];
     if ($q !== '') {
         $sql .= ' AND (l.title LIKE ? OR l.description LIKE ? OR u.username LIKE ?)';

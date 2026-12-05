@@ -9,6 +9,7 @@
     var quickExit = function () {
       var url = exitLink.href;
       try { window.localStorage.removeItem('ee-recently-viewed'); } catch (e) { /* storage unavailable */ }
+      if (window.eeClearSavedPages) window.eeClearSavedPages(); // conversations kept for offline reading
       document.title = 'Weather';
       document.body.style.display = 'none';
       window.location.replace(url);
@@ -198,6 +199,7 @@
       } else if (badge) {
         badge.remove();
       }
+      document.dispatchEvent(new CustomEvent('ee-unread', { detail: { messages: count } }));
     };
     var updateItemStatus = function (item) {
       var notice = document.getElementById('thread-item-status');
@@ -906,6 +908,39 @@
       if (!window.confirm(form.getAttribute('data-confirm'))) ev.preventDefault();
     });
   });
+  // ...and for single destructive buttons in a form that does other things too.
+  document.addEventListener('submit', function (ev) {
+    var btn = ev.submitter;
+    if (btn && btn.hasAttribute('data-confirm') && !window.confirm(btn.getAttribute('data-confirm'))) ev.preventDefault();
+  });
+
+  // My Listings: tick several listings, then mark them sold, renew or delete them together.
+  var bulkForm = document.getElementById('bulk-form');
+  if (bulkForm) {
+    var bulkItems = Array.prototype.slice.call(document.querySelectorAll('input[data-bulk-item]'));
+    var bulkAll = document.getElementById('bulk-select-all');
+    var bulkCount = document.getElementById('bulk-count');
+    var bulkButtons = bulkForm.querySelectorAll('.bulk-buttons button');
+    var bulkUpdate = function () {
+      var n = bulkItems.filter(function (box) { return box.checked; }).length;
+      bulkCount.textContent = n ? n + (n === 1 ? ' listing' : ' listings') + ' selected' : 'Tick listings below to change several at once.';
+      bulkForm.classList.toggle('has-selection', n > 0);
+      Array.prototype.forEach.call(bulkButtons, function (b) { b.disabled = n === 0; });
+      bulkAll.checked = n > 0 && n === bulkItems.length;
+      bulkAll.indeterminate = n > 0 && n < bulkItems.length;
+      bulkItems.forEach(function (box) {
+        var card = box.closest('.my-listing-card');
+        if (card) card.classList.toggle('is-selected', box.checked);
+      });
+    };
+    bulkAll.closest('label').hidden = false;
+    bulkAll.addEventListener('change', function () {
+      bulkItems.forEach(function (box) { box.checked = bulkAll.checked; });
+      bulkUpdate();
+    });
+    bulkItems.forEach(function (box) { box.addEventListener('change', bulkUpdate); });
+    bulkUpdate();
+  }
 
   // Admin events form: show only the schedule fields that apply.
   var meetupForm = document.getElementById('meetup-form');
@@ -1133,7 +1168,89 @@
       tile.appendChild(img);
       tile.appendChild(label);
       tile.appendChild(input);
+      tile.eeFile = file;
       box.appendChild(tile);
+    });
+    if (canReorderNew && files.length > 1) {
+      Array.prototype.forEach.call(box.children, function (tile) {
+        var position = document.createElement('p');
+        position.className = 'photo-position';
+        position.innerHTML = '<span class="photo-position-text"></span>';
+        var move = document.createElement('div');
+        move.className = 'photo-move';
+        [['up', '\u2191', 'earlier'], ['down', '\u2193', 'later']].forEach(function (m) {
+          var b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'button small ghost';
+          b.setAttribute('data-move-new', m[0]);
+          b.textContent = m[1];
+          b.setAttribute('data-word', m[2]);
+          move.appendChild(b);
+        });
+        tile.insertBefore(move, tile.querySelector('label'));
+        tile.insertBefore(position, move);
+        addDragHandle(tile);
+      });
+    }
+    renumberNewPhotos();
+  }
+  var canReorderNew = (function () {
+    try { return !!new DataTransfer().items; } catch (e) { return false; }
+  })();
+  // Labels and ids follow the order on screen, and the picker's files are put in the same order,
+  // so each description still goes with its photo and the first is the cover on a new listing.
+  function renumberNewPhotos() {
+    var box = document.getElementById('new-photo-alts');
+    if (!box) return;
+    var tiles = box.querySelectorAll('.photo-tile');
+    var isCover = !document.getElementById('photo-manager');
+    Array.prototype.forEach.call(tiles, function (tile, i) {
+      var n = i + 1;
+      var text = tile.querySelector('.photo-position-text');
+      if (text) text.textContent = 'New photo ' + n + (isCover && i === 0 ? ' (cover)' : '');
+      tile.querySelectorAll('[data-move-new]').forEach(function (b) {
+        var up = b.getAttribute('data-move-new') === 'up';
+        b.disabled = up ? i === 0 : i === tiles.length - 1;
+        b.setAttribute('aria-label', 'Move new photo ' + n + ' ' + b.getAttribute('data-word'));
+      });
+      var label = tile.querySelector('label');
+      var input = tile.querySelector('input');
+      if (label && input && tile.eeFile) {
+        input.id = 'new-photo-alt-' + i;
+        label.htmlFor = input.id;
+        label.firstChild.textContent = 'Describe new photo ' + n + ' (' + tile.eeFile.name + ') ';
+      }
+    });
+  }
+  function syncNewPhotoFiles(movedTile) {
+    var box = document.getElementById('new-photo-alts');
+    if (!box || !photoInput || !canReorderNew) return;
+    var list = new DataTransfer();
+    box.querySelectorAll('.photo-tile').forEach(function (tile) { if (tile.eeFile) list.items.add(tile.eeFile); });
+    photoInput.files = list.files;
+    renumberNewPhotos();
+    var tiles = Array.prototype.slice.call(box.querySelectorAll('.photo-tile'));
+    var note = document.getElementById('photos-note');
+    var position = tiles.indexOf(movedTile) + 1;
+    if (note) note.textContent = 'Moved to position ' + position + ' of the new photos'
+      + (position === 1 && !document.getElementById('photo-manager') ? ', the cover photo.' : '.');
+  }
+  var newPhotoBox = document.getElementById('new-photo-alts');
+  if (newPhotoBox && canReorderNew) {
+    makeSortable(newPhotoBox, syncNewPhotoFiles);
+    newPhotoBox.addEventListener('click', function (ev) {
+      var btn = ev.target.closest('[data-move-new]');
+      if (!btn) return;
+      var tile = btn.closest('.photo-tile');
+      if (btn.getAttribute('data-move-new') === 'up' && tile.previousElementSibling) {
+        newPhotoBox.insertBefore(tile, tile.previousElementSibling);
+      } else if (btn.getAttribute('data-move-new') === 'down' && tile.nextElementSibling) {
+        newPhotoBox.insertBefore(tile.nextElementSibling, tile);
+      } else {
+        return;
+      }
+      syncNewPhotoFiles(tile);
+      (btn.disabled ? tile.querySelector('[data-move-new]:not([disabled])') : btn).focus();
     });
   }
 
@@ -1463,7 +1580,14 @@
       notifyBadge.hidden = count <= 0;
       notifyMarkAll.hidden = count <= 0;
       notifyToggle.setAttribute('aria-label', 'Notifications' + (count > 0 ? ' (' + count + ' unread)' : ''));
+      if (!fromTabCount) document.dispatchEvent(new CustomEvent('ee-unread', { detail: { notifications: count } }));
     };
+    var fromTabCount = false;
+    document.addEventListener('ee-unread-poll', function (ev) {
+      fromTabCount = true;
+      setUnread(ev.detail.notifications);
+      fromTabCount = false;
+    });
     var hiddenInput = function (form, name, value) {
       var input = document.createElement('input');
       input.type = 'hidden';
@@ -1641,6 +1765,79 @@
       if (focusTarget) focusTarget.focus();
       draftNudge(btn.form);
     });
+    // ...and photos can be dragged into place (by the handle, or by the photo with a mouse).
+    photoManager.querySelectorAll('.photo-tile').forEach(function (tile) { addDragHandle(tile); });
+    makeSortable(photoManager, function (tile) {
+      renumber();
+      var position = Array.prototype.indexOf.call(photoManager.querySelectorAll('.photo-tile'), tile) + 1;
+      if (orderStatus) orderStatus.textContent = 'Moved to position ' + position + (position === 1 ? ', the cover photo' : '') + '. Save to keep this order.';
+      draftNudge(photoManager.closest('form'));
+    });
+    var hint = document.getElementById('photos-heading');
+    if (hint) hint.textContent = 'The first photo is the cover. Drag photos, or use the arrows, to change the order.';
+  }
+
+  // Dragging photo tiles into a new order, with a mouse, finger or pen. The handle is for
+  // touch (it doesn't scroll the page); with a mouse the photo itself can be dragged too.
+  // Keyboard and screen reader users have the arrow buttons, so the handle is hidden from them.
+  function addDragHandle(tile) {
+    var handle = document.createElement('span');
+    handle.className = 'photo-drag';
+    handle.setAttribute('aria-hidden', 'true');
+    handle.title = 'Drag to move';
+    handle.textContent = '\u2807\u2807 Drag';
+    tile.insertBefore(handle, tile.firstChild);
+    var img = tile.querySelector('img');
+    if (img) img.draggable = false;
+  }
+  function makeSortable(container, onMoved) {
+    var dragging = null;
+    var pointerId = null;
+    var startX = 0;
+    var startY = 0;
+    var started = false;
+    var lastSwap = null;
+    container.addEventListener('pointerdown', function (ev) {
+      var grip = ev.target.closest('.photo-drag, img');
+      if (!grip || ev.button !== 0 || (grip.tagName === 'IMG' && ev.pointerType !== 'mouse')) return;
+      var tile = grip.closest('.photo-tile');
+      if (!tile || tile.parentNode !== container) return;
+      dragging = tile;
+      pointerId = ev.pointerId;
+      startX = ev.clientX;
+      startY = ev.clientY;
+      started = false;
+      lastSwap = null;
+      try { grip.setPointerCapture(pointerId); } catch (e) { /* older browsers */ }
+      ev.preventDefault();
+    });
+    container.addEventListener('pointermove', function (ev) {
+      if (!dragging || ev.pointerId !== pointerId) return;
+      if (!started) {
+        if (Math.abs(ev.clientX - startX) + Math.abs(ev.clientY - startY) < 6) return;
+        started = true;
+        dragging.classList.add('is-dragging');
+        container.classList.add('is-sorting');
+      }
+      var over = document.elementFromPoint(ev.clientX, ev.clientY);
+      var target = over && over.closest('.photo-tile');
+      if (!target || target.parentNode !== container) return;
+      if (target === dragging) { lastSwap = null; return; }
+      if (target === lastSwap) return; // tiles of different heights: don't flick back and forth
+      var tiles = Array.prototype.slice.call(container.children);
+      container.insertBefore(dragging, tiles.indexOf(dragging) < tiles.indexOf(target) ? target.nextSibling : target);
+      lastSwap = target;
+    });
+    var end = function (ev) {
+      if (!dragging || ev.pointerId !== pointerId) return;
+      var tile = dragging;
+      dragging = null;
+      tile.classList.remove('is-dragging');
+      container.classList.remove('is-sorting');
+      if (started) onMoved(tile);
+    };
+    container.addEventListener('pointerup', end);
+    container.addEventListener('pointercancel', end);
   }
   function draftNudge(f) { if (f) f.dispatchEvent(new Event('change', { bubbles: true })); }
 
@@ -1884,6 +2081,306 @@
     el.addEventListener('change', update);
   });
   update();
+})();
+
+/* Photos are made smaller on the device before uploading: phone cameras take 5-10 MB pictures,
+   which are slow (and often fail) on mobile data, and the server shrinks them to 1600px anyway.
+   Only JPEG and still WebP photos over about 1 MB are changed; PNGs (which may be see-through),
+   GIFs and animations are sent as they are. The copy also leaves out hidden details such as
+   location. Without JavaScript, or if anything goes wrong, the original photo is sent. */
+(function () {
+  if (!window.DataTransfer || !window.FileReader || !HTMLCanvasElement.prototype.toBlob
+      || !(window.CSS && CSS.supports && CSS.supports('image-orientation', 'from-image'))) return; // browsers that draw photos the right way up
+  try { new DataTransfer(); } catch (e) { return; }
+  var MAX_EDGE = 2000;      // a little over the server's 1600px, so it has room to do the final resize
+  var QUALITY = 0.86;
+  var MIN_BYTES = 1024 * 1024;
+
+  var readAs = function (file, how) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () { resolve(reader.result); };
+      reader.onerror = reject;
+      reader['readAs' + how](file);
+    });
+  };
+  // Animated WebP files have an "ANIM" chunk near the start.
+  var isAnimatedWebp = function (file) {
+    return readAs(file.slice(0, 8192), 'ArrayBuffer').then(function (buf) {
+      var b = new Uint8Array(buf);
+      for (var i = 12; i < b.length - 4; i++) {
+        if (b[i] === 0x41 && b[i + 1] === 0x4E && b[i + 2] === 0x49 && b[i + 3] === 0x4D) return true;
+      }
+      return false;
+    });
+  };
+  var shrink = function (file) {
+    if (!/^image\/(jpeg|webp)$/.test(file.type) || file.size < MIN_BYTES) return Promise.resolve(file);
+    return (file.type === 'image/webp' ? isAnimatedWebp(file) : Promise.resolve(false)).then(function (animated) {
+      if (animated) return file;
+      return readAs(file, 'DataURL').then(function (url) {
+        return new Promise(function (resolve, reject) {
+          var img = new Image();
+          img.onload = function () { resolve(img); };
+          img.onerror = reject;
+          img.src = url;
+        });
+      }).then(function (img) {
+        var w = img.naturalWidth;
+        var h = img.naturalHeight;
+        var scale = Math.min(1, MAX_EDGE / Math.max(w, h));
+        var canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(w * scale));
+        canvas.height = Math.max(1, Math.round(h * scale));
+        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        return new Promise(function (resolve) { canvas.toBlob(resolve, file.type, QUALITY); });
+      }).then(function (blob) {
+        // Keep the original if the browser couldn't make the same kind of file, or it isn't smaller.
+        if (!blob || blob.type !== file.type || blob.size >= file.size) return file;
+        return new File([blob], file.name, { type: file.type, lastModified: file.lastModified });
+      });
+    }).catch(function () { return file; });
+  };
+
+  var replaying = false;
+  document.addEventListener('change', function (ev) {
+    var input = ev.target;
+    if (replaying || !input.matches || !input.matches('form input[type="file"][accept*="image/jpeg"]') || !input.files || !input.files.length) return;
+    var form = input.form;
+    var originals = Array.prototype.slice.call(input.files);
+    var job = Promise.all(originals.map(shrink)).then(function (files) {
+      if (input.files.length !== originals.length || !files.some(function (f, i) { return f !== originals[i]; })) return;
+      if (Array.prototype.some.call(input.files, function (f, i) { return f !== originals[i]; })) return; // picked again meanwhile
+      var list = new DataTransfer();
+      files.forEach(function (f) { list.items.add(f); });
+      input.files = list.files;
+      replaying = true; // let the form's own code (counts, previews) see the smaller files
+      try { input.dispatchEvent(new Event('change', { bubbles: true })); } finally { replaying = false; }
+    });
+    var pending = (form.eePhotoJobs || []).concat(job);
+    form.eePhotoJobs = pending;
+    job.then(function () {
+      form.eePhotoJobs = (form.eePhotoJobs || []).filter(function (j) { return j !== job; });
+    });
+  });
+  // Pressed save while photos were still being made smaller: wait, then send.
+  document.addEventListener('submit', function (ev) {
+    var form = ev.target;
+    if (!form.eePhotoJobs || !form.eePhotoJobs.length || !form.requestSubmit) return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    var submitter = ev.submitter;
+    if (submitter) submitter.disabled = true;
+    Promise.all(form.eePhotoJobs).then(function () {
+      form.eePhotoJobs = [];
+      if (submitter) submitter.disabled = false;
+      form.requestSubmit(submitter && submitter.form === form ? submitter : undefined);
+    });
+  }, true);
+})();
+
+/* Unread count in the tab: "(2) Browse · Euphoria Exchange" when messages or notifications are
+   waiting, kept up to date about once a minute (and straight away on coming back to the tab).
+   The check reads the session without refreshing it, so an open tab never keeps an idle sign-in
+   going; it uses the browser's own fetch, so the idle sign-out warning isn't fooled either. */
+(function () {
+  var body = document.body;
+  var initial = body.getAttribute('data-unread');
+  if (!initial || !window.fetch) return;
+  var plainFetch = window.fetch.bind(window); // captured before the session code wraps fetch
+  var parts = initial.split(',');
+  var counts = { messages: parseInt(parts[0], 10) || 0, notifications: parseInt(parts[1], 10) || 0 };
+  var base = document.title.replace(/^\(\d+\)\s+/, '');
+  var timer = null;
+  var render = function () {
+    if (body.style.display === 'none') return; // Quick exit is under way
+    var n = counts.messages + counts.notifications;
+    document.title = (n > 0 ? '(' + (n > 99 ? '99+' : n) + ') ' : '') + base;
+  };
+  var messagesBadge = function (count) {
+    var link = document.querySelector('.main-nav a[href="messages"], a.icon-nav[href="messages"]');
+    if (!link) return;
+    var badge = link.querySelector('.badge');
+    if (count > 0) {
+      if (!badge) {
+        badge = document.createElement('span');
+        badge.className = 'badge';
+        link.appendChild(badge);
+      }
+      badge.textContent = String(count);
+    } else if (badge) {
+      badge.remove();
+    }
+  };
+  // The Messages page and the notifications menu report changes they make (reading a thread, say).
+  document.addEventListener('ee-unread', function (ev) {
+    if (typeof ev.detail.messages === 'number') counts.messages = ev.detail.messages;
+    if (typeof ev.detail.notifications === 'number') counts.notifications = ev.detail.notifications;
+    render();
+  });
+  var check = function () {
+    plainFetch('unread-count', { method: 'POST', credentials: 'same-origin', headers: { 'Accept': 'application/json' }, cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (data) {
+        if (!data) return;
+        if (!data.signed_in) {
+          counts.messages = counts.notifications = 0;
+          render();
+          clearInterval(timer);
+          return;
+        }
+        counts.messages = data.messages | 0;
+        counts.notifications = data.notifications | 0;
+        messagesBadge(counts.messages);
+        document.dispatchEvent(new CustomEvent('ee-unread-poll', { detail: { notifications: counts.notifications } }));
+        render();
+      })
+      .catch(function () { /* offline: try again next time */ });
+  };
+  timer = setInterval(check, 60000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) check(); });
+  window.addEventListener('pageshow', function (ev) { if (ev.persisted) check(); }); // back from another page
+})();
+
+/* Share a listing: the phone's own share sheet, or copy the link on a computer. */
+(function () {
+  document.querySelectorAll('.share-button').forEach(function (btn) {
+    var row = btn.closest('.share-row');
+    var status = row && row.querySelector('.share-status');
+    var url = btn.getAttribute('data-share-url') || window.location.href;
+    var touch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+    var canShare = touch && navigator.share && (!navigator.canShare || navigator.canShare({ url: url }));
+    var canCopy = navigator.clipboard && navigator.clipboard.writeText && window.isSecureContext;
+    if (!row || (!canShare && !canCopy)) return;
+    row.hidden = false;
+    if (!canShare) btn.lastChild.textContent = 'Copy link';
+    var timer = null;
+    var say = function (text) {
+      status.textContent = text;
+      clearTimeout(timer);
+      timer = setTimeout(function () { status.textContent = ''; }, 4000);
+    };
+    var copy = function () {
+      navigator.clipboard.writeText(url).then(function () {
+        say('Link copied');
+      }, function () {
+        say('Couldn’t copy the link. You can copy it from the address bar.');
+      });
+    };
+    btn.addEventListener('click', function () {
+      if (!canShare) { copy(); return; }
+      navigator.share({ title: btn.getAttribute('data-share-title') || document.title, url: url }).catch(function (err) {
+        if (err && err.name !== 'AbortError' && canCopy) copy(); // closing the share sheet isn't an error
+      });
+    });
+  });
+})();
+
+/* Folding sections (Getting started, Recently viewed): <details> does the folding; this remembers
+   which are folded on this device, in a cookie so the page arrives already folded next time. */
+(function () {
+  var boxes = document.querySelectorAll('details[data-collapsible]');
+  if (!boxes.length) return;
+  var read = function () {
+    var m = document.cookie.match(/(?:^|;\s*)collapsed=([^;]*)/);
+    return m ? decodeURIComponent(m[1]).split(',').filter(Boolean) : [];
+  };
+  Array.prototype.forEach.call(boxes, function (box) {
+    box.addEventListener('toggle', function () {
+      var key = box.getAttribute('data-collapsible');
+      var folded = read().filter(function (k) { return k !== key; });
+      if (!box.open) folded.push(key);
+      var secure = window.location.protocol === 'https:' ? '; Secure' : '';
+      document.cookie = 'collapsed=' + encodeURIComponent(folded.join(',')) + '; path=/; max-age=31536000; SameSite=Lax' + secure;
+    });
+  });
+})();
+
+/* Offline: the service worker shows a friendly page instead of the browser's error, and keeps
+   recently opened conversations readable on this device (see js/service-worker.js). The saved
+   copies are removed on logging out, on Quick exit, when a different member signs in on this
+   device, and on any page loaded while signed out (such as after an idle sign-out). */
+(function () {
+  var clearSaved = function () {
+    try { if (window.caches) caches.delete('ee-pages'); } catch (e) { /* not available */ }
+    if (navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage('ee-clear-pages');
+  };
+  window.eeClearSavedPages = clearSaved;
+  document.querySelectorAll('form[action="logout"]').forEach(function (f) { f.addEventListener('submit', clearSaved); });
+  if (navigator.onLine !== false && !document.querySelector('.offline-banner')) {
+    var owner = document.body.getAttribute('data-cache-owner') || '';
+    var known = null;
+    try { known = window.localStorage.getItem('ee-cache-owner'); } catch (e) { /* storage unavailable */ }
+    if (owner === '' || (known && known !== owner)) clearSaved();
+    try {
+      if (owner) window.localStorage.setItem('ee-cache-owner', owner); else window.localStorage.removeItem('ee-cache-owner');
+    } catch (e) { /* storage unavailable */ }
+  }
+  if (window.isSecureContext && 'serviceWorker' in navigator) {
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('js/service-worker.js', { scope: './' }).catch(function () { /* push still registers it itself */ });
+    });
+  }
+})();
+
+/* "Back to results" on listing pages: back to the Browse page (filters, page number) a listing was
+   opened from, at the same scroll position. The server adds the link when the listing was opened
+   straight from Browse; this keeps it while hopping between listings ("More like this"), and
+   remembers where on the page you were. Kept only for this tab (sessionStorage). */
+(function () {
+  var KEY = 'ee-browse-return';
+  var read = function () {
+    try { return JSON.parse(window.sessionStorage.getItem(KEY) || 'null'); } catch (e) { return null; }
+  };
+  var write = function (data) {
+    try { window.sessionStorage.setItem(KEY, JSON.stringify(data)); } catch (e) { /* storage unavailable */ }
+  };
+  // The same Browse page, however its address was written (parameter order, encoding).
+  var norm = function (href) {
+    try {
+      var u = new URL(href, window.location.href);
+      var pairs = [];
+      u.searchParams.forEach(function (v, k) { if (k !== 'new' || v) pairs.push([k, v]); });
+      pairs.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : (a[1] < b[1] ? -1 : 1); });
+      return u.pathname.replace(/(index(\.php)?)$/, '') + '?' + new URLSearchParams(pairs).toString();
+    } catch (e) { return href; }
+  };
+  if (document.querySelector('section.results#listings')) {
+    var here = './' + window.location.search;
+    document.addEventListener('click', function (ev) {
+      var a = ev.target.closest && ev.target.closest('a[href^="listing?id="]');
+      if (a) write({ url: here, y: Math.round(window.scrollY) });
+    });
+    var saved = read();
+    if (saved && saved.restore && norm(saved.url) === norm(here)) {
+      saved.restore = false;
+      write(saved);
+      if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+      window.scrollTo(0, saved.y || 0);
+    }
+  }
+  var back = document.getElementById('back-to-results');
+  if (!back) return;
+  var row = back.parentNode;
+  var data = read();
+  var fromListing = /[?&]id=\d+/.test(document.referrer) && /\/listing(\.php)?\?/.test(document.referrer);
+  if (row.hidden && data && fromListing) {
+    back.href = data.url;
+    row.hidden = false;
+  }
+  back.addEventListener('click', function (ev) {
+    // Straight back from Browse: the browser's own Back puts everything exactly as it was.
+    if (document.referrer && norm(document.referrer) === norm(back.href) && window.history.length > 1) {
+      ev.preventDefault();
+      window.history.back();
+      return;
+    }
+    var d = read();
+    if (d && norm(d.url) === norm(back.getAttribute('href'))) {
+      d.restore = true;
+      write(d);
+    }
+  });
 })();
 
 /* Browse filter lists: typing in the box under a list (brand, colour...) narrows the list. */

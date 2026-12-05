@@ -87,7 +87,9 @@ session_set_cookie_params([
     'httponly' => true,
     'samesite' => 'Lax',
 ]);
-session_start();
+// Background checks that mustn't count as activity (so an open tab doesn't stop idle sign-out)
+// define EE_SESSION_READ_ONLY first: the session is read, then closed without being saved.
+session_start(defined('EE_SESSION_READ_ONLY') ? ['read_and_close' => true] : []);
 
 header_remove('X-Powered-By');
 header('X-Content-Type-Options: nosniff');

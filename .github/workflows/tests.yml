@@ -63,6 +63,7 @@ jobs:
           node --version
           node --check UPLOAD/js/app.js
           node --check UPLOAD/js/service-worker.js
+          node --check UPLOAD/js/offline.js
 
       - name: Regression tests
         run: php tests/regression.php

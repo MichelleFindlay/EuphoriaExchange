@@ -48,7 +48,7 @@ function area_suggestions(): array
             "SELECT MIN(a.area) AS area_name, COUNT(DISTINCT a.user_id) AS members FROM (
                 SELECT id AS user_id, TRIM(area) AS area FROM users WHERE area <> '' AND profile_area_visible = 1 AND is_banned = 0
                 UNION ALL
-                SELECT user_id, TRIM(area_shown) FROM listings WHERE area_shown <> '' AND area_shown NOT LIKE 'near %' AND show_area = 1 AND status <> 'removed'
+                SELECT user_id, TRIM(area_shown) FROM listings WHERE area_shown <> '' AND area_shown NOT LIKE 'near %' AND show_area = 1 AND status NOT IN ('removed', 'draft')
              ) a GROUP BY a.area HAVING COUNT(DISTINCT a.user_id) >= ? ORDER BY members DESC, area_name LIMIT 200"
         );
         $rows->execute([AREA_SUGGESTION_MIN_MEMBERS]);
@@ -228,7 +228,8 @@ function render_header(string $title): void
     <meta name="theme-color" content="#6242a6">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="<?= e($site) ?>">
-    <title><?= e($title === '' ? $site : $title . ' · ' . $site) ?></title>
+    <?php // Waiting messages and notifications show in the tab, e.g. "(2) Browse · Site"; app.js keeps it current. ?>
+    <title><?= ($unread + $unreadNotifications) > 0 && $user && is_approved($user) ? '(' . ($unread + $unreadNotifications) . ') ' : '' ?><?= e($title === '' ? $site : $title . ' · ' . $site) ?></title>
     <link rel="icon" href="<?= e($siteLogo ?? 'icons/icon-192.png') ?>">
     <link rel="manifest" href="pwa/manifest.webmanifest">
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -236,7 +237,7 @@ function render_header(string $title): void
     <link rel="stylesheet" href="css/style.css?v=<?= (int) @filemtime(dirname(__DIR__, 2) . '/css/style.css') ?>">
     <script src="js/app.js?v=<?= (int) @filemtime(dirname(__DIR__, 2) . '/js/app.js') ?>" defer></script>
 </head>
-<body<?= $user && !demo_active() ? ' data-session-seconds="' . max(300, (int) ini_get('session.gc_maxlifetime')) . '"' : '' ?>>
+<body<?= $user && !demo_active() ? ' data-session-seconds="' . max(300, (int) ini_get('session.gc_maxlifetime')) . '"' : '' ?><?= $user && is_approved($user) ? ' data-unread="' . $unread . ',' . $unreadNotifications . '"' : '' ?><?= $user ? ' data-cache-owner="' . substr(hash('sha256', 'ee-cache:' . (int) $user['id']), 0, 16) . '"' : '' ?>>
 <a class="skip-link" href="#main">Skip to main content</a>
 
 <div class="side-widget" role="region" aria-label="Site controls">
@@ -798,7 +799,7 @@ function listing_card(array $l, string $href = 'listing?id='): string
                     <span><?= e(mb_substr(category_name($l['category']), 0, 1)) ?></span>
                 <?php endif; ?>
             </a>
-            <?php if (!empty($l['reserved'])): ?><span class="card-flag">Reserved</span><?php endif; ?>
+            <?php if (!empty($l['reserved'])): ?><span class="card-flag">Reserved</span><?php elseif (!empty($l['is_new'])): ?><span class="card-flag card-flag-new">New<span class="sr-only"> since your last visit</span></span><?php endif; ?>
             <?php if ($isDemo): ?>
                 <?php if (!empty($l['demo_favourites'])): ?><span class="heart heart-static"><?= heart_svg() ?><span class="heart-count"><?= (int) $l['demo_favourites'] ?></span></span><?php endif; ?>
             <?php else: ?>

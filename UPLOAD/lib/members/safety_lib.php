@@ -39,6 +39,9 @@ function listing_visible_to(?array $listing, ?array $viewer, bool $blocked): boo
     if ($listing === null || $listing['status'] === 'removed' || $blocked) {
         return false;
     }
+    if ($listing['status'] === 'draft') { // a half-finished listing: only its writer, not even moderators
+        return $viewer !== null && (int) $viewer['id'] === (int) $listing['owner_id'] && empty($listing['owner_banned']);
+    }
 
     $private = in_array($listing['status'], ['pending', 'rejected', 'stale', 'removed'], true)
         || !empty($listing['owner_banned'])

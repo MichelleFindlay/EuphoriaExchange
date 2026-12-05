@@ -15,6 +15,7 @@ const MEMBER_NOTIFICATION_TYPES = [
     'account_status',
     'saved_search',
     'price_drop',
+    'listing_sold',
 ];
 
 /** How many notifications the header dropdown shows (the page shows the rest). */

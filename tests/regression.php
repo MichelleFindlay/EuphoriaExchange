@@ -528,6 +528,19 @@ $assert(is_robot_user_agent('Mozilla/5.0 (compatible; Googlebot/2.1)') && is_rob
 $assert(listing_brand(['details' => '{"colour":"Red","brand_model":"Dr Martens 1460"}']) === 'Dr Martens 1460'
     && listing_brand(['details' => 'not json']) === '' && listing_brand([]) === '',
     'a listing\'s brand comes from its first brand-like detail');
+$savedServer = $_SERVER;
+$_SERVER['HTTP_HOST'] = 'swap.example';
+$_SERVER['SCRIPT_NAME'] = '/listing.php';
+$assert(browse_return_url('https://swap.example/?cat=clothing&page=2') === './?cat=clothing&page=2'
+    && browse_return_url('https://swap.example/index.php') === './'
+    && browse_return_url('https://evil.example/?cat=clothing') === ''
+    && browse_return_url('https://swap.example/messages?listing=1') === ''
+    && browse_return_url('') === '',
+    '"Back to results" only ever links to this site\'s own Browse page');
+$_SERVER['SCRIPT_NAME'] = '/swap/listing.php';
+$assert(browse_return_url('https://swap.example/swap/?q=boots') === './?q=boots' && browse_return_url('https://swap.example/?q=boots') === '',
+    '"Back to results" works when the site is in a folder');
+$_SERVER = $savedServer;
 
 /* Help: every help icon's "More help" link goes to a heading on the default Help page. */
 require_once __DIR__ . '/../UPLOAD/lib/core/pages_lib.php';

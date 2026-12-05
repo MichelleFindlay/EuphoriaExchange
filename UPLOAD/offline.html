@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="robots" content="noindex, nofollow">
+    <title>You're offline</title>
+    <link rel="stylesheet" href="css/style.css">
+    <script src="js/offline.js" defer></script>
+</head>
+<body>
+<!-- Shown by js/service-worker.js when there's no connection and the page wasn't saved. -->
+<main id="main" class="offline-page">
+    <h1>You're offline</h1>
+    <p>There's no internet connection just now, so this page can't load. It'll work again as soon as you're back online.</p>
+    <p><button type="button" class="button" id="offline-retry">Try again</button></p>
+    <section id="offline-saved" hidden aria-labelledby="offline-saved-title">
+        <h2 id="offline-saved-title">Saved on this device</h2>
+        <p class="hint">Conversations you opened recently, as they were when you last saw them. New messages will show when you're back online.</p>
+        <ul class="offline-list" id="offline-list"></ul>
+    </section>
+    <p class="hint">Meeting someone? Meet somewhere public and tell a friend where you're going.</p>
+</main>
+</body>
+</html>
