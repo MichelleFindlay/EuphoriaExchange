@@ -40,12 +40,13 @@ foreach ($pdo->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN) as $table) {
     $pdo->exec('DROP TABLE `' . str_replace('`', '', $table) . '`');
 }
 $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
-echo "Emptied test database {$cfg['db_name']}.\n";
+$emptiedNote = "Emptied test database {$cfg['db_name']}.\n"; // printed after bootstrap.php has started the session
 
 // Load the site in this process to create the tables and seed data.
 putenv('EUPHORIA_CONFIG=' . $configPath);
 $_SERVER['REMOTE_ADDR'] = '127.0.0.1';
 require $root . '/bootstrap.php';
+echo $emptiedNote;
 $db = db();
 
 /* ---------- 2. Seed data ---------- */
@@ -265,7 +266,7 @@ foreach ($roles as $role => $username) {
         } elseif ($status >= 500) {
             $issues[] = "HTTP {$status}";
         }
-        if (preg_match('/(Fatal error|Parse error|Warning|Notice|Deprecated|Uncaught)\b[^<\n]{0,300}/', strip_tags($body), $m)) {
+        if (preg_match('/(?:(?:Fatal error|Parse error|Warning|Notice|Deprecated):|Uncaught\b)[^<\n]{0,300}/', strip_tags($body), $m)) {
             $issues[] = 'on page: ' . trim($m[0]);
         }
         if (str_contains($body, 'Sorry, something went wrong')) {
@@ -389,7 +390,7 @@ function page_issues(int $status, string $body, string $newLog): array
     } elseif ($status >= 500) {
         $issues[] = "HTTP {$status}";
     }
-    if (preg_match('/(Fatal error|Parse error|Warning|Notice|Deprecated|Uncaught)\b[^<\n]{0,300}/', strip_tags($body), $m)) {
+    if (preg_match('/(?:(?:Fatal error|Parse error|Warning|Notice|Deprecated):|Uncaught\b)[^<\n]{0,300}/', strip_tags($body), $m)) {
         $issues[] = 'on page: ' . trim($m[0]);
     }
     if (str_contains($body, 'Sorry, something went wrong')) {

@@ -73,9 +73,13 @@ favourite_counts(array_column($similar, 'id'));
 render_header($l['title']);
 ?>
 <p class="breadcrumbs">
-    <a href="./">Browse</a> ›
-    <a href="./?cat=<?= e(urlencode($l['category'])) ?>"><?= e(category_name($l['category'])) ?></a> ›
-    <a href="./?cat=<?= e(urlencode($l['category'])) ?>&amp;sub=<?= e(urlencode($l['subcategory'])) ?>"><?= e(subcategory_name($l['category'], $l['subcategory'])) ?></a>
+    <a href="./">Browse</a>
+    <?php if ($l['category'] !== ''): // a draft may not have a category yet ?>
+        › <a href="./?cat=<?= e(urlencode($l['category'])) ?>"><?= e(category_name($l['category'])) ?></a>
+        <?php if ($l['subcategory'] !== ''): ?>
+            › <a href="./?cat=<?= e(urlencode($l['category'])) ?>&amp;sub=<?= e(urlencode($l['subcategory'])) ?>"><?= e(subcategory_name($l['category'], $l['subcategory'])) ?></a>
+        <?php endif; ?>
+    <?php endif; ?>
 </p>
 
 <?php $backToResults = browse_return_url((string) ($_SERVER['HTTP_REFERER'] ?? '')); ?>
