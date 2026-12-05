@@ -152,6 +152,113 @@ function qr_codewords(string $text): array
     return [$version, $out];
 }
 
+/*
+ * The matrix is built with plain functions taking the arrays by reference. (An earlier version
+ * used closures that captured the arrays by reference; PHP 8.4 could hang on that, see the
+ * smoke test, while 8.1 was fine.)
+ */
+
+/** Sets one module and marks it as a function pattern (finder, timing, format...). */
+function qr_set_function(array &$m, array &$fn, int $x, int $y, bool|int $dark): void
+{
+    $m[$y][$x] = $dark ? 1 : 0;
+    $fn[$y][$x] = true;
+}
+
+/** Draws the format information (error correction level M and the mask). */
+function qr_draw_format(array &$m, array &$fn, int $size, int $mask): void
+{
+    $data = (0 << 3) | $mask; // level M = 00
+    $r = $data;
+    for ($i = 0; $i < 10; $i++) {
+        $r = ($r << 1) ^ (($r >> 9) * 0x537);
+    }
+    $bits = (($data << 10) | $r) ^ 0x5412;
+    for ($i = 0; $i < 6; $i++) {
+        qr_set_function($m, $fn, 8, $i, ($bits >> $i) & 1);
+    }
+    qr_set_function($m, $fn, 8, 7, ($bits >> 6) & 1);
+    qr_set_function($m, $fn, 8, 8, ($bits >> 7) & 1);
+    qr_set_function($m, $fn, 7, 8, ($bits >> 8) & 1);
+    for ($i = 9; $i < 15; $i++) {
+        qr_set_function($m, $fn, 14 - $i, 8, ($bits >> $i) & 1);
+    }
+    for ($i = 0; $i < 8; $i++) {
+        qr_set_function($m, $fn, $size - 1 - $i, 8, ($bits >> $i) & 1);
+    }
+    for ($i = 8; $i < 15; $i++) {
+        qr_set_function($m, $fn, 8, $size - 15 + $i, ($bits >> $i) & 1);
+    }
+    qr_set_function($m, $fn, 8, $size - 8, 1); // dark module
+}
+
+/** True where mask pattern $mask flips a module. */
+function qr_mask_bit(int $mask, int $x, int $y): bool
+{
+    return match ($mask) {
+        0 => ($x + $y) % 2 === 0,
+        1 => $y % 2 === 0,
+        2 => $x % 3 === 0,
+        3 => ($x + $y) % 3 === 0,
+        4 => (intdiv($x, 3) + intdiv($y, 2)) % 2 === 0,
+        5 => ($x * $y) % 2 + ($x * $y) % 3 === 0,
+        6 => (($x * $y) % 2 + ($x * $y) % 3) % 2 === 0,
+        default => (($x + $y) % 2 + ($x * $y) % 3) % 2 === 0,
+    };
+}
+
+/** Flips the data modules for a mask (applying it twice undoes it). */
+function qr_apply_mask(array &$m, array $fn, int $size, int $mask): void
+{
+    for ($y = 0; $y < $size; $y++) {
+        for ($x = 0; $x < $size; $x++) {
+            if (!$fn[$y][$x] && qr_mask_bit($mask, $x, $y)) {
+                $m[$y][$x] ^= 1;
+            }
+        }
+    }
+}
+
+/** The specification's penalty score for a finished matrix (lower is easier to scan). */
+function qr_penalty(array $m, int $size): int
+{
+    $p = 0;
+    for ($pass = 0; $pass < 2; $pass++) { // runs of 5+ in rows, then columns
+        for ($a = 0; $a < $size; $a++) {
+            $run = 1;
+            for ($k = 1; $k < $size; $k++) {
+                $cur = $pass === 0 ? $m[$a][$k] : $m[$k][$a];
+                $prev = $pass === 0 ? $m[$a][$k - 1] : $m[$k - 1][$a];
+                if ($cur === $prev) {
+                    $run++;
+                } else {
+                    if ($run >= 5) {
+                        $p += $run - 2;
+                    }
+                    $run = 1;
+                }
+            }
+            if ($run >= 5) {
+                $p += $run - 2;
+            }
+        }
+    }
+    for ($y = 0; $y < $size - 1; $y++) { // 2x2 blocks
+        for ($x = 0; $x < $size - 1; $x++) {
+            $c = $m[$y][$x];
+            if ($c === $m[$y][$x + 1] && $c === $m[$y + 1][$x] && $c === $m[$y + 1][$x + 1]) {
+                $p += 3;
+            }
+        }
+    }
+    $dark = 0;
+    foreach ($m as $row) {
+        $dark += array_sum($row);
+    }
+    $p += intdiv(abs($dark * 20 - $size * $size * 10), $size * $size) * 10; // balance
+    return $p;
+}
+
 /** Returns the module matrix: $m[y][x] = 1 for dark. */
 function qr_matrix(string $text): array
 {
@@ -159,23 +266,21 @@ function qr_matrix(string $text): array
     $size = 17 + 4 * $v;
     $m = array_fill(0, $size, array_fill(0, $size, 0));
     $fn = array_fill(0, $size, array_fill(0, $size, false));
-    $setf = function (int $x, int $y, bool|int $dark) use (&$m, &$fn): void {
-        $m[$y][$x] = $dark ? 1 : 0;
-        $fn[$y][$x] = true;
-    };
 
     for ($i = 0; $i < $size; $i++) { // timing patterns
-        $setf(6, $i, $i % 2 === 0);
-        $setf($i, 6, $i % 2 === 0);
+        qr_set_function($m, $fn, 6, $i, $i % 2 === 0);
+        qr_set_function($m, $fn, $i, 6, $i % 2 === 0);
     }
-    foreach ([[3, 3], [$size - 4, 3], [3, $size - 4]] as [$cx, $cy]) { // finders + separators
+    foreach ([[3, 3], [$size - 4, 3], [3, $size - 4]] as $centre) { // finders + separators
+        $cx = $centre[0];
+        $cy = $centre[1];
         for ($dy = -4; $dy <= 4; $dy++) {
             for ($dx = -4; $dx <= 4; $dx++) {
                 $x = $cx + $dx;
                 $y = $cy + $dy;
                 if ($x >= 0 && $x < $size && $y >= 0 && $y < $size) {
                     $d = max(abs($dx), abs($dy));
-                    $setf($x, $y, $d !== 2 && $d !== 4);
+                    qr_set_function($m, $fn, $x, $y, $d !== 2 && $d !== 4);
                 }
             }
         }
@@ -189,38 +294,12 @@ function qr_matrix(string $text): array
             }
             for ($dy = -2; $dy <= 2; $dy++) {
                 for ($dx = -2; $dx <= 2; $dx++) {
-                    $setf($al[$i] + $dx, $al[$j] + $dy, max(abs($dx), abs($dy)) !== 1);
+                    qr_set_function($m, $fn, $al[$i] + $dx, $al[$j] + $dy, max(abs($dx), abs($dy)) !== 1);
                 }
             }
         }
     }
-
-    $drawFormat = function (int $mask) use ($setf, $size): void {
-        $data = (0 << 3) | $mask; // level M = 00
-        $r = $data;
-        for ($i = 0; $i < 10; $i++) {
-            $r = ($r << 1) ^ (($r >> 9) * 0x537);
-        }
-        $bits = (($data << 10) | $r) ^ 0x5412;
-        $b = fn (int $i): int => ($bits >> $i) & 1;
-        for ($i = 0; $i < 6; $i++) {
-            $setf(8, $i, $b($i));
-        }
-        $setf(8, 7, $b(6));
-        $setf(8, 8, $b(7));
-        $setf(7, 8, $b(8));
-        for ($i = 9; $i < 15; $i++) {
-            $setf(14 - $i, 8, $b($i));
-        }
-        for ($i = 0; $i < 8; $i++) {
-            $setf($size - 1 - $i, 8, $b($i));
-        }
-        for ($i = 8; $i < 15; $i++) {
-            $setf(8, $size - 15 + $i, $b($i));
-        }
-        $setf(8, $size - 8, 1); // dark module
-    };
-    $drawFormat(0);
+    qr_draw_format($m, $fn, $size, 0); // reserves the format areas before the data goes in
 
     if ($v >= 7) { // version information
         $r = $v;
@@ -232,103 +311,47 @@ function qr_matrix(string $text): array
             $bt = ($bits >> $i) & 1;
             $a = $size - 11 + $i % 3;
             $c = intdiv($i, 3);
-            $setf($a, $c, $bt);
-            $setf($c, $a, $bt);
+            qr_set_function($m, $fn, $a, $c, $bt);
+            qr_set_function($m, $fn, $c, $a, $bt);
         }
     }
 
-    // Data, in the zig-zag order.
+    // Data, in the zig-zag order (two columns at a time, skipping the vertical timing column).
     $i = 0;
     $total = count($cw) * 8;
-    for ($right = $size - 1; $right >= 1; $right -= 2) {
+    $right = $size - 1;
+    while ($right >= 1) {
         if ($right === 6) {
             $right = 5;
         }
+        $upward = (($right + 1) & 2) === 0;
         for ($vert = 0; $vert < $size; $vert++) {
+            $y = $upward ? $size - 1 - $vert : $vert;
             for ($j = 0; $j < 2; $j++) {
                 $x = $right - $j;
-                $upward = (($right + 1) & 2) === 0;
-                $y = $upward ? $size - 1 - $vert : $vert;
                 if (!$fn[$y][$x] && $i < $total) {
                     $m[$y][$x] = ($cw[$i >> 3] >> (7 - ($i & 7))) & 1;
                     $i++;
                 }
             }
         }
+        $right -= 2;
     }
-
-    $masks = [
-        fn ($x, $y) => ($x + $y) % 2 === 0,
-        fn ($x, $y) => $y % 2 === 0,
-        fn ($x, $y) => $x % 3 === 0,
-        fn ($x, $y) => ($x + $y) % 3 === 0,
-        fn ($x, $y) => (intdiv($x, 3) + intdiv($y, 2)) % 2 === 0,
-        fn ($x, $y) => ($x * $y) % 2 + ($x * $y) % 3 === 0,
-        fn ($x, $y) => (($x * $y) % 2 + ($x * $y) % 3) % 2 === 0,
-        fn ($x, $y) => (($x + $y) % 2 + ($x * $y) % 3) % 2 === 0,
-    ];
-    $apply = function (int $mask) use (&$m, $fn, $masks, $size): void {
-        $f = $masks[$mask];
-        for ($y = 0; $y < $size; $y++) {
-            for ($x = 0; $x < $size; $x++) {
-                if (!$fn[$y][$x] && $f($x, $y)) {
-                    $m[$y][$x] ^= 1;
-                }
-            }
-        }
-    };
-    $penalty = function () use (&$m, $size): int {
-        $p = 0;
-        for ($pass = 0; $pass < 2; $pass++) { // runs of 5+ in rows, then columns
-            for ($a = 0; $a < $size; $a++) {
-                $run = 1;
-                for ($k = 1; $k < $size; $k++) {
-                    $cur = $pass === 0 ? $m[$a][$k] : $m[$k][$a];
-                    $prev = $pass === 0 ? $m[$a][$k - 1] : $m[$k - 1][$a];
-                    if ($cur === $prev) {
-                        $run++;
-                    } else {
-                        if ($run >= 5) {
-                            $p += $run - 2;
-                        }
-                        $run = 1;
-                    }
-                }
-                if ($run >= 5) {
-                    $p += $run - 2;
-                }
-            }
-        }
-        for ($y = 0; $y < $size - 1; $y++) { // 2x2 blocks
-            for ($x = 0; $x < $size - 1; $x++) {
-                $c = $m[$y][$x];
-                if ($c === $m[$y][$x + 1] && $c === $m[$y + 1][$x] && $c === $m[$y + 1][$x + 1]) {
-                    $p += 3;
-                }
-            }
-        }
-        $dark = 0;
-        foreach ($m as $row) {
-            $dark += array_sum($row);
-        }
-        $p += intdiv(abs($dark * 20 - $size * $size * 10), $size * $size) * 10; // balance
-        return $p;
-    };
 
     $best = null;
     $bestMask = 0;
     for ($mask = 0; $mask < 8; $mask++) {
-        $apply($mask);
-        $drawFormat($mask);
-        $pen = $penalty();
+        qr_apply_mask($m, $fn, $size, $mask);
+        qr_draw_format($m, $fn, $size, $mask);
+        $pen = qr_penalty($m, $size);
         if ($best === null || $pen < $best) {
             $best = $pen;
             $bestMask = $mask;
         }
-        $apply($mask); // undo
+        qr_apply_mask($m, $fn, $size, $mask); // undo
     }
-    $apply($bestMask);
-    $drawFormat($bestMask);
+    qr_apply_mask($m, $fn, $size, $bestMask);
+    qr_draw_format($m, $fn, $size, $bestMask);
     return $m;
 }
 

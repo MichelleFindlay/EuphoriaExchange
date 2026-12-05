@@ -542,6 +542,32 @@ $assert(browse_return_url('https://swap.example/swap/?q=boots') === './?q=boots'
     '"Back to results" works when the site is in a folder');
 $_SERVER = $savedServer;
 
+/* QR codes (event flyers, authenticator setup): the right size for their version, the three
+   finder squares, the timing pattern and the fixed dark module, and quick to make. */
+require_once __DIR__ . '/../UPLOAD/lib/core/qr_lib.php';
+$qrStarted = microtime(true);
+$qrOk = true;
+foreach (['https://example.test/?meetup=1', str_repeat('otpauth://totp/Example:member?secret=ABCDEFGH', 3)] as $qrText) {
+    [$qrVersion] = qr_codewords($qrText);
+    $qr = qr_matrix($qrText);
+    $qrSize = count($qr);
+    $qrOk = $qrOk && $qrSize === 17 + 4 * $qrVersion;
+    foreach ([[0, 0], [$qrSize - 7, 0], [0, $qrSize - 7]] as [$fx, $fy]) {
+        for ($k = 0; $k < 7; $k++) {
+            $qrOk = $qrOk && $qr[$fy][$fx + $k] === 1 && $qr[$fy + 6][$fx + $k] === 1 // finder outline
+                && $qr[$fy + $k][$fx] === 1 && $qr[$fy + $k][$fx + 6] === 1;
+        }
+        $qrOk = $qrOk && $qr[$fy + 1][$fx + 1] === 0 && $qr[$fy + 3][$fx + 3] === 1; // white ring, dark centre
+    }
+    for ($k = 8; $k < $qrSize - 8; $k++) {
+        $qrOk = $qrOk && $qr[6][$k] === ($k % 2 === 0 ? 1 : 0) && $qr[$k][6] === ($k % 2 === 0 ? 1 : 0); // timing
+    }
+    $qrOk = $qrOk && $qr[$qrSize - 8][8] === 1; // the dark module
+}
+$assert($qrOk, 'QR codes have the right size, finder squares, timing pattern and dark module');
+$assert(microtime(true) - $qrStarted < 5, 'QR codes are made in well under a second');
+$assert(str_starts_with(qr_svg('https://example.test/'), '<svg class="qr"'), 'QR codes come out as SVG');
+
 /* Help: every help icon's "More help" link goes to a heading on the default Help page. */
 require_once __DIR__ . '/../UPLOAD/lib/core/pages_lib.php';
 preg_match_all('/^#{2,3}\s+(.+)$/m', default_help_text(), $helpHeadings);
