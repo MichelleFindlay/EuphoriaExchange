@@ -46,7 +46,9 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           extensions: pdo_mysql, mbstring, gd, exif, zip, sodium
-          ini-values: error_reporting=E_ALL, display_errors=On
+          # JIT on for the command line too, so the regression tests run the way the web server does
+          # (PHP 8.4's JIT once hung on a QR loop that ran fine without it).
+          ini-values: error_reporting=E_ALL, display_errors=On, opcache.enable_cli=1, opcache.jit=tracing, opcache.jit_buffer_size=64M
           coverage: none
 
       - name: Syntax check

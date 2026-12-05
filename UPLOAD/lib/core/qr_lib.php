@@ -274,8 +274,12 @@ function qr_matrix(string $text): array
     foreach ([[3, 3], [$size - 4, 3], [3, $size - 4]] as $centre) { // finders + separators
         $cx = $centre[0];
         $cy = $centre[1];
-        for ($dy = -4; $dy <= 4; $dy++) {
-            for ($dx = -4; $dx <= 4; $dx++) {
+        // Counters start at 0 (offsets worked out inside): PHP 8.4's JIT never finished a loop
+        // counting up from -4 here (seen in the smoke test), while 8.1 and 8.4 without JIT did.
+        for ($row = 0; $row < 9; $row++) {
+            for ($col = 0; $col < 9; $col++) {
+                $dx = $col - 4;
+                $dy = $row - 4;
                 $x = $cx + $dx;
                 $y = $cy + $dy;
                 if ($x >= 0 && $x < $size && $y >= 0 && $y < $size) {
@@ -292,8 +296,10 @@ function qr_matrix(string $text): array
             if (($i === 0 && $j === 0) || ($i === 0 && $j === $na - 1) || ($i === $na - 1 && $j === 0)) {
                 continue;
             }
-            for ($dy = -2; $dy <= 2; $dy++) {
-                for ($dx = -2; $dx <= 2; $dx++) {
+            for ($row = 0; $row < 5; $row++) { // from 0 too, as above
+                for ($col = 0; $col < 5; $col++) {
+                    $dx = $col - 2;
+                    $dy = $row - 2;
                     qr_set_function($m, $fn, $al[$i] + $dx, $al[$j] + $dy, max(abs($dx), abs($dy)) !== 1);
                 }
             }
