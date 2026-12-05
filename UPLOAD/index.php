@@ -96,19 +96,6 @@ if ($sub !== '') {
     $where[] = 'l.subcategory = ?';
     $params[] = $sub;
 }
-if ($kind !== '') {
-    $where[] = 'l.kind = ?';
-    $params[] = $kind;
-}
-if ($condition !== '') {
-    $where[] = 'l.item_condition = ?';
-    $params[] = $condition;
-}
-if ($size !== '') {
-    [$sizeSql, $sizeParam] = size_filter_clause($size); // whole sizes only: "UK 1" isn't "UK 14"
-    $where[] = $sizeSql;
-    $params[] = $sizeParam;
-}
 if ($mightFit) {
     $where[] = $sizeProfileSql;
     array_push($params, ...$sizeProfileParams);
@@ -118,22 +105,46 @@ if ($q !== '') {
     $where[] = $searchSql;
     array_push($params, ...$searchParams);
 }
-if ($area !== '') {
-    $where[] = "l.show_area = 1 AND l.area_shown LIKE ?"; // only the part listers chose to show is searchable
-    $params[] = '%' . like_escape($area) . '%';
-}
 if ($meetupId) {
     $where[] = 'EXISTS (SELECT 1 FROM listing_meetups lm WHERE lm.listing_id = l.id AND lm.meetup_id = ?)';
     $params[] = $meetupId;
 }
-[$extraWhere, $extraParams] = browse_extra_filters([
-    'brand' => $brand, 'colour' => $colour, 'material' => $material, 'price_min' => $priceMin, 'price_max' => $priceMax,
-]);
+[$extraWhere, $extraParams] = browse_extra_filters(['price_min' => $priceMin, 'price_max' => $priceMax]);
 array_push($where, ...$extraWhere);
 array_push($params, ...$extraParams);
 [$detailWhere, $detailParams] = listing_detail_filter_query($detailsFilters);
 array_push($where, ...$detailWhere);
 array_push($params, ...$detailParams);
+
+// The filters that have a pick-list in the filter bar. They're kept apart so each list can
+// count what the other filters leave (see browse_facets()); the results use all of them.
+$facetWhere = [];
+if ($kind !== '') {
+    $facetWhere['kind'] = ['l.kind = ?', [$kind]];
+}
+if ($condition !== '') {
+    $facetWhere['condition'] = ['l.item_condition = ?', [$condition]];
+}
+if ($size !== '') {
+    [$sizeSql, $sizeParam] = size_filter_clause($size); // whole sizes only: "UK 1" isn't "UK 14"
+    $facetWhere['size'] = [$sizeSql, [$sizeParam]];
+}
+if ($area !== '') {
+    // only the part listers chose to show is searchable
+    $facetWhere['area'] = ['l.show_area = 1 AND l.area_shown LIKE ?', ['%' . like_escape($area) . '%']];
+}
+foreach (['brand' => $brand, 'colour' => $colour, 'material' => $material] as $facet => $value) {
+    [$facetSql, $facetParams] = browse_extra_filters([$facet => $value]);
+    if ($facetSql) {
+        $facetWhere[$facet] = [$facetSql[0], $facetParams];
+    }
+}
+$baseWhereSql = implode(' AND ', $where);
+$baseParams = $params;
+foreach ($facetWhere as [$facetSql, $facetParams]) {
+    $where[] = $facetSql;
+    array_push($params, ...$facetParams);
+}
 $whereSql = implode(' AND ', $where);
 
 $stmt = db()->prepare("SELECT COUNT(*) FROM listings l JOIN users u ON u.id = l.user_id WHERE $whereSql");
@@ -248,14 +259,42 @@ $pill = function (string $id, string $label, bool $active, string $panel, bool $
         . ($apply ? '<button type="submit" class="button small filter-apply">Apply</button>' : '')
         . '</div></details>';
 };
-/** Radio options for a single-choice filter (applies straight away). */
-$radios = function (string $name, array $options, string $current): string {
+/** Radio options for a single-choice filter (applies straight away). With $counts, each option
+    shows how many listings it would find, and options that would find none are greyed out. */
+$radios = function (string $name, array $options, string $current, ?array $counts = null): string {
     $html = '';
     foreach ($options as $value => $label) {
-        $html .= '<label class="filter-option"><input type="radio" name="' . e($name) . '" value="' . e((string) $value) . '" data-autosubmit'
-            . ((string) $value === $current ? ' checked' : '') . '> ' . e($label) . '</label>';
+        $value = (string) $value;
+        $n = $counts === null || $value === '' ? null : ($counts[$value] ?? 0);
+        $none = $n === 0 && $value !== $current;
+        $html .= '<label class="filter-option' . ($none ? ' is-empty' : '') . '"><input type="radio" name="' . e($name) . '" value="' . e($value) . '" data-autosubmit'
+            . ($value === $current ? ' checked' : '') . ($none ? ' disabled' : '') . '> ' . e($label)
+            . ($n !== null ? ' <span class="count">' . $n . '</span>' : '') . '</label>';
     }
     return $html;
+};
+
+// Pick-lists filled from what's actually listed, counted against the other filters.
+$facets = browse_facets($baseWhereSql, $baseParams, $facetWhere);
+/**
+ * A filter's list of values in use, as links (so it works without JavaScript), then a text box
+ * for anything else. Typing in the box also narrows the list (see app.js, data-facet-filter).
+ */
+$facetList = function (string $param, string $current, string $anyLabel, string $inputHtml) use ($facets, $url): string {
+    $items = $facets[$param] ?? [];
+    $html = '';
+    if ($items) {
+        $html .= '<ul class="facet-list" id="facet-' . e($param) . '">'
+            . '<li><a class="facet-option" href="' . e($url([$param => '', 'page' => 1])) . '"' . ($current === '' ? ' aria-current="true"' : '') . '>' . e($anyLabel) . '</a></li>';
+        foreach ($items as $item) {
+            $on = mb_strtolower($item['value']) === mb_strtolower($current);
+            $html .= '<li><a class="facet-option" href="' . e($url([$param => $item['value'], 'page' => 1])) . '"' . ($on ? ' aria-current="true"' : '')
+                . ' data-facet-label="' . e(mb_strtolower($item['label'])) . '">'
+                . '<span>' . e($item['label']) . '</span> <span class="count">' . $item['count'] . '</span></a></li>';
+        }
+        $html .= '<li class="facet-none hint" hidden>No matches listed. Apply to search anyway.</li></ul>';
+    }
+    return $html . $inputHtml;
 };
 ?>
 
@@ -315,16 +354,23 @@ $radios = function (string $name, array $options, string $current): string {
     <form method="get" action="./" class="filter-bar" id="browse-filters" tabindex="-1">
         <?php if ($cat !== ''): ?><input type="hidden" name="cat" value="<?= e($cat) ?>"><?php endif; ?>
         <?php if ($sub !== ''): ?><input type="hidden" name="sub" value="<?= e($sub) ?>"><?php endif; ?>
-        <div class="browse-search">
+        <div class="browse-search<?= $q !== '' ? ' has-query' : '' ?>" role="search">
             <label class="sr-only" for="q">Search listings</label>
-            <input id="q" name="q" type="search" placeholder="Search, e.g. black boots" value="<?= e($q) ?>">
-            <button type="submit" class="button">Search</button>
+            <svg class="browse-search-icon" aria-hidden="true" viewBox="0 0 24 24" width="20" height="20"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+            <input id="q" class="browse-search-input" name="q" type="search" placeholder="Search, e.g. black boots" value="<?= e($q) ?>" autocomplete="off" enterkeyhint="search">
+            <?php if ($q !== ''): ?>
+                <a class="browse-search-clear" href="<?= e($url(['q' => '', 'page' => 1])) ?>" aria-label="Clear search">
+                    <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><path d="M6 6l12 12M18 6L6 18"/></svg>
+                </a>
+            <?php endif; ?>
+            <button type="submit" class="button browse-search-go">Search</button>
         </div>
 
         <div class="filter-pills">
             <?php
             // Size: standard sizes (applies on choosing), plus "Might fit me".
-            $sizePanel = '<label class="sr-only" for="size">Size</label><select id="size" name="size" data-autosubmit><option value="">Any size</option>'
+            $sizePanel = $facetList('size', $size, 'Any size', '')
+                . '<label class="' . ($facets['size'] ? '' : 'sr-only') . '" for="size">' . ($facets['size'] ? 'All sizes' : 'Size') . '</label><select id="size" name="size" data-autosubmit><option value="">Any size</option>'
                 . size_options($size, CATEGORY_SIZE_TYPES[$cat] ?? [])
                 . ($size !== '' && !is_standard_size($size) ? '<option value="' . e($size) . '" selected>' . e($size) . '</option>' : '')
                 . '</select>';
@@ -335,20 +381,29 @@ $radios = function (string $name, array $options, string $current): string {
             }
             echo $pill('size', 'Size', $size !== '' || $mightFit, $sizePanel);
 
+            /** The text box under a list: types to narrow the list, or Apply to search for anything. */
+            $facetInput = fn (string $name, string $value, string $label, string $typeLabel, string $placeholder, string $extra = ''): string =>
+                '<label for="f-' . $name . '">' . e($facets[$name] ? $typeLabel : $label) . '</label>'
+                . '<input id="f-' . $name . '" name="' . $name . '" value="' . e($value) . '" placeholder="' . e($placeholder) . '" autocomplete="off"'
+                . ($facets[$name] ? ' data-facet-filter="facet-' . $name . '"' : '') . $extra . '>';
+
             echo $pill('brand', 'Brand', $brand !== '',
-                '<label for="f-brand">Brand or maker</label><input id="f-brand" name="brand" value="' . e($brand) . '" placeholder="e.g. Loungefly">', true);
-            echo $pill('condition', 'Condition', $condition !== '', $radios('condition', ['' => 'Any condition'] + CONDITIONS, $condition));
+                $facetList('brand', $brand, 'Any brand', $facetInput('brand', $brand, 'Brand or maker', 'Or type a brand', 'e.g. Loungefly')), true);
+            echo $pill('condition', 'Condition', $condition !== '',
+                $radios('condition', ['' => 'Any condition'] + CONDITIONS, $condition, browse_facet_count_map($facets['condition'])));
             echo $pill('colour', 'Colour', $colour !== '',
-                '<label for="f-colour">Colour</label><input id="f-colour" name="colour" value="' . e($colour) . '" placeholder="e.g. navy">', true);
+                $facetList('colour', $colour, 'Any colour', $facetInput('colour', $colour, 'Colour', 'Or type a colour', 'e.g. navy')), true);
             echo $pill('material', 'Material', $material !== '',
-                '<label for="f-material">Material</label><input id="f-material" name="material" value="' . e($material) . '" placeholder="e.g. cotton, leather">', true);
+                $facetList('material', $material, 'Any material', $facetInput('material', $material, 'Material', 'Or type a material', 'e.g. cotton, leather')), true);
             echo $pill('price', 'Price', $priceLabel !== '',
                 '<div class="price-range"><label>From<span class="money-input"><span>' . e(config('currency')) . '</span><input name="price_min" inputmode="decimal" value="' . e($priceMinText) . '" placeholder="0"></span></label>'
                 . '<label>To<span class="money-input"><span>' . e(config('currency')) . '</span><input name="price_max" inputmode="decimal" value="' . e($priceMaxText) . '" placeholder="Any"></span></label></div>'
                 . '<p class="hint">Free items count as ' . e(money(0) ?: config('currency') . '0') . '. Swaps have no price.</p>', true);
-            echo $pill('type', 'Type', $kind !== '', $radios('kind', ['' => 'Everything'] + LISTING_KINDS, $kind));
+            echo $pill('type', 'Type', $kind !== '',
+                $radios('kind', ['' => 'Everything'] + LISTING_KINDS, $kind, browse_facet_count_map($facets['kind'])));
             echo $pill('area', 'Area', $area !== '',
-                '<label for="f-area">Area</label><input id="f-area" name="area" value="' . e($area) . '" placeholder="e.g. Gloucester" list="area-suggestions" autocomplete="off">' . area_datalist()
+                $facetList('area', $area, 'Anywhere', $facetInput('area', $area, 'Area', 'Or type an area', 'e.g. Gloucester',
+                    $facets['area'] ? '' : ' list="area-suggestions"') . ($facets['area'] ? '' : area_datalist()))
                 . '<p class="hint">Only listings that show an area can match.</p>', true);
             if ($moreFields) {
                 $morePanel = '';

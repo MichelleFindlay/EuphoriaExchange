@@ -322,6 +322,7 @@ function render_header(string $title): void
                             </svg>
                             <span class="sr-only">Favourites</span>
                         </a>
+                        <?= search_dropdown() ?>
                         <?= notification_bell($unreadNotifications, $page === 'notifications', true) ?>
                         <div class="account-menu">
                             <a class="icon-nav" href="account" id="account-toggle" aria-label="Account" title="Account"
@@ -449,6 +450,8 @@ function render_footer(): void
             <a class="footer-brand-link" href="https://github.com/MichelleFindlay/EuphoriaExchange" target="_blank" rel="noopener noreferrer">EuphoriaExchange</a>
             <span aria-hidden="true">-</span>
             <span><?= e(app_version()) ?></span>
+            <span aria-hidden="true">-</span>
+            <a class="footer-brand-link" href="https://github.com/MichelleFindlay/EuphoriaExchange/blob/main/LICENSE" target="_blank" rel="noopener noreferrer license">GPL-3.0 license</a>
             <span class="footer-brand-lead" aria-hidden="true">-</span>
             <span class="footer-brand-extra">
                 <a class="footer-brand-link" href="https://github.com/MichelleFindlay/EuphoriaExchange/issues" target="_blank" rel="noopener noreferrer">Report a Bug</a>
@@ -604,6 +607,38 @@ function nav_icon(string $href): string
     return isset($paths[$href])
         ? '<svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24" focusable="false">' . $paths[$href] . '</svg>'
         : '';
+}
+
+/**
+ * The search icon in the header. Opens a small search box (like the notifications dropdown);
+ * without JavaScript it's a plain link to Browse, which has the full search and filters.
+ */
+function search_dropdown(): string
+{
+    $q = is_string($_GET['q'] ?? null) ? mb_substr(trim($_GET['q']), 0, 100) : '';
+    $html = '<div class="notify-menu search-menu">'
+        . '<a class="icon-nav" href="./#browse-filters" id="search-toggle" aria-label="Search" title="Search"'
+        . ' aria-haspopup="dialog" aria-expanded="false" aria-controls="search-panel">'
+        . '<svg aria-hidden="true" viewBox="0 0 24 24" focusable="false"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg>'
+        . '<span class="sr-only">Search</span></a>'
+        . '<div class="notify-panel search-panel" id="search-panel" role="dialog" aria-labelledby="search-title" hidden>'
+        . '<div class="notify-panel-head"><h2 id="search-title">Search listings</h2></div>'
+        . '<form method="get" action="./" class="search-panel-form">'
+        . '<div class="browse-search">'
+        . '<label class="sr-only" for="nav-q">Search listings</label>'
+        . '<svg class="browse-search-icon" aria-hidden="true" viewBox="0 0 24 24" width="20" height="20"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>'
+        . '<input id="nav-q" class="browse-search-input" name="q" type="search" placeholder="e.g. black boots" value="' . e($q) . '" autocomplete="off" enterkeyhint="search">'
+        . '<button type="submit" class="button browse-search-go">Search</button>'
+        . '</div></form>';
+    $cats = function_exists('enabled_categories') ? enabled_categories() : [];
+    if ($cats) {
+        $html .= '<div class="search-panel-cats"><p class="hint">Or browse a category</p><ul>';
+        foreach ($cats as $slug => $c) {
+            $html .= '<li><a class="filter-chip" href="./?cat=' . e(rawurlencode((string) $slug)) . '">' . e($c['name']) . '</a></li>';
+        }
+        $html .= '</ul></div>';
+    }
+    return $html . '<a class="notify-panel-all" href="./#browse-filters">More filters on Browse</a></div></div>';
 }
 
 function notification_bell(int $unread, bool $current, bool $dropdown): string

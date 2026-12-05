@@ -482,6 +482,25 @@ $assert(str_contains(saved_search_url($sizesSearch), 'might_fit=1') && !str_cont
 $assert(push_category_for_tag('search-3-9') === 'searches', 'instant saved-search alerts have their own push category');
 $assert(in_array('saved_search', MEMBER_NOTIFICATION_TYPES, true), 'instant saved-search alerts are a notification type');
 
+/* Browse filter lists: filled from listings, each counted against the other filters. */
+$facetRows = [
+    ['kind' => 'sell', 'item_condition' => 'good', 'size' => 'UK 14, M', 'details' => '{"brand":"Nike","colour":"Black"}', 'show_area' => 1, 'area_shown' => 'Bristol', 'm_colour' => 1],
+    ['kind' => 'swap', 'item_condition' => 'new', 'size' => 'M', 'details' => '{"brand":"nike","colour":"Navy"}', 'show_area' => 0, 'area_shown' => 'Leeds', 'm_colour' => 0],
+    ['kind' => 'free', 'item_condition' => null, 'size' => '', 'details' => '{"brand":"Adidas","colour":"black"}', 'show_area' => 1, 'area_shown' => 'Bristol', 'm_colour' => 1],
+    ['kind' => 'sell', 'item_condition' => 'good', 'size' => '', 'details' => 'not json', 'show_area' => 1, 'area_shown' => '', 'm_colour' => 1],
+];
+$facetLists = browse_facet_counts($facetRows, ['colour']);
+$facetFlat = static fn (array $list): array => array_column($list, 'count', 'label');
+$assert($facetFlat($facetLists['colour']) === ['Black' => 2, 'Navy' => 1],
+    'a filter\'s own list ignores that filter and groups values ignoring case');
+$assert($facetFlat($facetLists['brand']) === ['Adidas' => 1, 'Nike' => 1],
+    'other lists only count listings the active filters leave');
+$assert($facetFlat($facetLists['size']) === ['M' => 1, 'UK 14' => 1], 'sizes listed together are counted separately');
+$assert($facetFlat($facetLists['area']) === ['Bristol' => 2], 'only areas listers chose to show are listed');
+$assert(browse_facet_count_map($facetLists['condition']) === ['good' => 2] && browse_facet_count_map($facetLists['kind'])['free'] === 1,
+    'condition and type options carry their counts; empty conditions are skipped');
+$assert(browse_facet_counts([], [])['brand'] === [], 'with no listings every list is empty');
+
 /* Help: every help icon's "More help" link goes to a heading on the default Help page. */
 require_once __DIR__ . '/../UPLOAD/lib/core/pages_lib.php';
 preg_match_all('/^#{2,3}\s+(.+)$/m', default_help_text(), $helpHeadings);

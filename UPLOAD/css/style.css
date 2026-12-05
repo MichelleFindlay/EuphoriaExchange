@@ -1052,9 +1052,33 @@ html.a11y-contrast .heart { outline: 2px solid #000; }
 .save-search-button { display: inline-flex; align-items: center; gap: 8px; border-radius: 8px; border-color: var(--border); color: var(--text); }
 .save-search-button svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
 .filter-bar { border-top: 1px solid var(--border); padding-top: 14px; margin-top: 8px; }
-.browse-search { display: flex; gap: 8px; margin-bottom: 12px; max-width: 40rem; }
-.browse-search input { flex: 1; }
-.browse-search .button { margin-top: 0; }
+/* Search: one rounded field with the icon, a clear button and Search inside it. */
+.browse-search {
+    display: flex; align-items: center; gap: 4px; margin-bottom: 14px; max-width: 40rem;
+    padding: 5px 5px 5px 14px; border: 1.5px solid var(--border); border-radius: 999px;
+    background: var(--surface); box-shadow: var(--shadow);
+    transition: border-color .15s, box-shadow .15s;
+}
+.browse-search:hover { border-color: var(--muted); }
+.browse-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent); }
+.browse-search-icon { flex: none; width: 1.25rem; height: 1.25rem; fill: none; stroke: var(--muted); stroke-width: 2.2; stroke-linecap: round; transition: stroke .15s; }
+.browse-search:focus-within .browse-search-icon { stroke: var(--accent); }
+.browse-search input.browse-search-input[type=search] {
+    flex: 1; min-width: 0; width: auto; margin: 0; padding: 8px 6px;
+    border: 0; border-radius: 0; background: transparent; font-size: 1rem;
+    -webkit-appearance: none; appearance: none;
+}
+.browse-search input.browse-search-input[type=search]:focus { outline: none; }
+.browse-search input[type=search]::placeholder { color: var(--muted); opacity: 1; }
+.browse-search input[type=search]::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+.browse-search-clear {
+    flex: none; display: inline-flex; align-items: center; justify-content: center;
+    width: 32px; height: 32px; border-radius: 50%; color: var(--muted); text-decoration: none;
+}
+.browse-search-clear svg { fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
+.browse-search-clear:hover { background: var(--surface-2); color: var(--text); }
+.browse-search .button.browse-search-go { flex: none; margin: 0; padding: 8px 20px; }
+html.a11y-contrast .browse-search { border: 2px solid var(--text); }
 .filter-pills { display: flex; flex-wrap: wrap; gap: 8px; }
 .filter-pill { position: relative; }
 .filter-pill > summary {
@@ -1080,6 +1104,22 @@ html.a11y-contrast .heart { outline: 2px solid #000; }
 .filter-option { display: flex !important; align-items: center; gap: 8px; font-weight: 400 !important; margin: 4px 0 !important; padding: 6px 4px; border-radius: 6px; cursor: pointer; }
 .filter-option:hover { background: var(--surface-2); }
 .filter-apply { margin-top: 10px !important; width: 100%; }
+.filter-option .count { margin-left: auto; }
+.filter-option.is-empty { color: var(--muted); cursor: default; }
+.filter-option.is-empty:hover { background: transparent; }
+/* Values in use (brands, colours, areas...), each a link with how many listings it finds. */
+.facet-list { list-style: none; margin: 0 0 6px; padding: 0 0 8px; border-bottom: 1px solid var(--border); max-height: 15rem; overflow-y: auto; overscroll-behavior: contain; }
+.facet-option {
+    display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 6px;
+    color: var(--text); text-decoration: none; font-size: .95rem;
+}
+.facet-option span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.facet-option .count { margin-left: auto; flex: none; }
+.facet-option:hover { background: var(--surface-2); }
+.facet-option[aria-current] { background: var(--blue-soft); font-weight: 600; }
+.facet-option[aria-current]::after { content: "✓"; margin-left: 4px; color: var(--blue-text); }
+.facet-option:not([data-facet-label])[aria-current]::after { margin-left: auto; }
+.facet-none { padding: 6px 8px; margin: 0; }
 .filter-links, .filter-links ul { list-style: none; margin: 0; padding: 0; }
 .filter-links a { display: flex; justify-content: space-between; gap: 12px; padding: 6px 8px; border-radius: 6px; color: var(--text); text-decoration: none; }
 .filter-links a:hover { background: var(--surface-2); }
@@ -1104,6 +1144,8 @@ html.a11y-contrast .heart { outline: 2px solid #000; }
     .browse-head h1 { font-size: 1.35rem; }
     .save-search-form, .save-search-button { width: 100%; justify-content: center; }
     .filter-pill > summary { padding: 6px 10px 6px 12px; font-size: .9rem; }
+    .browse-search { padding-left: 12px; }
+    .browse-search .button.browse-search-go { padding: 8px 14px; }
     .filter-panel, .filter-pill:nth-last-child(-n+3) .filter-panel {
         position: fixed; left: 12px; right: 12px; bottom: 12px; top: auto; width: auto; max-width: none; max-height: 70vh;
         border-radius: 16px; box-shadow: 0 -6px 30px rgba(0, 0, 0, .25);
@@ -1525,6 +1567,15 @@ html.a11y-motion .photo-tile img { transition: none; }
 }
 html.a11y-contrast .notify-panel { border-width: 2px; }
 
+/* Search dropdown (the magnifier in the header): same panel as notifications. */
+.main-nav .search-panel-form { display: block; min-height: 0; padding: 14px; }
+.search-panel .browse-search { margin: 0; max-width: none; box-shadow: none; }
+.search-panel-cats { padding: 0 14px 14px; }
+.search-panel-cats .hint { margin: 0 0 8px; }
+.search-panel-cats ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.main-nav .search-panel-cats a { min-height: 0; padding: 5px 12px; font-size: .88rem; }
+.main-nav .search-panel-cats a:hover { color: var(--accent); border-color: var(--accent); }
+
 /* Windows high contrast and other forced-colour modes. The system replaces colours,
    so anything that relied on a background alone gets a real border, and selected or
    current states use the system highlight colour. */
@@ -1538,6 +1589,8 @@ html.a11y-contrast .notify-panel { border-width: 2px; }
     .flash, .announcement, .error-summary, .checkin-box, .pause-panel, .message-refs, .bundle-link,
     .admin-panel, .review-card, .card, .bubble-body, .field-error, .a11y-panel, .notify-panel { border: 1px solid CanvasText; }
     .notify-dot { forced-color-adjust: none; background: Highlight; }
+    .browse-search { border: 1px solid CanvasText; }
+    .browse-search:focus-within { outline: 3px solid Highlight; outline-offset: 2px; }
     [aria-current="page"], .heart.is-on, .favourite-text.is-on { outline: 2px solid Highlight; }
     .bundle-pick:has(input:checked) { outline: 3px solid Highlight; }
     [aria-invalid="true"] { outline: 2px dashed Highlight; outline-offset: 2px; }

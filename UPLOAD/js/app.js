@@ -23,6 +23,8 @@
       if (panel && !panel.hidden) return; // Esc closes the accessibility panel first
       var notifications = document.getElementById('notify-panel');
       if (notifications && !notifications.hidden) return; // ...and the notifications dropdown
+      var searchMenu = document.getElementById('search-panel');
+      if (searchMenu && !searchMenu.hidden) return; // ...and the search dropdown
       var accountMenu = document.getElementById('account-panel');
       if (accountMenu && !accountMenu.hidden) return; // ...and the account menu
       var openTip = document.querySelector('.help-tip.is-open, .help-tip:focus-within');
@@ -1881,6 +1883,60 @@
     el.addEventListener('change', update);
   });
   update();
+})();
+
+/* Browse filter lists: typing in the box under a list (brand, colour...) narrows the list. */
+(function () {
+  document.querySelectorAll('[data-facet-filter]').forEach(function (input) {
+    var list = document.getElementById(input.getAttribute('data-facet-filter'));
+    if (!list) return;
+    var none = list.querySelector('.facet-none');
+    var update = function () {
+      var term = input.value.trim().toLowerCase();
+      var shown = 0;
+      list.querySelectorAll('[data-facet-label]').forEach(function (link) {
+        var match = term === '' || link.getAttribute('data-facet-label').indexOf(term) !== -1;
+        link.parentNode.hidden = !match;
+        if (match) shown++;
+      });
+      if (none) none.hidden = shown > 0;
+    };
+    input.addEventListener('input', update);
+  });
+})();
+
+/* The search dropdown under the magnifier in the header. Without JavaScript the icon links to Browse. */
+(function () {
+  var toggle = document.getElementById('search-toggle');
+  var panel = document.getElementById('search-panel');
+  if (!toggle || !panel) return;
+  var input = panel.querySelector('input[type="search"]');
+  var open = function () {
+    panel.hidden = false;
+    toggle.setAttribute('aria-expanded', 'true');
+    if (input) { input.focus(); input.select(); }
+  };
+  var close = function (returnFocus) {
+    if (panel.hidden) return;
+    panel.hidden = true;
+    toggle.setAttribute('aria-expanded', 'false');
+    if (returnFocus) toggle.focus();
+  };
+  toggle.addEventListener('click', function (ev) {
+    if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button === 1) return; // opening the page in a new tab
+    ev.preventDefault();
+    if (panel.hidden) open(); else close(true);
+  });
+  document.addEventListener('click', function (ev) {
+    if (!panel.hidden && !panel.contains(ev.target) && !toggle.contains(ev.target)) close(false);
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape' && !panel.hidden) close(true);
+  });
+  // Leaving the dropdown with Tab closes it, so it never hides what comes next.
+  panel.addEventListener('focusout', function (ev) {
+    if (ev.relatedTarget && !panel.contains(ev.relatedTarget) && ev.relatedTarget !== toggle) close(false);
+  });
 })();
 
 /* The account menu under the profile icon. Without JavaScript the icon is a plain link to the Account page. */

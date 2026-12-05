@@ -119,6 +119,108 @@ function browse_extra_filters(array $c): array
     return [$where, $params];
 }
 
+/** The filter-bar lists filled from listings (see browse_facets()). */
+const BROWSE_FACETS = ['kind', 'condition', 'size', 'brand', 'colour', 'material', 'area'];
+/** How many listings browse_facets() reads, newest first, and how many values each list shows. */
+const BROWSE_FACET_ROW_LIMIT = 3000;
+const BROWSE_FACET_LIST_LIMIT = 40;
+
+/**
+ * Pick-lists for the browse filter bar, from the listings a visitor could see.
+ * $baseWhereSql/$baseParams are every filter except the ones with a list; $facetWhere holds
+ * those ([sql, params] by facet name). Each list counts the listings the *other* filters leave,
+ * so picking a brand still shows the other brands, but narrows the colours.
+ */
+function browse_facets(string $baseWhereSql, array $baseParams, array $facetWhere): array
+{
+    $flags = '';
+    $params = [];
+    foreach ($facetWhere as $facet => [$sql, $facetParams]) {
+        if (!in_array($facet, BROWSE_FACETS, true)) {
+            continue;
+        }
+        $flags .= ", ($sql) AS m_$facet";
+        array_push($params, ...$facetParams);
+    }
+    try {
+        $stmt = db()->prepare("SELECT l.kind, l.item_condition, l.size, l.details, l.show_area, l.area_shown$flags
+            FROM listings l JOIN users u ON u.id = l.user_id WHERE $baseWhereSql
+            ORDER BY l.created_at DESC LIMIT " . BROWSE_FACET_ROW_LIMIT);
+        $stmt->execute([...$params, ...$baseParams]);
+        return browse_facet_counts($stmt->fetchAll(), array_keys($facetWhere));
+    } catch (PDOException $ex) {
+        error_log('Euphoria Exchange: could not build browse filter lists: ' . $ex->getMessage());
+        return browse_facet_counts([], []);
+    }
+}
+
+/**
+ * Counts each facet's values over $rows (listing rows with m_<facet> flags for the $active
+ * filters). Returns facet => list of ['value' => ..., 'label' => ..., 'count' => n], most
+ * listings first. Text values are grouped ignoring case and shown in their most used spelling.
+ */
+function browse_facet_counts(array $rows, array $active): array
+{
+    $tally = array_fill_keys(BROWSE_FACETS, []);
+    foreach ($rows as $row) {
+        try {
+            $details = listing_detail_values($row);
+        } catch (JsonException) {
+            $details = [];
+        }
+        foreach (BROWSE_FACETS as $facet) {
+            foreach ($active as $other) {
+                if ($other !== $facet && empty($row['m_' . $other])) {
+                    continue 2; // another filter rules this listing out
+                }
+            }
+            $values = match ($facet) {
+                'kind' => [(string) ($row['kind'] ?? '')],
+                'condition' => [(string) ($row['item_condition'] ?? '')],
+                'size' => preg_split('/\s*[,;\/|\r\n]+\s*/u', (string) ($row['size'] ?? '')) ?: [],
+                'area' => !empty($row['show_area']) ? [(string) ($row['area_shown'] ?? '')] : [],
+                default => array_map(
+                    static fn (string $k): string => $details[$k] ?? '',
+                    match ($facet) { 'brand' => BRAND_DETAIL_KEYS, 'colour' => COLOUR_DETAIL_KEYS, default => MATERIAL_DETAIL_KEYS }
+                ),
+            };
+            $seen = [];
+            foreach ($values as $value) {
+                $value = trim(preg_replace('/\s+/u', ' ', $value) ?? '');
+                $key = mb_strtolower($value);
+                if ($value === '' || mb_strlen($value) > 60 || isset($seen[$key])) {
+                    continue;
+                }
+                $seen[$key] = true;
+                $tally[$facet][$key]['count'] = ($tally[$facet][$key]['count'] ?? 0) + 1;
+                $tally[$facet][$key]['spellings'][$value] = ($tally[$facet][$key]['spellings'][$value] ?? 0) + 1;
+            }
+        }
+    }
+    $lists = [];
+    foreach ($tally as $facet => $entries) {
+        $list = [];
+        foreach ($entries as $entry) {
+            arsort($entry['spellings']);
+            $label = (string) array_key_first($entry['spellings']);
+            $list[] = ['value' => $label, 'label' => $label, 'count' => $entry['count']];
+        }
+        usort($list, static fn (array $a, array $b): int => [$b['count'], mb_strtolower($a['label'])] <=> [$a['count'], mb_strtolower($b['label'])]);
+        $lists[$facet] = array_slice($list, 0, BROWSE_FACET_LIST_LIMIT);
+    }
+    return $lists;
+}
+
+/** A facet list as value => count, for looking up the count of a known option. */
+function browse_facet_count_map(array $list): array
+{
+    $map = [];
+    foreach ($list as $item) {
+        $map[$item['value']] = $item['count'];
+    }
+    return $map;
+}
+
 /** A price filter box ("12", "12.50", "£12") as pence, or 0 if empty or invalid. */
 function price_filter_pence(string $value): int
 {
