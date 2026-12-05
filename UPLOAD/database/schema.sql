@@ -148,6 +148,7 @@ CREATE TABLE IF NOT EXISTS listings (
     updated_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     availability_confirmed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     availability_reminder_at DATETIME NULL,
+    view_count     INT UNSIGNED NOT NULL DEFAULT 0,
     KEY listings_browse (status, category, subcategory, created_at),
     KEY listings_recent (status, created_at),
     KEY listings_photo (photo),

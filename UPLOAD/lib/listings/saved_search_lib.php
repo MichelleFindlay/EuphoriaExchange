@@ -119,6 +119,36 @@ function browse_extra_filters(array $c): array
     return [$where, $params];
 }
 
+/**
+ * The listings a visitor may see when browsing or searching: live, in switched-on categories,
+ * from members who aren't suspended or paused, minus members blocked either way (admins see
+ * past blocks) and, for members, their muted words and categories.
+ * Returns [where clauses, params, whether a mute filter applies]. Needs "listings l JOIN users u".
+ */
+function browse_visible_where(?array $viewer): array
+{
+    $available = [];
+    $params = [];
+    foreach (enabled_categories() as $slug => $category) {
+        $available[] = '(l.category = ? AND l.subcategory IN (' . implode(',', array_fill(0, count($category['subs']), '?')) . '))';
+        $params[] = $slug;
+        array_push($params, ...array_keys($category['subs']));
+    }
+    $where = ["l.status = 'active'", 'u.is_banned = 0', 'u.listings_paused_at IS NULL',
+        $available ? '(' . implode(' OR ', $available) . ')' : '0 = 1'];
+    [$blockSql, $blockParams] = member_listing_visibility_filter($viewer && !is_admin($viewer) ? (int) $viewer['id'] : 0);
+    if ($blockSql !== '') {
+        $where[] = $blockSql;
+        array_push($params, ...$blockParams);
+    }
+    [$muteSql, $muteParams] = $viewer && is_approved($viewer) ? muted_listing_filter($viewer) : ['', []];
+    if ($muteSql !== '') {
+        $where[] = $muteSql;
+        array_push($params, ...$muteParams);
+    }
+    return [$where, $params, $muteSql !== ''];
+}
+
 /** The filter-bar lists filled from listings (see browse_facets()). */
 const BROWSE_FACETS = ['kind', 'condition', 'size', 'brand', 'colour', 'material', 'area'];
 /** How many listings browse_facets() reads, newest first, and how many values each list shows. */
@@ -313,55 +343,83 @@ function saved_search_url(array $criteria): string
 
 function saved_search_name(array $criteria): string
 {
-    $parts = [];
+    return mb_substr(implode(' · ', array_column(saved_search_chips($criteria), 'label')) ?: 'All listings', 0, 120);
+}
+
+/**
+ * A saved search's filters as chips, like the ones on Browse: each ['label' => ..., 'key' => ...],
+ * where the key names what saved_search_without() clears ("brand", "price", "details:author"...).
+ */
+function saved_search_chips(array $criteria): array
+{
+    $criteria = array_replace(saved_search_defaults(), $criteria);
+    $chips = [];
     if ($criteria['q'] !== '') {
-        $parts[] = '“' . $criteria['q'] . '”';
+        $chips[] = ['label' => '“' . $criteria['q'] . '”', 'key' => 'q'];
     }
     if ($criteria['sub'] !== '') {
-        $parts[] = subcategory_name($criteria['cat'], $criteria['sub']);
+        $chips[] = ['label' => subcategory_name($criteria['cat'], $criteria['sub']), 'key' => 'sub'];
     } elseif ($criteria['cat'] !== '') {
-        $parts[] = category_name($criteria['cat']);
+        $chips[] = ['label' => category_name($criteria['cat']), 'key' => 'cat'];
     }
     if ($criteria['area'] !== '') {
-        $parts[] = $criteria['area'];
+        $chips[] = ['label' => $criteria['area'], 'key' => 'area'];
     }
-    if ($criteria['kind'] !== '') {
-        $parts[] = LISTING_KINDS[$criteria['kind']];
+    if ($criteria['kind'] !== '' && isset(LISTING_KINDS[$criteria['kind']])) {
+        $chips[] = ['label' => LISTING_KINDS[$criteria['kind']], 'key' => 'kind'];
     }
-    if ($criteria['condition'] !== '') {
-        $parts[] = CONDITIONS[$criteria['condition']];
+    if ($criteria['condition'] !== '' && isset(CONDITIONS[$criteria['condition']])) {
+        $chips[] = ['label' => CONDITIONS[$criteria['condition']], 'key' => 'condition'];
     }
     if ($criteria['size'] !== '') {
-        $parts[] = 'Size ' . $criteria['size'];
+        $chips[] = ['label' => 'Size ' . $criteria['size'], 'key' => 'size'];
     }
     if (!empty($criteria['my_sizes'])) {
-        $parts[] = 'In my sizes';
+        $chips[] = ['label' => 'In my sizes', 'key' => 'my_sizes'];
     }
     foreach (['brand' => 'Brand', 'colour' => 'Colour', 'material' => 'Material'] as $key => $label) {
         if (($criteria[$key] ?? '') !== '') {
-            $parts[] = $label . ': ' . $criteria[$key];
+            $chips[] = ['label' => $label . ': ' . $criteria[$key], 'key' => $key];
         }
     }
     if (!empty($criteria['price_min']) || !empty($criteria['price_max'])) {
-        $parts[] = !empty($criteria['price_max'])
+        $chips[] = ['label' => !empty($criteria['price_max'])
             ? (!empty($criteria['price_min']) ? money((int) $criteria['price_min']) . '–' . money((int) $criteria['price_max']) : 'Up to ' . money((int) $criteria['price_max']))
-            : 'From ' . money((int) $criteria['price_min']);
+            : 'From ' . money((int) $criteria['price_min']), 'key' => 'price'];
     }
-    if ($criteria['meetup']) {
-        $meetup = find_meetup((int) $criteria['meetup']);
-        if ($meetup) {
-            $parts[] = meetup_label($meetup);
-        }
+    if ($criteria['meetup'] && function_exists('find_meetup') && ($meetup = find_meetup((int) $criteria['meetup']))) {
+        $chips[] = ['label' => meetup_label($meetup), 'key' => 'meetup'];
     }
-    foreach ($criteria['details'] ?? [] as $key => $value) {
+    foreach (is_array($criteria['details']) ? $criteria['details'] : [] as $key => $value) {
         foreach (listing_detail_field_catalog() as $fields) {
             if (isset($fields[$key])) {
-                $parts[] = $fields[$key]['label'] . ': ' . $value;
+                $chips[] = ['label' => $fields[$key]['label'] . ': ' . $value, 'key' => 'details:' . $key];
                 break;
             }
         }
     }
-    return mb_substr(implode(' · ', $parts) ?: 'All listings', 0, 120);
+    return $chips;
+}
+
+/** A saved search with one chip's filter taken off (see saved_search_chips()). */
+function saved_search_without(array $criteria, string $key): array
+{
+    $criteria = array_replace(saved_search_defaults(), $criteria);
+    $defaults = saved_search_defaults();
+    if (str_starts_with($key, 'details:')) {
+        unset($criteria['details'][substr($key, 8)]);
+    } elseif ($key === 'price') {
+        $criteria['price_min'] = $criteria['price_max'] = 0;
+    } elseif ($key === 'cat') {
+        $criteria['cat'] = $criteria['sub'] = '';
+        $criteria['details'] = []; // details belong to a category
+    } elseif ($key === 'sub') {
+        $criteria['sub'] = '';
+        $criteria['details'] = [];
+    } elseif (array_key_exists($key, $defaults)) {
+        $criteria[$key] = $defaults[$key];
+    }
+    return $criteria;
 }
 
 /**

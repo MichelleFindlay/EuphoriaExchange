@@ -65,6 +65,9 @@ if ($user && !$isOwner && ($_GET['show'] ?? '') !== '1' && listing_is_muted($l, 
     exit;
 }
 $bundles = $l['status'] === 'active' ? listing_bundles((int) $l['id'], $user) : [];
+record_listing_view($l, $viewer); // a total for the seller's stats; not who looked
+$similar = $l['status'] === 'active' ? similar_listings($l, $viewer) : [];
+favourite_counts(array_column($similar, 'id'));
 
 render_header($l['title']);
 ?>
@@ -74,7 +77,7 @@ render_header($l['title']);
     <a href="./?cat=<?= e(urlencode($l['category'])) ?>&amp;sub=<?= e(urlencode($l['subcategory'])) ?>"><?= e(subcategory_name($l['category'], $l['subcategory'])) ?></a>
 </p>
 
-<article class="listing">
+<article class="listing"<?= $l['status'] === 'active' && !$isOwner ? ' data-recently-viewed="' . (int) $l['id'] . '"' : '' ?>>
     <div class="gallery">
         <div class="listing-photo<?= $photos ? '' : ' no-photo' ?>">
             <?php if ($photos): ?>
@@ -289,4 +292,17 @@ render_header($l['title']);
         <?php endif; ?>
     </div>
 </article>
+<?php if ($similar): ?>
+    <section class="similar-listings" aria-labelledby="similar-heading">
+        <div class="section-head">
+            <h2 id="similar-heading">More like this</h2>
+            <a href="./?<?= e(http_build_query(['cat' => $l['category'], 'sub' => $l['subcategory']])) ?>">See all in <?= e(subcategory_name($l['category'], $l['subcategory'])) ?></a>
+        </div>
+        <div class="grid grid-row">
+            <?php foreach ($similar as $s): ?>
+                <?= listing_card($s) ?>
+            <?php endforeach; ?>
+        </div>
+    </section>
+<?php endif; ?>
 <?php render_footer();

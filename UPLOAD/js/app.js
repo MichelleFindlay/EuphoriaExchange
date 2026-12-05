@@ -8,6 +8,7 @@
   if (exitLink) {
     var quickExit = function () {
       var url = exitLink.href;
+      try { window.localStorage.removeItem('ee-recently-viewed'); } catch (e) { /* storage unavailable */ }
       document.title = 'Weather';
       document.body.style.display = 'none';
       window.location.replace(url);
@@ -1903,6 +1904,316 @@
     };
     input.addEventListener('input', update);
   });
+})();
+
+/* Listing form: a short checklist of what helps a listing get found (a photo, size, brand, colour,
+   a fuller description), ticked off as the form is filled in. Advice only; nothing is required. */
+(function () {
+  var form = document.getElementById('listing-form');
+  var box = document.getElementById('listing-tips');
+  var list = document.getElementById('listing-tips-list');
+  if (!form || !box || !list) return;
+  var keys = function (attr) { return (box.getAttribute(attr) || '').split(',').filter(Boolean); };
+  var brandKeys = keys('data-brand-keys');
+  var colourKeys = keys('data-colour-keys');
+  var visible = function (el) { return el && !el.closest('[hidden]'); };
+  // The detail boxes for these keys that apply to the chosen category: null if none do,
+  // otherwise whether any has been filled in.
+  var detailState = function (detailKeys) {
+    var shown = false;
+    var filled = false;
+    detailKeys.forEach(function (key) {
+      var input = form.querySelector('[name="details[' + key + ']"]');
+      if (visible(input)) {
+        shown = true;
+        if (input.value.trim() !== '') filled = true;
+      }
+    });
+    return shown ? filled : null;
+  };
+  var photoCount = function () {
+    var kept = form.querySelectorAll('#photo-manager .photo-tile').length
+      - form.querySelectorAll('input[name="remove_photos[]"]:checked').length;
+    var picker = document.getElementById('photos');
+    return kept + (picker && picker.files ? picker.files.length : 0);
+  };
+  var update = function () {
+    var tips = [];
+    tips.push({ done: photoCount() > 0, text: 'Add a photo. Listings with photos get far more messages.' });
+    var sizeField = document.getElementById('size-field');
+    if (visible(sizeField)) {
+      var select = sizeField.querySelector('select');
+      var other = sizeField.querySelector('.size-other');
+      var size = select ? select.value : '';
+      var hasSize = size !== '' && (size !== select.options[select.options.length - 1].value || (other && other.value.trim() !== ''));
+      tips.push({ done: hasSize, text: 'Add a size, so it shows up for people filtering by size or using “Might fit me”.' });
+    }
+    var brand = detailState(brandKeys);
+    if (brand !== null) tips.push({ done: brand, text: 'Add the brand or maker. People can pick brands from a list on Browse.' });
+    var colour = detailState(colourKeys);
+    if (colour !== null) tips.push({ done: colour, text: 'Add the colour, so it appears when people filter by colour.' });
+    var description = document.getElementById('description');
+    if (description) tips.push({ done: description.value.trim().length >= 60, text: 'Say a bit more in the description: fit, flaws, why you\'re letting it go.' });
+
+    list.textContent = '';
+    tips.forEach(function (tip) {
+      var li = document.createElement('li');
+      li.className = tip.done ? 'is-done' : '';
+      var label = document.createElement('span');
+      label.textContent = tip.text;
+      li.appendChild(label);
+      if (!tip.done) {
+        var sr = document.createElement('span');
+        sr.className = 'sr-only';
+        sr.textContent = ' (not done yet)';
+        label.appendChild(sr);
+      } else {
+        var srDone = document.createElement('span');
+        srDone.className = 'sr-only';
+        srDone.textContent = ' (done)';
+        label.appendChild(srDone);
+      }
+      list.appendChild(li);
+    });
+    box.hidden = tips.length === 0;
+  };
+  // After the form's own handlers have shown or hidden the fields for the chosen category.
+  var later = function () { setTimeout(update, 0); };
+  form.addEventListener('input', later);
+  form.addEventListener('change', later);
+  update();
+})();
+
+/* Search suggestions: as people type in a search box, matching categories, brands (with how many
+   listings each finds) and listing titles appear underneath (search-suggest.php). Arrow keys move
+   through them, Enter opens one, Esc closes the list. Without JavaScript the boxes just search. */
+(function () {
+  if (!window.fetch || !window.URLSearchParams) return;
+  var ICONS = {
+    category: '<svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>',
+    brand: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/></svg>',
+    listing: '<svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>'
+  };
+  var highlight = function (el, text, query) {
+    var i = text.toLowerCase().indexOf(query.toLowerCase());
+    if (i < 0 || !query) { el.textContent = text; return; }
+    el.appendChild(document.createTextNode(text.slice(0, i)));
+    var mark = document.createElement('mark');
+    mark.textContent = text.slice(i, i + query.length);
+    el.appendChild(mark);
+    el.appendChild(document.createTextNode(text.slice(i + query.length)));
+  };
+  document.querySelectorAll('input.browse-search-input').forEach(function (input, n) {
+    var wrap = input.closest('.browse-search');
+    if (!wrap) return;
+    var listId = 'search-suggest-' + n;
+    var list = document.createElement('ul');
+    list.className = 'search-suggest';
+    list.id = listId;
+    list.setAttribute('role', 'listbox');
+    list.setAttribute('aria-label', 'Search suggestions');
+    list.hidden = true;
+    var status = document.createElement('p');
+    status.className = 'sr-only';
+    status.setAttribute('aria-live', 'polite');
+    wrap.appendChild(list);
+    wrap.appendChild(status);
+    input.setAttribute('role', 'combobox');
+    input.setAttribute('aria-autocomplete', 'list');
+    input.setAttribute('aria-expanded', 'false');
+    input.setAttribute('aria-controls', listId);
+
+    var items = [];
+    var active = -1;
+    var timer = null;
+    var controller = null;
+    var lastQuery = '';
+    var close = function () {
+      list.hidden = true;
+      input.setAttribute('aria-expanded', 'false');
+      input.removeAttribute('aria-activedescendant');
+      setActive(-1);
+    };
+    var open = function () {
+      if (!items.length) return;
+      list.hidden = false;
+      input.setAttribute('aria-expanded', 'true');
+    };
+    var setActive = function (i) {
+      active = i;
+      items.forEach(function (li, j) {
+        li.classList.toggle('is-active', j === i);
+        li.setAttribute('aria-selected', j === i ? 'true' : 'false');
+      });
+      if (i >= 0 && items[i]) {
+        input.setAttribute('aria-activedescendant', items[i].id);
+        if (items[i].scrollIntoView) items[i].scrollIntoView({ block: 'nearest' });
+      } else {
+        input.removeAttribute('aria-activedescendant');
+      }
+    };
+    var render = function (suggestions, query) {
+      list.textContent = '';
+      items = [];
+      active = -1;
+      suggestions.forEach(function (s, i) {
+        var li = document.createElement('li');
+        li.id = listId + '-' + i;
+        li.className = 'search-suggest-item search-suggest-' + s.type;
+        li.setAttribute('role', 'option');
+        li.setAttribute('aria-selected', 'false');
+        var link = document.createElement('a');
+        link.href = s.url;
+        link.tabIndex = -1;
+        var icon = document.createElement('span');
+        icon.className = 'search-suggest-icon';
+        icon.innerHTML = ICONS[s.type] || ICONS.listing;
+        var text = document.createElement('span');
+        text.className = 'search-suggest-text';
+        var label = document.createElement('span');
+        label.className = 'search-suggest-label';
+        highlight(label, s.label, query);
+        var hint = document.createElement('span');
+        hint.className = 'search-suggest-hint';
+        hint.textContent = s.hint;
+        text.appendChild(label);
+        text.appendChild(hint);
+        link.appendChild(icon);
+        link.appendChild(text);
+        if (s.count !== null && s.count !== undefined) {
+          var count = document.createElement('span');
+          count.className = 'count';
+          count.textContent = s.count;
+          count.setAttribute('aria-label', s.count + (s.count === 1 ? ' listing' : ' listings'));
+          link.appendChild(count);
+        }
+        li.appendChild(link);
+        list.appendChild(li);
+        items.push(li);
+      });
+      status.textContent = items.length ? items.length + (items.length === 1 ? ' suggestion' : ' suggestions') + '. Use the arrow keys to choose.' : '';
+      if (items.length && document.activeElement === input) open(); else close();
+    };
+    var fetchSuggestions = function (query) {
+      if (controller) controller.abort();
+      controller = window.AbortController ? new AbortController() : null;
+      fetch('search-suggest', {
+        method: 'POST',
+        body: new URLSearchParams({ q: query }),
+        headers: { 'Accept': 'application/json' },
+        credentials: 'same-origin',
+        signal: controller ? controller.signal : undefined
+      }).then(function (response) {
+        return response.ok ? response.json() : { suggestions: [] };
+      }).then(function (data) {
+        if (query === lastQuery) render(data.suggestions || [], query);
+      }).catch(function () { /* offline or cancelled: leave the box as it is */ });
+    };
+    input.addEventListener('input', function () {
+      var query = input.value.trim();
+      lastQuery = query;
+      clearTimeout(timer);
+      if (query.length < 2) {
+        render([], query);
+        return;
+      }
+      timer = setTimeout(function () { fetchSuggestions(query); }, 150);
+    });
+    input.addEventListener('keydown', function (ev) {
+      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+        if (!items.length) return;
+        ev.preventDefault();
+        open();
+        var step = ev.key === 'ArrowDown' ? 1 : -1;
+        var next = active + step;
+        if (next >= items.length) next = -1; // past the end: back to what was typed
+        if (next < -1) next = items.length - 1;
+        setActive(next);
+      } else if (ev.key === 'Enter' && !list.hidden && active >= 0) {
+        ev.preventDefault();
+        window.location.href = items[active].querySelector('a').href;
+      } else if (ev.key === 'Escape' && !list.hidden) {
+        ev.preventDefault();
+        ev.stopPropagation(); // close just the list, not the dropdown it's in (or Quick exit)
+        close();
+      }
+    });
+    input.addEventListener('focus', function () {
+      if (input.value.trim() === lastQuery) open();
+    });
+    input.addEventListener('blur', function () {
+      setTimeout(close, 150); // long enough for a click on a suggestion to land
+    });
+    list.addEventListener('mousedown', function (ev) { ev.preventDefault(); }); // keep the box focused
+  });
+})();
+
+/* Recently viewed: the last few listings opened in this browser, shown on Browse. Only listing
+   ids are kept, in this browser's storage; recently-viewed.php turns them into cards (leaving out
+   anything sold or hidden since). Cleared on logging out, on Quick exit, and with "Clear". */
+(function () {
+  var KEY = 'ee-recently-viewed';
+  var LIMIT = 12;
+  var store = null;
+  try {
+    store = window.localStorage;
+    store.getItem(KEY);
+  } catch (e) {
+    store = null;
+  }
+  if (!store) return;
+  var read = function () {
+    try {
+      var ids = JSON.parse(store.getItem(KEY) || '[]');
+      return Array.isArray(ids) ? ids.filter(function (id) { return typeof id === 'number' && id > 0; }) : [];
+    } catch (e) {
+      return [];
+    }
+  };
+  var write = function (ids) {
+    try {
+      if (ids.length) store.setItem(KEY, JSON.stringify(ids.slice(0, LIMIT)));
+      else store.removeItem(KEY);
+    } catch (e) { /* storage full or unavailable */ }
+  };
+  var viewed = document.querySelector('[data-recently-viewed]');
+  if (viewed) {
+    var id = parseInt(viewed.getAttribute('data-recently-viewed'), 10);
+    if (id > 0) write([id].concat(read().filter(function (other) { return other !== id; })));
+  }
+  document.querySelectorAll('form[action="logout"]').forEach(function (f) {
+    f.addEventListener('submit', function () { write([]); });
+  });
+
+  var section = document.getElementById('recently-viewed');
+  var list = document.getElementById('recently-viewed-list');
+  if (!section || !list || !window.fetch) return;
+  var ids = read();
+  if (!ids.length) return;
+  fetch('recently-viewed', {
+    method: 'POST',
+    body: new URLSearchParams({ ids: ids.join(',') }),
+    headers: { 'Accept': 'application/json' },
+    credentials: 'same-origin'
+  }).then(function (response) {
+    return response.ok ? response.json() : null;
+  }).then(function (data) {
+    if (!data || !Array.isArray(data.ids)) return;
+    write(data.ids); // forget listings that have gone
+    if (!data.html) return;
+    list.innerHTML = data.html; // cards built by the site itself
+    section.hidden = false;
+  }).catch(function () { /* offline: leave the row hidden */ });
+  var clear = document.getElementById('recently-viewed-clear');
+  if (clear) {
+    clear.addEventListener('click', function () {
+      write([]);
+      list.textContent = '';
+      section.hidden = true;
+      var results = document.getElementById('listings');
+      if (results) results.focus();
+    });
+  }
 })();
 
 /* The search dropdown under the magnifier in the header. Without JavaScript the icon links to Browse. */

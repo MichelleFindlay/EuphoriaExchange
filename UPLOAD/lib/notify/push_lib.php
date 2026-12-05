@@ -144,6 +144,7 @@ const PUSH_CATEGORIES = [
     'listings'      => 'Updates about my listings (submitted, approved, availability reminders)',
     'wanted'        => 'Offers and matches for my wanted posts',
     'searches'      => 'New matches for saved searches I asked to hear about straight away',
+    'favourites'    => 'Price drops on my favourites',
     'digest'        => 'My weekly saved-search and favourites update',
     'announcements' => 'Announcements from the site team',
 ];
@@ -156,7 +157,7 @@ function push_category_for_tag(string $tag): ?string
 {
     foreach ([
         'message-' => 'messages', 'checkin-' => 'checkins', 'listing-' => 'listings', 'wanted-' => 'wanted',
-        'weekly-listing-digest' => 'digest', 'announcement-' => 'announcements', 'search-' => 'searches',
+        'weekly-listing-digest' => 'digest', 'announcement-' => 'announcements', 'search-' => 'searches', 'favourite-' => 'favourites',
     ] as $prefix => $category) {
         if (str_starts_with($tag, $prefix)) {
             return $category;

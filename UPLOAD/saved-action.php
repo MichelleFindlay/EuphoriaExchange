@@ -105,6 +105,23 @@ switch ($action) {
         $return = input($_POST, 'return', 200);
         redirect($return !== '' ? safe_next($return) : 'saved');
 
+    case 'remove_search_filter':
+        // Take one filter (a chip on the Favourites page) off a saved search.
+        $searchId = (int) ($_POST['search_id'] ?? 0);
+        $stmt = db()->prepare('SELECT criteria FROM saved_searches WHERE id = ? AND user_id = ?');
+        $stmt->execute([$searchId, $uid]);
+        $criteria = decode_saved_search((string) $stmt->fetchColumn());
+        $narrower = $criteria !== null ? saved_search_without($criteria, input($_POST, 'filter', 80)) : null;
+        if ($narrower === null || $narrower === $criteria || !saved_search_chips($narrower)) {
+            flash('error', 'That filter couldn\'t be taken off. A saved search needs at least one filter.');
+            redirect('saved');
+        }
+        db()->prepare('UPDATE saved_searches SET name = ?, criteria = ? WHERE id = ? AND user_id = ?')->execute([
+            saved_search_name($narrower), json_encode($narrower, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), $searchId, $uid,
+        ]);
+        flash('success', 'Filter taken off. The search is now “' . saved_search_name($narrower) . '”.');
+        redirect('saved');
+
     case 'delete_search':
         db()->prepare('DELETE FROM saved_searches WHERE id = ? AND user_id = ?')
             ->execute([(int) ($_POST['search_id'] ?? 0), $uid]);

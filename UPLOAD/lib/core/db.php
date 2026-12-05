@@ -40,7 +40,7 @@ function db(): PDO
 }
 
 /** Bump this whenever schema.sql changes, so existing sites upgrade themselves. */
-const SCHEMA_VERSION = 36;
+const SCHEMA_VERSION = 37;
 
 /**
  * Creates the tables from schema.sql the first time the site runs, and
@@ -397,6 +397,11 @@ function run_schema_upgrade(PDO $pdo): void
     // Upgrade: descriptions (for screen readers) on photos sent in messages.
     if ($pdo->query("SHOW COLUMNS FROM message_photos LIKE 'alt_text'")->fetchColumn() === false) {
         $pdo->exec("ALTER TABLE message_photos ADD COLUMN alt_text VARCHAR(250) NOT NULL DEFAULT '' AFTER file");
+    }
+
+    // Upgrade: view counts sellers see on My Listings (a total only, not who looked).
+    if ($pdo->query("SHOW COLUMNS FROM listings LIKE 'view_count'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE listings ADD COLUMN view_count INT UNSIGNED NOT NULL DEFAULT 0 AFTER availability_reminder_at');
     }
 
     // Upgrade: a full-text index for search. If the database can't make one, search keeps

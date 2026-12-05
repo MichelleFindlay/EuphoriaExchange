@@ -30,7 +30,7 @@ render_header('Favourites');
 ?>
 <h1>Favourites</h1>
 <section>
-    <h2>Your favourites <?= help_tip('Favourites', 'Listings you\'ve saved with the heart. Your weekly email tells you if one changes price, gets reserved or goes.', 'browsing-and-searching') ?></h2>
+    <h2>Your favourites <?= help_tip('Favourites', 'Listings you\'ve saved with the heart. If one gets cheaper, we tell you straight away. Your weekly email also tells you if one gets reserved or goes.', 'browsing-and-searching') ?></h2>
     <div class="empty" id="saved-favourites-empty" <?= $savedListings ? 'hidden' : '' ?>>
         <p>No favourites yet. Tap the heart on any listing to add it here.</p>
     </div>
@@ -50,8 +50,29 @@ render_header('Favourites');
         <ul class="saved-list">
             <?php foreach ($savedSearches as $search): $criteria = decode_saved_search((string) $search['criteria']) ?? saved_search_defaults(); ?>
                 <li>
+                    <?php $chips = saved_search_chips($criteria); ?>
                     <a href="<?= e(saved_search_url($criteria)) ?>"><?= e($search['name']) ?></a>
                     <span class="meta">Created <?= e(nice_date($search['created_at'])) ?><?= $search['alert_now'] ? ' · instant alerts on' : '' ?></span>
+                    <?php if ($chips): ?>
+                        <ul class="saved-search-chips" aria-label="Filters in this search">
+                            <?php foreach ($chips as $chip): ?>
+                                <li>
+                                    <?php if (count($chips) > 1): ?>
+                                        <form method="post" action="saved-action" class="inline">
+                                            <?= csrf_field() ?>
+                                            <input type="hidden" name="action" value="remove_search_filter">
+                                            <input type="hidden" name="search_id" value="<?= (int) $search['id'] ?>">
+                                            <input type="hidden" name="filter" value="<?= e($chip['key']) ?>">
+                                            <button type="submit" class="filter-chip" aria-label="Take <?= e($chip['label']) ?> off this search"><?= e($chip['label']) ?> <span aria-hidden="true">&times;</span></button>
+                                        </form>
+                                    <?php else: ?>
+                                        <span class="filter-chip"><?= e($chip['label']) ?></span>
+                                    <?php endif; ?>
+                                </li>
+                            <?php endforeach; ?>
+                            <li><a class="saved-search-edit" href="<?= e(saved_search_url($criteria)) ?>#browse-filters">Edit on Browse</a></li>
+                        </ul>
+                    <?php endif; ?>
                     <form method="post" action="saved-action" class="inline">
                         <?= csrf_field() ?>
                         <input type="hidden" name="action" value="toggle_alert">

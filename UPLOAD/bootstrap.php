@@ -122,6 +122,7 @@ foreach ([
     'listings/house_rules.php',
     'community/meetup_lib.php',
     'listings/saved_search_lib.php',
+    'listings/discovery_lib.php',
     'core/audit_lib.php',
     'listings/charity_lib.php',
     'core/pages_lib.php',

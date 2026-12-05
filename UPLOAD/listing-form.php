@@ -175,6 +175,10 @@ if (is_post()) {
             )->execute([...array_values($row), $existing['id'], $user['id']]);
             $listingId = (int) $existing['id'];
             $notificationStatus = $status === 'pending' ? 'pending' : null;
+            // Cheaper and still live: tell the members who favourited it straight away.
+            if ($status === 'active' && !(int) $existing['reserved'] && !listings_paused($user) && is_price_drop($existing, $data)) {
+                notify_price_drop($listingId, (int) $user['id'], $data['title'], (int) $existing['price_pence'], (int) $data['price_pence']);
+            }
             flash('success', $status === 'pending'
                 ? 'Changes saved. An admin will review your listing before it goes live again.'
                 : 'Listing updated.');
@@ -524,6 +528,13 @@ render_header($existing ? 'Edit listing' : 'New listing');
         <div class="new-photo-alts" id="new-photo-alts" hidden></div>
         <p class="hint" id="photo-alt-help">Describing your photos helps members who use screen readers, for example “Navy jumper laid flat, small bobbling on the cuffs”. <?= $currentPhotos ? 'You can describe each photo above.' : 'You can describe each one after picking them, or by editing the listing later.' ?></p>
         <?= field_error($errors, 'photo') ?>
+
+        <?php /* Filled in by app.js as the form changes; just advice, never required. */ ?>
+        <section class="listing-tips" id="listing-tips" aria-labelledby="listing-tips-heading" hidden
+                 data-brand-keys="<?= e(implode(',', BRAND_DETAIL_KEYS)) ?>" data-colour-keys="<?= e(implode(',', COLOUR_DETAIL_KEYS)) ?>">
+            <h2 id="listing-tips-heading">Help people find it</h2>
+            <ul id="listing-tips-list"></ul>
+        </section>
 
         <button type="submit" class="button"><?= $existing ? 'Save changes' : 'Publish listing' ?></button>
         <?php if ($existing): ?><a class="button ghost" href="listing?id=<?= (int) $existing['id'] ?>">Cancel</a><?php endif; ?>

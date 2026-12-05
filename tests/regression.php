@@ -22,6 +22,7 @@ require __DIR__ . '/../UPLOAD/lib/core/health_lib.php';
 require __DIR__ . '/../UPLOAD/lib/community/meetup_lib.php';
 require __DIR__ . '/../UPLOAD/lib/listings/saved_search_lib.php';
 require __DIR__ . '/../UPLOAD/lib/listings/size_lib.php';
+require __DIR__ . '/../UPLOAD/lib/listings/discovery_lib.php';
 require __DIR__ . '/../UPLOAD/lib/notify/push_lib.php';
 require __DIR__ . '/../UPLOAD/lib/notify/notification_lib.php';
 require __DIR__ . '/../UPLOAD/lib/core/image_meta_lib.php';
@@ -500,6 +501,33 @@ $assert($facetFlat($facetLists['area']) === ['Bristol' => 2], 'only areas lister
 $assert(browse_facet_count_map($facetLists['condition']) === ['good' => 2] && browse_facet_count_map($facetLists['kind'])['free'] === 1,
     'condition and type options carry their counts; empty conditions are skipped');
 $assert(browse_facet_counts([], [])['brand'] === [], 'with no listings every list is empty');
+
+/* Saved searches as chips: each filter its own chip, and any one can be taken off. */
+$chipSearch = ['brand' => 'Nike', 'colour' => 'Black', 'area' => 'Bristol', 'my_sizes' => 1] + saved_search_defaults();
+$chipKeys = array_column(saved_search_chips($chipSearch), 'key');
+$assert($chipKeys === ['area', 'my_sizes', 'brand', 'colour'], 'a saved search lists each of its filters as a chip');
+$assert(saved_search_name($chipSearch) === implode(' · ', array_column(saved_search_chips($chipSearch), 'label')),
+    'a saved search is named after its chips');
+$withoutPrice = saved_search_without(['price_max' => 2000] + $chipSearch, 'price'); // (money() needs the site config, so no price chip here)
+$assert($withoutPrice['price_max'] === 0 && $withoutPrice['brand'] === 'Nike', 'taking the price chip off clears just the price');
+$assert(saved_search_without($chipSearch, 'not-a-filter') === array_replace(saved_search_defaults(), $chipSearch),
+    'an unknown chip changes nothing');
+$assert(saved_search_without(['cat' => 'clothing', 'sub' => 'tops', 'details' => ['fit' => 'loose']] + saved_search_defaults(), 'sub')['details'] === [],
+    'taking a subcategory off also clears its details');
+
+/* Price-drop alerts, view counts and "More like this". */
+$assert(is_price_drop(['kind' => 'sell', 'price_pence' => 1500], ['kind' => 'sell', 'price_pence' => 1000]), 'a cheaper price is a price drop');
+$assert(!is_price_drop(['kind' => 'sell', 'price_pence' => 1000], ['kind' => 'sell', 'price_pence' => 1000])
+    && !is_price_drop(['kind' => 'sell', 'price_pence' => 1000], ['kind' => 'sell', 'price_pence' => 1200])
+    && !is_price_drop(['kind' => 'sell', 'price_pence' => 1000], ['kind' => 'free', 'price_pence' => null])
+    && !is_price_drop(['kind' => 'swap', 'price_pence' => null], ['kind' => 'sell', 'price_pence' => 500]),
+    'the same or a higher price, or a change to or from selling, is not a price drop');
+$assert(is_robot_user_agent('Mozilla/5.0 (compatible; Googlebot/2.1)') && is_robot_user_agent('')
+    && !is_robot_user_agent('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile Safari/604.1'),
+    'robots aren\'t counted as views; phones are');
+$assert(listing_brand(['details' => '{"colour":"Red","brand_model":"Dr Martens 1460"}']) === 'Dr Martens 1460'
+    && listing_brand(['details' => 'not json']) === '' && listing_brand([]) === '',
+    'a listing\'s brand comes from its first brand-like detail');
 
 /* Help: every help icon's "More help" link goes to a heading on the default Help page. */
 require_once __DIR__ . '/../UPLOAD/lib/core/pages_lib.php';

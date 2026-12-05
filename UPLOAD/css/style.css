@@ -1079,6 +1079,37 @@ html.a11y-contrast .heart { outline: 2px solid #000; }
 .browse-search-clear:hover { background: var(--surface-2); color: var(--text); }
 .browse-search .button.browse-search-go { flex: none; margin: 0; padding: 8px 20px; }
 html.a11y-contrast .browse-search { border: 2px solid var(--text); }
+.browse-search { position: relative; }
+/* Suggestions under a search box, as people type. */
+.search-suggest {
+    position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 70;
+    list-style: none; margin: 0; padding: 6px; max-height: min(60vh, 26rem); overflow-y: auto; overscroll-behavior: contain;
+    background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius);
+    box-shadow: 0 10px 30px rgba(30, 20, 60, .18);
+}
+.search-suggest-item a {
+    display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px;
+    color: var(--text); text-decoration: none;
+}
+.main-nav .search-suggest-item a { min-height: 0; }
+.search-suggest-item a:hover, .search-suggest-item.is-active a { background: var(--surface-2); color: var(--text); }
+.search-suggest-item.is-active a { box-shadow: inset 3px 0 0 var(--accent); }
+.search-suggest-icon {
+    flex: none; display: inline-flex; align-items: center; justify-content: center;
+    width: 2rem; height: 2rem; border-radius: 8px; background: var(--surface-2); color: var(--muted);
+}
+.search-suggest-item.is-active .search-suggest-icon, .search-suggest-item a:hover .search-suggest-icon { background: var(--surface); }
+.search-suggest-icon svg { width: 1.05rem; height: 1.05rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.search-suggest-category .search-suggest-icon { color: var(--blue-text); }
+.search-suggest-brand .search-suggest-icon { color: var(--pink); }
+.search-suggest-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.search-suggest-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.search-suggest-label mark { background: transparent; color: var(--accent); font-weight: 700; }
+.search-suggest-hint { font-size: .8rem; color: var(--muted); }
+.search-suggest-item .count {
+    flex: none; margin-left: auto; padding: 1px 8px; border-radius: 999px; background: var(--surface-2); font-size: .8rem;
+}
+html.a11y-contrast .search-suggest { border-width: 2px; }
 .filter-pills { display: flex; flex-wrap: wrap; gap: 8px; }
 .filter-pill { position: relative; }
 .filter-pill > summary {
@@ -1580,6 +1611,8 @@ html.a11y-contrast .notify-panel { border-width: 2px; }
    so anything that relied on a background alone gets a real border, and selected or
    current states use the system highlight colour. */
 @media (forced-colors: active) {
+    .search-suggest { border: 1px solid CanvasText; }
+    .search-suggest-item.is-active a { outline: 2px solid Highlight; outline-offset: -2px; }
     .button, .quick-reply, .kind, .tag, .badge, .card-flag, .heart, .filter-chip, .filter-pill summary,
     .my-listing-status, .announcement-close, .exit-button, .a11y-button, .theme-toggle, .logout-icon {
         border: 1px solid ButtonText;
@@ -1783,3 +1816,38 @@ html.a11y-contrast .help-inline, html.a11y-contrast.a11y-helptext .help-tip-bubb
 .message-photo-row legend { font-weight: 600; padding: 0 4px; }
 .message-photo-row input { max-width: 100%; }
 .results:focus, #browse-filters:focus { outline: none; }
+
+/* "More like this" (listing page) and "Recently viewed" (Browse): one row of cards that scrolls sideways. */
+.similar-listings, .recently-viewed { margin-top: 28px; min-width: 0; }
+.recently-viewed { margin-top: 18px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+.section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.section-head h2 { margin: 0; font-size: 1.2rem; }
+.section-head a, .section-head .link-button { font-size: .9rem; font-weight: 600; color: var(--accent); }
+.grid.grid-row {
+    grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: minmax(9.5rem, 11.5rem);
+    overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; padding-bottom: 8px;
+}
+.grid.grid-row > * { scroll-snap-align: start; }
+.recently-viewed .hint { margin: 4px 0 8px; }
+
+/* Listing form: tips for getting found (filled in by app.js as the form changes). */
+.listing-tips { margin: 20px 0 4px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
+.listing-tips h2 { margin: 0 0 6px; font-size: 1rem; }
+.listing-tips ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.listing-tips li { display: flex; gap: 8px; align-items: flex-start; font-size: .92rem; }
+.listing-tips li::before { content: "○"; flex: none; width: 1.1em; color: var(--muted); font-weight: 700; }
+.listing-tips li.is-done { color: var(--muted); }
+.listing-tips li.is-done::before { content: "✓"; color: var(--success-text); }
+.listing-tips a { color: var(--accent); }
+
+/* Saved searches shown as the same chips as Browse filters. */
+.saved-search-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; padding: 0; list-style: none; }
+.saved-search-chips li { display: flex; align-items: center; }
+.saved-search-chips .filter-chip { padding: 4px 10px; font: inherit; font-size: .85rem; cursor: pointer; }
+.saved-search-chips span.filter-chip { cursor: default; }
+.saved-search-edit { font-size: .85rem; font-weight: 600; color: var(--accent); padding: 4px 6px; }
+
+/* My Listings: views and favourites. */
+.my-listing-stats { display: flex; gap: 12px; flex-wrap: wrap; margin: 4px 0 0; font-size: .85rem; color: var(--muted); }
+.my-listing-stats span { display: inline-flex; align-items: center; gap: 4px; }
+.my-listing-stats svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }

@@ -68,26 +68,11 @@ if ($sub !== '') {
     );
 }
 
-$available = [];
-$availableParams = [];
-foreach ($cats as $slug => $category) {
-    $available[] = '(l.category = ? AND l.subcategory IN (' . implode(',', array_fill(0, count($category['subs']), '?')) . '))';
-    $availableParams[] = $slug;
-    array_push($availableParams, ...array_keys($category['subs']));
-}
-$availableSql = $available ? '(' . implode(' OR ', $available) . ')' : '0 = 1';
-[$blockSql, $blockParams] = member_listing_visibility_filter($viewer && !is_admin($viewer) ? (int) $viewer['id'] : 0);
-$where = ["l.status = 'active'", 'u.is_banned = 0', 'u.listings_paused_at IS NULL', $availableSql];
-if ($blockSql !== '') {
-    $where[] = $blockSql;
-}
-$params = [...$availableParams, ...$blockParams];
-// Muted words and categories (private to the viewer; see lib/members/mute_lib.php).
-[$muteSql, $muteParams] = $viewer && is_approved($viewer) ? muted_listing_filter($viewer) : ['', []];
-if ($muteSql !== '') {
-    $where[] = $muteSql;
-    array_push($params, ...$muteParams);
-}
+// What this visitor may see at all: live listings in switched-on categories, minus blocked
+// members and (for members) their muted words and categories. Shared with search suggestions.
+[$visibleWhere, $visibleParams, $muted] = browse_visible_where($viewer);
+$where = $visibleWhere;
+$params = $visibleParams;
 if ($cat !== '') {
     $where[] = 'l.category = ?';
     $params[] = $cat;
@@ -166,15 +151,9 @@ $stmt->execute($params);
 $listings = $stmt->fetchAll();
 favourite_counts(array_column($listings, 'id')); // one query for every card's heart
 
-$countSql = "SELECT l.category, COUNT(*) AS n FROM listings l JOIN users u ON u.id = l.user_id WHERE l.status = 'active' AND u.is_banned = 0 AND u.listings_paused_at IS NULL AND $availableSql";
-if ($blockSql !== '') {
-    $countSql .= ' AND ' . $blockSql;
-}
-if ($muteSql !== '') {
-    $countSql .= ' AND ' . $muteSql;
-}
-$countStmt = db()->prepare($countSql . ' GROUP BY l.category');
-$countStmt->execute([...$availableParams, ...$blockParams, ...$muteParams]);
+$countStmt = db()->prepare('SELECT l.category, COUNT(*) AS n FROM listings l JOIN users u ON u.id = l.user_id WHERE '
+    . implode(' AND ', $visibleWhere) . ' GROUP BY l.category');
+$countStmt->execute($visibleParams);
 $counts = $countStmt->fetchAll(PDO::FETCH_KEY_PAIR);
 
 /** Build a browse URL keeping current filters, overriding some. */
@@ -428,9 +407,21 @@ $facetList = function (string $param, string $current, string $anyLabel, string 
         </div>
     <?php endif; ?>
 
+    <?php if (!$chips && $page === 1): ?>
+        <?php /* Filled by app.js from this browser's own list; nothing about it is kept on the server. */ ?>
+        <section class="recently-viewed" id="recently-viewed" aria-labelledby="recently-viewed-heading" hidden>
+            <div class="section-head">
+                <h2 id="recently-viewed-heading">Recently viewed</h2>
+                <button type="button" class="link-button" id="recently-viewed-clear">Clear<span class="sr-only"> recently viewed</span></button>
+            </div>
+            <div class="grid grid-row" id="recently-viewed-list"></div>
+            <p class="hint">Only kept in this browser. It's cleared when you log out or use Quick exit.</p>
+        </section>
+    <?php endif; ?>
+
     <section class="results" id="listings" tabindex="-1" aria-label="Listings">
         <?= render_checklist($viewer, 'index' . substr($url([]), 2)) ?>
-        <?php if ($muteSql !== ''): ?>
+        <?php if ($muted): ?>
             <p class="hint muted-note">Listings with your muted words or categories are hidden. <a href="account?section=muted">Change what you've muted</a></p>
         <?php endif; ?>
         <?php if ($meetup): ?>
