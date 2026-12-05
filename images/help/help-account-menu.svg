@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 400" width="720" height="400" font-family="system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif">
+<rect width="720" height="400" rx="16" fill="#fbfaff"/>
+<rect x="0.5" y="0.5" width="719" height="399" rx="16" fill="none" stroke="#e1deee"/>
+<rect x="1" y="1" width="718" height="64" rx="15" fill="#ffffff"/>
+<path d="M1 64 h718" stroke="#e1deee"/>
+<rect x="1" y="64" width="718" height="5" fill="#5bcefa"/><rect x="240" y="64" width="240" height="5" fill="#f5a9b8"/>
+<circle cx="40" cy="33" r="13" fill="#6a4bc4"/><text x="62" y="39" font-size="18" font-weight="700" fill="#1f1d2b">Euphoria Exchange</text>
+<text x="250" y="39" font-size="15" fill="#1f1d2b">Browse</text><text x="320" y="39" font-size="15" fill="#1f1d2b">My Listings</text>
+<g fill="none" stroke="#1f1d2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+<path d="M500 25 h20 v16 h-20 z M500 33 h6 l2 3 h4 l2 -3 h6"/>
+<path d="M568 26 a6 6 0 0 0 -8.5 8.5 l8.5 8 l8.5 -8 a6 6 0 0 0 -8.5 -8.5 z"/>
+<path d="M622 29 a7 7 0 0 0 -14 0 c0 8 -3 8 -3 10 h20 c0 -2 -3 -2 -3 -10 M613 43 h4"/>
+</g>
+<circle cx="666" cy="33" r="20" fill="#d9f1fd"/>
+<g fill="none" stroke="#1f1d2b" stroke-width="2" stroke-linecap="round"><circle cx="666" cy="28" r="5"/><path d="M656 43 v-1 a10 10 0 0 1 20 0 v1"/></g>
+<rect x="452" y="80" width="250" height="300" rx="14" fill="#ffffff" stroke="#e1deee"/>
+<text x="472" y="112" font-size="16" font-weight="700" fill="#1f1d2b">Alex</text><text x="516" y="112" font-size="14" fill="#62607a">@alex_demo</text>
+<path d="M452 128 h250" stroke="#e1deee"/>
+<rect x="453" y="138" width="248" height="38" fill="#f3f1fa"/><rect x="453" y="138" width="4" height="38" fill="#2f8fc4"/>
+<text x="472" y="163" font-size="15" font-weight="600" fill="#1f1d2b">Profile</text>
+<text x="472" y="203" font-size="15" fill="#1f1d2b">Sizes</text>
+<text x="472" y="241" font-size="15" fill="#1f1d2b">Content Control</text>
+<text x="472" y="279" font-size="15" fill="#1f1d2b">Notifications</text>
+<text x="472" y="317" font-size="15" fill="#1f1d2b">Password</text>
+<text x="472" y="355" font-size="15" fill="#1f1d2b">Security</text>
+<text x="40" y="130" font-size="22" font-weight="700" fill="#1f1d2b">Your account</text>
+<text x="40" y="160" font-size="14" fill="#62607a">Hover over or press the</text>
+<text x="40" y="180" font-size="14" fill="#62607a">profile picture to open</text>
+<text x="40" y="200" font-size="14" fill="#62607a">your account pages.</text>
+<path d="M210 150 C 330 120, 560 40, 640 45" fill="none" stroke="#c4466a" stroke-width="2.5" stroke-dasharray="6 5"/>
+<path d="M630 38 l12 7 l-13 5" fill="none" stroke="#c4466a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

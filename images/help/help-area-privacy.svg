@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 380" width="720" height="380" font-family="system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif">
+<rect width="720" height="380" rx="16" fill="#fbfaff"/>
+<rect x="20.5" y="20.5" width="420" height="339" rx="14" fill="#ffffff" stroke="#e1deee"/>
+<text x="44" y="58" font-size="15" font-weight="600" fill="#1f1d2b">Roughly where can you meet?</text>
+<rect x="44" y="70" width="372" height="40" rx="10" fill="#fff" stroke="#c9c5db"/><text x="58" y="96" font-size="15" fill="#1f1d2b">Kingsholm, Gloucester</text>
+<text x="44" y="146" font-size="15" font-weight="600" fill="#1f1d2b">How much of it to show on your listing</text>
+<circle cx="56" cy="176" r="9" fill="#fff" stroke="#6a4bc4" stroke-width="2"/><circle cx="56" cy="176" r="5" fill="#6a4bc4"/>
+<text x="74" y="181" font-size="15" font-weight="700" fill="#1f1d2b">Just the town or city</text>
+<text x="74" y="203" font-size="13" fill="#62607a">recommended: shows as “Gloucester”</text>
+<circle cx="56" cy="236" r="9" fill="#fff" stroke="#8b88a3" stroke-width="2"/>
+<text x="74" y="241" font-size="15" font-weight="700" fill="#1f1d2b">Exactly as I've written it</text>
+<text x="44" y="290" font-size="13" fill="#62607a">What you type is kept private either way;</text>
+<text x="44" y="310" font-size="13" fill="#62607a">only the part above is shown.</text>
+<path d="M452 190 h40" stroke="#c4466a" stroke-width="2.5" stroke-dasharray="6 5"/><path d="M486 183 l10 7 l-10 7" fill="none" stroke="#c4466a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="508.5" y="90.5" width="191" height="200" rx="14" fill="#ffffff" stroke="#e1deee"/>
+<text x="526" y="122" font-size="13" fill="#62607a">On your listing</text>
+<text x="526" y="152" font-size="15" font-weight="700" fill="#1f1d2b">Navy blazer</text>
+<text x="526" y="174" font-size="14" fill="#1f1d2b">£15 · Good</text>
+<path d="M526 192 h156" stroke="#e1deee"/>
+<text x="526" y="220" font-size="13" fill="#62607a">Meet around</text>
+<text x="526" y="244" font-size="16" font-weight="700" fill="#1f1d2b">Gloucester</text>
+</svg>

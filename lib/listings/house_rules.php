@@ -166,6 +166,19 @@ function validate_listing(array $in): array
     if ($showArea && $area === '') {
         $errors['area'] = 'Say roughly where you can meet, e.g. a town or neighbourhood, or untick the box.';
     }
+    // How much of the area to show: just the town (the default) or as typed. The town is worked
+    // out from the place list (lib/core/places_lib.php); if it can't be, the member is asked.
+    $areaPrecision = ($in['area_precision'] ?? '') === 'exact' ? 'exact' : 'town';
+    $areaShown = '';
+    if ($showArea && $area !== '') {
+        if ($areaPrecision === 'exact') {
+            $areaShown = $area;
+        } elseif (($town = place_round_to_town($area)) !== null) {
+            $areaShown = $town;
+        } else {
+            $errors['area'] = 'We couldn\'t tell which town “' . $area . '” is in. Add the town, e.g. “' . $area . ', Bristol”, or choose to show it as you\'ve written it.';
+        }
+    }
     if (!$showArea) {
         $area = '';
     }
@@ -228,6 +241,8 @@ function validate_listing(array $in): array
         'details'        => $detailValues,
         'area'           => $area,
         'show_area'      => $showArea ? 1 : 0,
+        'area_precision' => $areaPrecision,
+        'area_shown'     => $areaShown,
         'charity_id'     => $charityId,
         'charity_percent'=> $charityPercent,
     ];

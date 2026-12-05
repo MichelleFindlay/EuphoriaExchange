@@ -33,7 +33,8 @@ $account = [];
 foreach (['username', 'email', 'display_name', 'pronouns', 'area', 'profile_text', 'profile_area_visible', 'show_last_seen',
     'size_clothing', 'size_shoes', 'size_gear',
     'last_seen_at', 'approval', 'approval_note', 'join_note', 'email_verified_at', 'discreet_mode', 'is_admin',
-    'listings_paused_at', 'checklist', 'created_at'] as $k) {
+    'listings_paused_at', 'away_message', 'checklist', 'discord_id', 'discord_username', 'discord_role_ok',
+    'discord_checked_at', 'approved_by_discord', 'created_at'] as $k) {
     if (array_key_exists($k, $user)) {
         $account[$k] = $user[$k];
     }
@@ -50,6 +51,7 @@ $account['two_factor_sign_in'] = [
     'recovery_codes_left' => recovery_codes_left($uid),
 ];
 $account['push_devices'] = (int) $rows('SELECT COUNT(*) AS n FROM push_subscriptions WHERE user_id = ?', [$uid])[0]['n'];
+$account['signed_in_devices'] = $rows('SELECT label, created_at, last_seen_at FROM user_sessions WHERE user_id = ? ORDER BY last_seen_at DESC', [$uid]);
 $account['good_swaps'] = good_swap_count($uid);
 $account['muted_words'] = muted_words($user);
 $account['muted_categories'] = muted_categories($user);
@@ -77,13 +79,37 @@ if (!empty($user['profile_photo']) && preg_match('/^[a-f0-9]{32}\.(jpg|png|webp|
 
 $messages = $rows(
     "SELECT m.created_at, m.read_at, IF(m.sender_id = ?, 'sent', 'received') AS direction,
-            other.display_name AS other_member, l.title AS about_listing, m.body
+            other.display_name AS other_member, l.title AS about_listing, m.body, m.id AS message_ref
      FROM messages m
      JOIN users other ON other.id = IF(m.sender_id = ?, m.recipient_id, m.sender_id)
      LEFT JOIN listings l ON l.id = m.listing_id
      WHERE m.sender_id = ? OR m.recipient_id = ? ORDER BY m.created_at",
     [$uid, $uid, $uid, $uid]
 );
+// Photos sent in messages: the member's own are included as files; ones the other member sent
+// are only counted, since they're that member's photos.
+$messagePhotoFiles = message_photos_for(array_column($messages, 'message_ref'));
+foreach ($messages as $mi => &$m) {
+    $files = $messagePhotoFiles[(int) $m['message_ref']] ?? [];
+    unset($m['message_ref']);
+    if (!$files) {
+        continue;
+    }
+    if ($m['direction'] === 'sent') {
+        $m['photos'] = [];
+        foreach ($files as $pi => $photo) {
+            $file = (string) $photo['file'];
+            if (preg_match('/^[a-f0-9]{32}\.(jpg|png|webp|gif)$/', $file)) {
+                $name = 'photos/message-' . ($mi + 1) . '-' . ($pi + 1) . '.' . pathinfo($file, PATHINFO_EXTENSION);
+                $m['photos'][] = $photo['alt'] !== '' ? ['file' => $name, 'description' => $photo['alt']] : $name;
+                $photoFiles[$name] = config('upload_dir') . '/' . $file;
+            }
+        }
+    } else {
+        $m['photos_from_other_member'] = count($files);
+    }
+}
+unset($m);
 $offers = $rows(
     "SELECT o.created_at, IF(o.buyer_id = ?, 'you were buying', 'you were selling') AS your_side,
             other.display_name AS other_member, l.title AS about_listing,
@@ -184,7 +210,7 @@ if (class_exists('ZipArchive')) {
             . "data.json  - everything we hold about you: your account and preferences (including muted words), listings, bundles, wanted posts,\r\n"
             . "             messages, offers, meet-up plans, favourites and saved searches, people you follow or blocked,\r\n"
             . "             event RSVPs, confirmed donations, reports you made and notifications. Open it in any text editor.\r\n"
-            . "photos/    - your listing photos and profile photo.\r\n\r\n"
+            . "photos/    - your listing photos, profile photo and photos you sent in messages.\r\n\r\n"
             . "Other members are shown by display name only. Security details such as your password are never included.\r\n"
             . "Questions? See the privacy policy on the site.\r\n");
         foreach ($photoFiles as $name => $path) {

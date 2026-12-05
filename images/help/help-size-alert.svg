@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 380" width="720" height="380" font-family="system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif">
+<rect width="720" height="380" rx="16" fill="#fbfaff"/>
+<rect x="20.5" y="20.5" width="400" height="339" rx="14" fill="#ffffff" stroke="#e1deee"/>
+<text x="44" y="58" font-size="16" font-weight="700" fill="#1f1d2b">Tell me when something in</text>
+<text x="44" y="80" font-size="16" font-weight="700" fill="#1f1d2b">my sizes is listed</text>
+<text x="44" y="116" font-size="14" fill="#1f1d2b">Where to look</text>
+<rect x="44" y="126" width="262" height="40" rx="10" fill="#fff" stroke="#c9c5db"/><text x="58" y="152" font-size="15" fill="#1f1d2b">All Accessories</text><path d="M284 141 l6 6 l6 -6" fill="none" stroke="#1f1d2b" stroke-width="2"/>
+<rect x="316" y="127" width="82" height="38" rx="19" fill="#6a4bc4"/><text x="357" y="151" font-size="14" font-weight="700" fill="#fff" text-anchor="middle">Tell me</text>
+<path d="M44 190 h352" stroke="#e1deee"/>
+<text x="44" y="220" font-size="14" fill="#2f8fc4" text-decoration="underline">Accessories · In my sizes</text>
+<text x="44" y="242" font-size="13" fill="#62607a">Instant alerts on</text>
+<text x="44" y="282" font-size="14" fill="#2f8fc4" text-decoration="underline">Clothing · In my sizes</text>
+<text x="44" y="304" font-size="13" fill="#62607a">Instant alerts on</text>
+<path d="M432 140 h40" stroke="#c4466a" stroke-width="2.5" stroke-dasharray="6 5"/><path d="M466 133 l10 7 l-10 7" fill="none" stroke="#c4466a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="486.5" y="60.5" width="214" height="176" rx="14" fill="#ffffff" stroke="#e1deee"/>
+<text x="504" y="90" font-size="15" font-weight="700" fill="#1f1d2b">Notifications</text>
+<path d="M486 104 h214" stroke="#e1deee"/>
+<circle cx="508" cy="126" r="5" fill="#2f8fc4"/>
+<text x="522" y="131" font-size="13" font-weight="700" fill="#1f1d2b">New match for a</text>
+<text x="522" y="149" font-size="13" font-weight="700" fill="#1f1d2b">saved search</text>
+<text x="522" y="171" font-size="12" fill="#1f1d2b">“Wool beret” was just</text>
+<text x="522" y="187" font-size="12" fill="#1f1d2b">listed and matches</text>
+<text x="522" y="203" font-size="12" fill="#1f1d2b">“Accessories · In my sizes”.</text>
+</svg>

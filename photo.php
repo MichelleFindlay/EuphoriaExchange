@@ -33,6 +33,15 @@ if ($isLogo) {
     if (members_only() && ($viewer === null || !is_approved($viewer))) {
         photo_not_found();
     }
+    // A photo sent in a private message: only the two members in that conversation (and
+    // moderators, once the message is reported) can see it.
+    $messagePhoto = message_photo_allowed($file, $viewer);
+    if ($messagePhoto !== null) {
+        if (!$messagePhoto) {
+            photo_not_found();
+        }
+        serve_upload($file, 'private, max-age=86400', $size);
+    }
     // Two indexed lookups (listings_photo and listing_photos_file) rather than one OR.
     $stmt = db()->prepare(
         'SELECT l.id, l.status, l.user_id AS owner_id, u.is_banned AS owner_banned, u.listings_paused_at AS owner_paused

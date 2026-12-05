@@ -119,7 +119,7 @@ if ($q !== '') {
     array_push($params, ...$searchParams);
 }
 if ($area !== '') {
-    $where[] = "l.show_area = 1 AND l.area LIKE ?"; // hidden areas are never searchable
+    $where[] = "l.show_area = 1 AND l.area_shown LIKE ?"; // only the part listers chose to show is searchable
     $params[] = '%' . like_escape($area) . '%';
 }
 if ($meetupId) {
@@ -238,7 +238,7 @@ if ($meetup) { $chips[] = [meetup_label($meetup), ['meetup' => 0]]; }
 foreach ($detailsFilters as $key => $value) {
     $chips[] = [($detailFilterFields[$key]['label'] ?? $key) . ': ' . $value, ['details' => array_diff_key($detailsFilters, [$key => true])]];
 }
-$canSaveSearch = $viewer && is_approved($viewer) && !$mightFit && $chips;
+$canSaveSearch = $viewer && is_approved($viewer) && $chips; // "Might fit me" saves as "In my sizes"
 
 /** One filter pill: a button that opens a small panel. */
 $pill = function (string $id, string $label, bool $active, string $panel, bool $apply = false): string {
@@ -260,6 +260,10 @@ $radios = function (string $name, array $options, string $current): string {
 ?>
 
 <div class="browse-page">
+    <nav class="browse-skip" aria-label="Skip on this page">
+        <a href="#browse-filters">Skip to filters</a>
+        <a href="#listings">Skip to listings</a>
+    </nav>
     <nav class="breadcrumbs" aria-label="Breadcrumb">
         <a href="./">Browse</a>
         <?php if ($cat !== ''): ?> / <a href="<?= e($url(['cat' => $cat, 'sub' => '', 'details' => [], 'page' => 1])) ?>"><?= e(category_name($cat)) ?></a><?php endif; ?>
@@ -274,13 +278,14 @@ $radios = function (string $name, array $options, string $current): string {
                 <input type="hidden" name="action" value="save_search">
                 <?php foreach (['cat' => $cat, 'sub' => $sub, 'q' => $q, 'area' => $area, 'kind' => $kind, 'condition' => $condition,
                     'size' => $size, 'meetup' => $meetupId, 'brand' => $brand, 'colour' => $colour, 'material' => $material,
-                    'price_min' => $priceMinText, 'price_max' => $priceMaxText] as $name => $value): ?>
+                    'price_min' => $priceMinText, 'price_max' => $priceMaxText, 'might_fit' => $mightFit ? '1' : ''] as $name => $value): ?>
                     <input type="hidden" name="<?= e($name) ?>" value="<?= e((string) $value) ?>">
                 <?php endforeach; ?>
                 <?php foreach ($detailsFilters as $key => $value): ?>
                     <input type="hidden" name="details[<?= e($key) ?>]" value="<?= e($value) ?>">
                 <?php endforeach; ?>
-                <button type="submit" class="button ghost save-search-button" title="Get alerts for new matches (manage them in your account)">
+                <label class="check save-search-alert"><input type="checkbox" name="alert_now" value="1" checked> Tell me as soon as something new matches</label>
+                <button type="submit" class="button ghost save-search-button" title="Get alerts for new matches (manage them under Favourites)">
                     <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18"><path d="M6 3h12v18l-6-4-6 4z"/></svg> Save search
                 </button>
             </form>
@@ -307,7 +312,7 @@ $radios = function (string $name, array $options, string $current): string {
         </ul>
     </nav>
 
-    <form method="get" action="./" class="filter-bar" id="browse-filters">
+    <form method="get" action="./" class="filter-bar" id="browse-filters" tabindex="-1">
         <?php if ($cat !== ''): ?><input type="hidden" name="cat" value="<?= e($cat) ?>"><?php endif; ?>
         <?php if ($sub !== ''): ?><input type="hidden" name="sub" value="<?= e($sub) ?>"><?php endif; ?>
         <div class="browse-search">
@@ -326,7 +331,7 @@ $radios = function (string $name, array $options, string $current): string {
             if ($viewer && is_approved($viewer) && $sizeProfileSql !== '') {
                 $sizePanel .= '<label class="filter-option"><input type="checkbox" name="might_fit" value="1" data-autosubmit' . ($mightFit ? ' checked' : '') . '> Might fit me (my sizes)</label>';
             } elseif ($viewer && is_approved($viewer)) {
-                $sizePanel .= '<p class="hint"><a href="account#sizes">Add your sizes</a> to use “Might fit me”.</p>';
+                $sizePanel .= '<p class="hint"><a href="account?section=sizes">Add your sizes</a> to use “Might fit me”.</p>';
             }
             echo $pill('size', 'Size', $size !== '' || $mightFit, $sizePanel);
 
@@ -343,7 +348,7 @@ $radios = function (string $name, array $options, string $current): string {
                 . '<p class="hint">Free items count as ' . e(money(0) ?: config('currency') . '0') . '. Swaps have no price.</p>', true);
             echo $pill('type', 'Type', $kind !== '', $radios('kind', ['' => 'Everything'] + LISTING_KINDS, $kind));
             echo $pill('area', 'Area', $area !== '',
-                '<label for="f-area">Area</label><input id="f-area" name="area" value="' . e($area) . '" placeholder="e.g. Gloucester">'
+                '<label for="f-area">Area</label><input id="f-area" name="area" value="' . e($area) . '" placeholder="e.g. Gloucester" list="area-suggestions" autocomplete="off">' . area_datalist()
                 . '<p class="hint">Only listings that show an area can match.</p>', true);
             if ($moreFields) {
                 $morePanel = '';
@@ -368,10 +373,10 @@ $radios = function (string $name, array $options, string $current): string {
         </div>
     <?php endif; ?>
 
-    <section class="results">
+    <section class="results" id="listings" tabindex="-1" aria-label="Listings">
         <?= render_checklist($viewer, 'index' . substr($url([]), 2)) ?>
         <?php if ($muteSql !== ''): ?>
-            <p class="hint muted-note">Listings with your muted words or categories are hidden. <a href="account#muted">Change what you've muted</a></p>
+            <p class="hint muted-note">Listings with your muted words or categories are hidden. <a href="account?section=muted">Change what you've muted</a></p>
         <?php endif; ?>
         <?php if ($meetup): ?>
             <div class="meetup-banner">

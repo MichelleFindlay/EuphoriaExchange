@@ -66,11 +66,31 @@ function set_listings_paused(int $userId, bool $paused): void
             ->execute([$userId]);
         return;
     }
-    db()->prepare('UPDATE users SET listings_paused_at = NULL WHERE id = ?')->execute([$userId]);
+    // The away message goes with the break.
+    db()->prepare("UPDATE users SET listings_paused_at = NULL, away_message = '' WHERE id = ?")->execute([$userId]);
     // Time away doesn't count against them: live listings start a fresh 30 days before the
     // "still available?" reminder.
     db()->prepare("UPDATE listings SET availability_confirmed_at = UTC_TIMESTAMP(), availability_reminder_at = NULL
                    WHERE user_id = ? AND status = 'active'")->execute([$userId]);
+}
+
+/** Longest away message, in characters. */
+const AWAY_MESSAGE_MAX = 200;
+
+/**
+ * The note a member taking a break shows people they're already talking to ("Back on the
+ * 20th"), or '' when they aren't on a break or haven't written one.
+ */
+function away_message(?array $user): string
+{
+    return listings_paused($user) ? trim((string) ($user['away_message'] ?? '')) : '';
+}
+
+function set_away_message(int $userId, string $message): void
+{
+    // One line: it's shown in a short notice.
+    $message = mb_substr(trim((string) preg_replace('/\s+/u', ' ', $message)), 0, AWAY_MESSAGE_MAX);
+    db()->prepare('UPDATE users SET away_message = ? WHERE id = ?')->execute([$message, $userId]);
 }
 
 function member_is_blocking(int $blocker, int $blocked): bool

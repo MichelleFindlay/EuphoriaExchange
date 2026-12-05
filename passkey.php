@@ -51,7 +51,7 @@ try {
             }
             security_email($user, 'A passkey was added to your account.');
             flash('success', 'Passkey added. You can now use it to sign in.');
-            json_response(['ok' => true, 'redirect' => 'account#two-factor']);
+            json_response(['ok' => true, 'redirect' => 'account?section=security#two-factor']);
 
         /* --- Second step after a password --- */
         case 'second-step-options':

@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /*
- * Background tasks run by cron.php: sending queued emails and push alerts,
+ * Background tasks run by cron.php: sending queued emails, push alerts and community chat posts,
  * the daily notifications job, and tidying up old records.
  *
  * While cron is running (it has checked in during the last few minutes), emails and
@@ -67,6 +67,10 @@ function deliver_job(array $job): void
     if (!is_array($p)) {
         throw new RuntimeException('Unreadable outbox item');
     }
+    if ($job['kind'] === 'chat') {
+        deliver_chat($p);
+        return;
+    }
     if ($job['kind'] === 'email') {
         if (!mail_enabled()) {
             throw new RuntimeException('Email is switched off in admin → E-mail');
@@ -127,6 +131,8 @@ function cron_cleanup(): int
         "DELETE FROM outbox WHERE status = 'failed' AND created_at < UTC_TIMESTAMP() - INTERVAL 90 DAY",
         'DELETE FROM email_tokens WHERE expires_at < UTC_TIMESTAMP() - INTERVAL 1 DAY',
         'DELETE FROM login_attempts WHERE attempted_at < UTC_TIMESTAMP() - INTERVAL 1 DAY',
+        // Signed-in devices whose session has long since ended on its own.
+        'DELETE FROM user_sessions WHERE last_seen_at < UTC_TIMESTAMP() - INTERVAL ' . (function_exists('device_idle_seconds') ? device_idle_seconds() : 90000) . ' SECOND',
     ];
     foreach ($steps as $sql) {
         try {
@@ -189,6 +195,22 @@ function run_cron(bool $forceDaily = false): string
             }
         } catch (Throwable $ex) {
             error_log('Euphoria Exchange: meet-up check-in scan failed: ' . $ex->getMessage());
+        }
+        try {
+            if ($searchAlerts = saved_search_alert_scan()) {
+                $report .= " Saved-search alerts: {$searchAlerts} sent.";
+            }
+        } catch (Throwable $ex) {
+            error_log('Euphoria Exchange: saved search alerts failed: ' . $ex->getMessage());
+        }
+        try {
+            // Daily Discord role re-checks, a batch at a time.
+            [$discordChecked, $discordApproved, $discordSentBack] = discord_recheck_scan($deadline - 10);
+            if ($discordChecked) {
+                $report .= " Discord roles: {$discordChecked} checked, {$discordApproved} approved, {$discordSentBack} sent back for approval.";
+            }
+        } catch (Throwable $ex) {
+            error_log('Euphoria Exchange: Discord role re-check failed: ' . $ex->getMessage());
         }
         try {
             if ($expiredOffers = expire_old_offers()) {

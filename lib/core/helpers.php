@@ -116,9 +116,13 @@ function current_user(): ?array
         // The password was changed or reset (or 2FA reset) since this session signed in.
         flash('info', 'Your password or sign-in settings changed, so please log in again.');
         $user = null;
+    } elseif ($user !== null && function_exists('device_session_check') && !device_session_check($user)) {
+        // Signed out from another device (Account → Signed-in devices), or unused for a long time.
+        flash('info', 'You\'ve been signed out on this device. Please log in again.');
+        $user = null;
     }
     if ($user === null) {
-        unset($_SESSION['user_id'], $_SESSION['session_version']);
+        unset($_SESSION['user_id'], $_SESSION['session_version'], $_SESSION['device_token']);
     } elseif (!empty($user['show_last_seen'])) {
         db()->prepare(
             'UPDATE users SET last_seen_at = UTC_TIMESTAMP()
@@ -152,7 +156,9 @@ function size_profile_filter(array $user): array
 {
     $clauses = [];
     $params = [];
-    foreach (['clothing' => 'size_clothing', 'shoes' => 'size_shoes', 'gear' => 'size_gear'] as $category => $field) {
+    // Accessories (hats, gloves, belts) use clothing sizes, so clothing sizes cover them too.
+    $fieldCategories = ['size_clothing' => ['clothing', 'accessories'], 'size_shoes' => ['shoes'], 'size_gear' => ['gear']];
+    foreach ($fieldCategories as $field => $categories) {
         $raw = is_string($user[$field] ?? null) ? $user[$field] : '';
         $terms = preg_split('/[,;\r\n]+/u', $raw) ?: [];
         $quotedTerms = [];
@@ -168,10 +174,10 @@ function size_profile_filter(array $user): array
             ]);
         }
         if ($quotedTerms) {
-            $params[] = $category;
+            array_push($params, ...$categories);
             $params[] = '(^|[^[:alnum:]])(' . implode('|', array_unique($quotedTerms)) . ')'
                 . '([^[:alnum:]]|$)';
-            $clauses[] = '(l.category = ? AND l.size REGEXP ?)';
+            $clauses[] = '(l.category IN (' . implode(', ', array_fill(0, count($categories), '?')) . ') AND l.size REGEXP ?)';
         }
     }
     return [$clauses ? '(' . implode(' OR ', $clauses) . ')' : '', $params];
@@ -375,6 +381,14 @@ function delete_account(int $userId): void
     if ($profilePhoto) {
         $photos[] = $profilePhoto;
     }
+    // Their conversations go too (both sides), so the photos sent in them do as well.
+    if (function_exists('message_photo_files_for_member')) {
+        try {
+            $photos = array_merge($photos, message_photo_files_for_member($userId));
+        } catch (PDOException) {
+            // before the database upgrade
+        }
+    }
     db()->prepare('DELETE FROM users WHERE id = ?')->execute([$userId]);
     foreach ($photos as $photo) {
         delete_photo($photo);
@@ -418,8 +432,15 @@ function admin_count(): int
 function log_in(array $user): void
 {
     session_regenerate_id(true);
+    if (function_exists('device_session_start')) {
+        device_session_end(); // a previous sign-in in this browser that never logged out
+    }
     $_SESSION['user_id'] = (int) $user['id'];
     $_SESSION['session_version'] = (int) ($user['session_version'] ?? 0);
+    // Listed under Account → Signed-in devices, where it can be signed out remotely.
+    if (function_exists('device_session_start')) {
+        device_session_start((int) $user['id']);
+    }
     // A keyed hash of where they signed in from (never the address itself), so admins can be
     // told if a suspended member seems to be back (see lib/members/moderation_lib.php).
     if (function_exists('network_hash')) {
@@ -439,6 +460,9 @@ function log_in(array $user): void
 function bump_session_version(int $userId): int
 {
     db()->prepare('UPDATE users SET session_version = session_version + 1 WHERE id = ?')->execute([$userId]);
+    if (function_exists('device_sessions_forget_others')) {
+        device_sessions_forget_others($userId); // keep Account → Signed-in devices accurate
+    }
     $stmt = db()->prepare('SELECT session_version FROM users WHERE id = ?');
     $stmt->execute([$userId]);
     return (int) $stmt->fetchColumn();
@@ -524,6 +548,10 @@ function photo_thumb_url(?string $file): ?string
 /** A member's profile photo. The v= part changes with the photo, so browsers can keep it cached. */
 function profile_photo_url(int $userId, ?string $file, bool $small = true): string
 {
+    // The demo's example members use built-in illustrations rather than uploads.
+    if ($file !== null && preg_match('/^demo-avatar-[a-z0-9-]+\.svg$/', $file)) {
+        return 'images/demo/' . $file;
+    }
     return 'profile-photo?id=' . $userId . '&v=' . substr((string) $file, 0, 8) . ($small ? '&size=small' : '');
 }
 

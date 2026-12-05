@@ -540,6 +540,7 @@ function use_password_reset_token(string $token, string $newPassword): ?array
         $pdo->prepare('UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?')
             ->execute([$passwordHash, $user['id']]);
         delete_sign_in_tokens((int) $user['id']);
+        $pdo->prepare('DELETE FROM user_sessions WHERE user_id = ?')->execute([$user['id']]);
         unset($user['token_id']);
         $pdo->commit();
         return $user;
@@ -563,7 +564,7 @@ function send_approved_email(array $user): bool
     $site = site_name();
     return send_email($user['email'], "You're in! Welcome to {$site}",
         "Hi {$user['display_name']},\n\n"
-        . "Good news: an admin has approved your {$site} account. You can now browse, list things and message other members:\n\n"
+        . "Good news: your {$site} account is approved. You can now browse, list things and message other members:\n\n"
         . site_url('login') . "\n\n"
         . "Please have a read of the house rules and safety tips before you meet anyone:\n\n"
         . site_url('rules') . "\n\n{$site}\n");

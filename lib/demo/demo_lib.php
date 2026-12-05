@@ -12,11 +12,11 @@ declare(strict_types=1);
  */
 
 const DEMO_PREFIX = 'demo_';
-const DEMO_SEED_VERSION = '3';      // bump to rebuild the demo data
+const DEMO_SEED_VERSION = '6';      // bump to rebuild the demo data
 const DEMO_RESEED_HOURS = 24;       // refresh daily so dates ("listed 3 hours ago") stay realistic
 
 /** Pages that still accept form submissions in the demo (they don't change anything that lasts). */
-const DEMO_ALLOWED_POSTS = ['demo', 'messages-poll', 'logout', 'announcement-dismiss']; // logging out simply leaves the demo; dismissing only sets a cookie
+const DEMO_ALLOWED_POSTS = ['demo', 'messages-poll', 'logout', 'announcement-dismiss', 'place-search', 'accessibility', 'session-ping']; // logging out simply leaves the demo; dismissing only sets a cookie
 
 function demo_active(): bool
 {

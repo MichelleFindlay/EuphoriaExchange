@@ -67,9 +67,15 @@ $sellerId = $newUser('seller');
 $moderatorId = $newUser('moderator', ['is_moderator' => 1]);
 $adminId = $newUser('admin', ['is_admin' => 1]);
 
-foreach (['wanted_enabled' => '1', 'demo_enabled' => '1', 'charity_enabled' => '1', 'public_meetups' => '1'] as $k => $v) {
+foreach (['wanted_enabled' => '1', 'demo_enabled' => '1', 'charity_enabled' => '1', 'public_meetups' => '1',
+    // Discord verification set up, so its panels show (pages never contact Discord; only cron does).
+    'discord_verify_enabled' => '1', 'discord_client_id' => '123456789012345678', 'discord_client_secret' => 'smoke-secret',
+    'discord_guild_id' => '223456789012345678', 'discord_role_ids' => '323456789012345678', 'discord_bot_token' => 'smoke-bot',
+    'discord_role_hint' => 'Ask for the Verified role.', 'discord_invite_url' => 'https://discord.gg/smoketest'] as $k => $v) {
     set_setting($k, $v);
 }
+$db->prepare("UPDATE users SET discord_id = ?, discord_username = 'smoke-member', discord_role_ok = 1, discord_checked_at = UTC_TIMESTAMP() WHERE id = ?")
+    ->execute(['423456789012345678', $memberId]);
 $db->prepare('INSERT INTO charities (name, number, website, description) VALUES (?, ?, ?, ?)')
     ->execute(['Test Trans Support', '123456', 'https://example.test', 'A test charity.']);
 $charityId = (int) $db->lastInsertId();
@@ -79,6 +85,7 @@ $newListing = function (int $userId, array $extra = []) use ($db): int {
         'user_id' => $userId, 'category' => 'clothing', 'subcategory' => 'tops', 'title' => 'Smoke test top',
         'description' => 'A perfectly ordinary test listing.', 'kind' => 'sell', 'price_pence' => 800,
         'item_condition' => 'good', 'size' => 'UK 14', 'area' => 'Kingsholm', 'show_area' => 1,
+        'area_precision' => 'town', 'area_shown' => 'Gloucester',
         'details' => json_encode(['brand' => 'Testbrand', 'colour' => 'navy']), 'status' => 'active',
     ], $extra);
     $db->prepare('INSERT INTO listings (' . implode(', ', array_keys($cols)) . ') VALUES (' . implode(', ', array_fill(0, count($cols), '?')) . ')')
@@ -87,7 +94,7 @@ $newListing = function (int $userId, array $extra = []) use ($db): int {
 };
 $listingId = $newListing($sellerId, ['charity_id' => $charityId, 'charity_percent' => 25]);
 $swapId = $newListing($sellerId, ['kind' => 'swap', 'price_pence' => null, 'swap_for' => 'Jeans', 'category' => 'shoes', 'subcategory' => 'boots-heels', 'size' => 'UK 7']);
-$freeId = $newListing($memberId, ['kind' => 'free', 'price_pence' => null, 'show_area' => 0, 'area' => '']);
+$freeId = $newListing($memberId, ['kind' => 'free', 'price_pence' => null, 'show_area' => 0, 'area' => '', 'area_shown' => '']);
 $pendingId = $newListing($sellerId, ['status' => 'pending', 'title' => 'Waiting for review']);
 
 $db->prepare("INSERT INTO meetups (kind, name, location, description, starts_at, ends_at) VALUES ('event', ?, ?, ?, ?, ?)")
@@ -219,6 +226,9 @@ $pages = array_merge($pages, [
     "?q=top&kind=sell&condition=good&colour=navy&material=cotton&price_min=1&area=king",
     'demo?view=listing&id=1', 'demo?view=events', "meetups", "report?type=listing&id={$listingId}",
     "verify?token=" . str_repeat('a', 64), 'magic-link?token=bad', 'reset-password?token=bad',
+    'help', 'easy-read', 'accessibility',
+    // Each Account page (see ACCOUNT_SECTIONS in lib/core/layout.php).
+    'account?section=sizes', 'account?section=muted', 'account?section=notifications', 'account?section=password', 'account?section=security',
 ]);
 preg_match('/const ADMIN_TABS = \[(.*?)\];/s', (string) file_get_contents($root . '/admin.php'), $tabMatch);
 preg_match_all("/'([a-z_]+)'\s*=>/", $tabMatch[1] ?? '', $tabNames);
@@ -270,8 +280,9 @@ foreach ($roles as $role => $username) {
 }
 
 /**
- * Basic automated accessibility checks on a page of HTML: one main heading, alt text on
- * every image, a label for every form field, and a name for every button and link.
+ * Basic automated accessibility checks on a page of HTML: no duplicate ids, labels and ARIA
+ * references that point to real elements, one main heading, alt text on every image, a label for
+ * every form field, and a name for every button and link.
  * These catch common slips; they don't replace the manual checks in ACCESSIBILITY.md.
  */
 function accessibility_issues(string $html): array
@@ -310,6 +321,22 @@ function accessibility_issues(string $html): array
             $issues[] = 'a11y: duplicate id "' . $id . '"';
         }
         $seenIds[$id] = true;
+    }
+    // References to other elements (labels, descriptions such as error messages and help notes,
+    // and what a button opens) must point to something that's on the page.
+    foreach (['aria-describedby', 'aria-labelledby', 'aria-controls'] as $attr) {
+        foreach ($xpath->query('//*[@' . $attr . ']') as $el) {
+            foreach (preg_split('/\s+/', trim($el->getAttribute($attr))) ?: [] as $ref) {
+                if ($ref !== '' && !isset($seenIds[$ref])) {
+                    $issues[] = "a11y: {$attr} points to a missing id \"{$ref}\" " . $describe($el);
+                }
+            }
+        }
+    }
+    foreach ($xpath->query('//label[@for]') as $label) {
+        if (!isset($seenIds[$label->getAttribute('for')])) {
+            $issues[] = 'a11y: label for a missing field "' . $label->getAttribute('for') . '"';
+        }
     }
     $h1s = $xpath->query('//h1')->length;
     if ($h1s !== 1) {
@@ -522,13 +549,68 @@ try {
     // Signing out everywhere else keeps this device signed in.
     $versionBefore = (int) $db->query("SELECT session_version FROM users WHERE id = {$memberId}")->fetchColumn();
     [, , $cookies] = http('POST', $base . 'account', $cookies, ['csrf' => $csrf, 'action' => 'signout_others']);
-    [$status, $body] = http('GET', $base . 'account', $cookies);
+    [$status, $body] = http('GET', $base . 'account?section=security', $cookies);
     if ((int) $db->query("SELECT session_version FROM users WHERE id = {$memberId}")->fetchColumn() !== $versionBefore + 1
         || $status !== 200 || !str_contains($body, 'Sign out everywhere else')) {
         $problems[] = '[member] "Sign out everywhere else" should sign out other devices but keep this one signed in';
     }
+    // Signed-in devices: only this one is left, and it's marked as this device.
+    if ((int) $db->query("SELECT COUNT(*) FROM user_sessions WHERE user_id = {$memberId}")->fetchColumn() !== 1
+        || !str_contains($body, 'This device')) {
+        $problems[] = '[member] after "Sign out everywhere else", Signed-in devices should list just this device';
+    }
     preg_match('/name="csrf" value="([^"]+)"/', $body, $m);
     $csrf = $m[1] ?? $csrf;
+
+    // Signing out another device by its row: a second row is added, removed, and this one stays.
+    $db->exec("INSERT INTO user_sessions (user_id, token_hash, label) VALUES ({$memberId}, '" . str_repeat('a', 64) . "', 'Smoke test phone')");
+    $otherDevice = (int) $db->lastInsertId();
+    http('POST', $base . 'account', $cookies, ['csrf' => $csrf, 'action' => 'signout_device', 'session_id' => (string) $otherDevice]);
+    [$status] = http('GET', $base . 'account', $cookies);
+    if ((int) $db->query("SELECT COUNT(*) FROM user_sessions WHERE id = {$otherDevice}")->fetchColumn() !== 0 || $status !== 200) {
+        $problems[] = '[member] signing out one device should remove it and keep this one signed in';
+    }
+
+    // Away message: saved with a break, cleared when it ends.
+    http('POST', $base . 'account', $cookies, ['csrf' => $csrf, 'action' => 'pause', 'away_message' => 'Back on the 20th']);
+    if ((string) $db->query("SELECT away_message FROM users WHERE id = {$memberId}")->fetchColumn() !== 'Back on the 20th') {
+        $problems[] = '[member] the away message should be saved when taking a break';
+    }
+    http('POST', $base . 'account', $cookies, ['csrf' => $csrf, 'action' => 'unpause']);
+    if ((string) $db->query("SELECT away_message FROM users WHERE id = {$memberId}")->fetchColumn() !== '') {
+        $problems[] = '[member] the away message should be cleared when the break ends';
+    }
+
+    // The Accessibility page saves the same settings as the panel, without JavaScript.
+    [, , $a11yCookies] = http('POST', $base . 'accessibility', $cookies, ['csrf' => $csrf, 'size' => 'text-lg', 'options' => ['targets', 'helptext', 'made-up']]);
+    if (($a11yCookies['a11y'] ?? '') !== rawurlencode('text-lg,targets,helptext') && ($a11yCookies['a11y'] ?? '') !== 'text-lg,targets,helptext') {
+        $problems[] = '[member] the Accessibility page should save only known settings in the a11y cookie (got "' . ($a11yCookies['a11y'] ?? '') . '")';
+    }
+    [, $a11yPage] = http('GET', $base . 'account', array_merge($cookies, ['a11y' => 'text-lg,targets,helptext']));
+    if (!str_contains($a11yPage, 'a11y-targets') || !str_contains($a11yPage, 'a11y-helptext')) {
+        $problems[] = '[member] saved accessibility settings should be applied to the page';
+    }
+
+    // Sizes have their own page: pressing size buttons saves them, and saving the profile keeps them.
+    http('POST', $base . 'account?section=sizes', $cookies, ['csrf' => $csrf, 'action' => 'sizes',
+        'size_clothing' => ['UK 14', 'M'], 'size_shoes' => ['UK 7'], 'size_gear_other' => 'Custom fit']);
+    http('POST', $base . 'account', $cookies, ['csrf' => $csrf, 'action' => 'profile', 'display_name' => 'Smoke Member']);
+    $sizes = $db->query("SELECT size_clothing, size_shoes, size_gear FROM users WHERE id = {$memberId}")->fetch();
+    if (($sizes['size_clothing'] ?? '') !== 'UK 14, M' || ($sizes['size_shoes'] ?? '') !== 'UK 7' || ($sizes['size_gear'] ?? '') !== 'Custom fit') {
+        $problems[] = '[member] sizes should save from Account → Sizes and stay when the profile is saved';
+    }
+    // "Tell me when something in my sizes is listed in Accessories": a saved search with instant alerts.
+    http('POST', $base . 'saved-action', $cookies, ['csrf' => $csrf, 'action' => 'save_search', 'where' => 'accessories',
+        'my_sizes' => '1', 'alert_now' => '1', 'return' => 'account?section=sizes#size-alerts']);
+    $sizeAlert = $db->query("SELECT criteria, alert_now FROM saved_searches WHERE user_id = {$memberId} ORDER BY id DESC LIMIT 1")->fetch();
+    $sizeAlertCriteria = json_decode((string) ($sizeAlert['criteria'] ?? ''), true) ?: [];
+    if (!$sizeAlert || (int) $sizeAlert['alert_now'] !== 1 || ($sizeAlertCriteria['my_sizes'] ?? 0) !== 1 || ($sizeAlertCriteria['cat'] ?? '') !== 'accessories') {
+        $problems[] = '[member] Account → Sizes should save an instant "in my sizes" alert for the chosen category';
+    }
+    [$status, $body] = http('GET', $base . 'account?section=sizes', $cookies);
+    if ($status !== 200 || !str_contains($body, 'class="size-chip"') || !str_contains($body, 'value="UK 14" checked') || !str_contains($body, 'Accessories · In my sizes')) {
+        $problems[] = '[member] Account → Sizes should show size buttons, with saved sizes pressed';
+    }
 
     [, $body] = http('GET', $base);
     if (!str_contains($body, 'Sparkly sequins top')) {

@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 360" width="720" height="360" font-family="system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif">
+<rect width="720" height="360" rx="16" fill="#fbfaff"/>
+<rect x="20.5" y="20.5" width="679" height="319" rx="14" fill="#ffffff" stroke="#e1deee"/>
+<text x="44" y="60" font-size="20" font-weight="700" fill="#1f1d2b">My sizes</text>
+<text x="44" y="86" font-size="14" fill="#62607a">Press every size that fits you. Press again to take it off.</text>
+<text x="44" y="122" font-size="15" fill="#1f1d2b">▾ Letter sizes <tspan fill="#62607a" font-size="13">(1 chosen)</tspan></text>
+<g font-size="14" text-anchor="middle">
+<rect x="44" y="136" width="56" height="34" rx="17" fill="#fff" stroke="#e1deee"/><text x="72" y="158" fill="#1f1d2b">XS</text>
+<rect x="108" y="136" width="56" height="34" rx="17" fill="#fff" stroke="#e1deee"/><text x="136" y="158" fill="#1f1d2b">S</text>
+<rect x="172" y="136" width="66" height="34" rx="17" fill="#d9f1fd" stroke="#2f8fc4" stroke-width="2"/><text x="205" y="158" fill="#1f1d2b" font-weight="700">✓ M</text>
+<rect x="246" y="136" width="56" height="34" rx="17" fill="#fff" stroke="#e1deee"/><text x="274" y="158" fill="#1f1d2b">L</text>
+<rect x="310" y="136" width="56" height="34" rx="17" fill="#fff" stroke="#e1deee"/><text x="338" y="158" fill="#1f1d2b">XL</text>
+<rect x="374" y="136" width="60" height="34" rx="17" fill="#fff" stroke="#e1deee"/><text x="404" y="158" fill="#1f1d2b">XXL</text>
+</g>
+<text x="44" y="206" font-size="15" fill="#1f1d2b">▾ Women's UK <tspan fill="#62607a" font-size="13">(1 chosen)</tspan></text>
+<g font-size="14" text-anchor="middle">
+<rect x="44" y="220" width="66" height="34" rx="17" fill="#fff" stroke="#e1deee"/><text x="77" y="242" fill="#1f1d2b">UK 10</text>
+<rect x="118" y="220" width="66" height="34" rx="17" fill="#fff" stroke="#e1deee"/><text x="151" y="242" fill="#1f1d2b">UK 12</text>
+<rect x="192" y="220" width="80" height="34" rx="17" fill="#d9f1fd" stroke="#2f8fc4" stroke-width="2"/><text x="232" y="242" fill="#1f1d2b" font-weight="700">✓ UK 14</text>
+<rect x="280" y="220" width="66" height="34" rx="17" fill="#fff" stroke="#e1deee"/><text x="313" y="242" fill="#1f1d2b">UK 16</text>
+<rect x="354" y="220" width="66" height="34" rx="17" fill="#fff" stroke="#e1deee"/><text x="387" y="242" fill="#1f1d2b">UK 18</text>
+</g>
+<text x="44" y="290" font-size="15" fill="#1f1d2b">▸ Women's US</text>
+<rect x="520" y="282" width="156" height="40" rx="20" fill="#6a4bc4"/><text x="598" y="307" font-size="15" font-weight="700" fill="#fff" text-anchor="middle">Save my sizes</text>
+</svg>

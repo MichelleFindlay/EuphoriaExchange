@@ -40,7 +40,7 @@ function db(): PDO
 }
 
 /** Bump this whenever schema.sql changes, so existing sites upgrade themselves. */
-const SCHEMA_VERSION = 32;
+const SCHEMA_VERSION = 36;
 
 /**
  * Creates the tables from schema.sql the first time the site runs, and
@@ -350,6 +350,53 @@ function run_schema_upgrade(PDO $pdo): void
         $pdo->exec("ALTER TABLE users ADD COLUMN checklist VARCHAR(100) NOT NULL DEFAULT '' AFTER last_ip_hash");
         // Existing members have found their way around already.
         $pdo->exec("UPDATE users SET checklist = 'dismissed'");
+    }
+
+    // Upgrade: an away message to go with "Take a break", listings posted to a community
+    // chat (Discord or Matrix), and outbox items for those posts.
+    if ($pdo->query("SHOW COLUMNS FROM users LIKE 'away_message'")->fetchColumn() === false) {
+        $pdo->exec("ALTER TABLE users ADD COLUMN away_message VARCHAR(200) NOT NULL DEFAULT '' AFTER listings_paused_at");
+    }
+    if ($pdo->query("SHOW COLUMNS FROM listings LIKE 'chat_posted'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE listings ADD COLUMN chat_posted TINYINT(1) NOT NULL DEFAULT 0 AFTER reserved');
+        // Listings already live aren't announced all at once.
+        $pdo->exec('UPDATE listings SET chat_posted = 1');
+    }
+    $pdo->exec("ALTER TABLE outbox MODIFY COLUMN kind ENUM('email','push','chat') NOT NULL");
+
+    // Upgrade: Discord account verification (Admin → Settings → Discord verification).
+    if ($pdo->query("SHOW COLUMNS FROM users LIKE 'discord_id'")->fetchColumn() === false) {
+        $pdo->exec("ALTER TABLE users
+            ADD COLUMN discord_id VARCHAR(25) NULL AFTER checklist,
+            ADD COLUMN discord_username VARCHAR(40) NOT NULL DEFAULT '' AFTER discord_id,
+            ADD COLUMN discord_role_ok TINYINT(1) NOT NULL DEFAULT 0 AFTER discord_username,
+            ADD COLUMN discord_checked_at DATETIME NULL AFTER discord_role_ok,
+            ADD COLUMN approved_by_discord TINYINT(1) NOT NULL DEFAULT 0 AFTER discord_checked_at,
+            ADD UNIQUE KEY users_discord (discord_id),
+            ADD KEY users_discord_check (discord_checked_at)");
+    }
+
+    // Upgrade: area privacy. Listings can show just the town ("Gloucester") rather than the area as
+    // typed; existing listings keep showing what their listers chose before.
+    if ($pdo->query("SHOW COLUMNS FROM listings LIKE 'area_shown'")->fetchColumn() === false) {
+        $pdo->exec("ALTER TABLE listings
+            ADD COLUMN area_precision ENUM('town','exact') NOT NULL DEFAULT 'town' AFTER show_area,
+            ADD COLUMN area_shown VARCHAR(100) NOT NULL DEFAULT '' AFTER area_precision,
+            ADD KEY listings_area_shown (area_shown)");
+        $pdo->exec("UPDATE listings SET area_precision = 'exact', area_shown = IF(show_area = 1, area, '')");
+    }
+
+    // Upgrade: instant alerts for saved searches (as soon as something new matches).
+    if ($pdo->query("SHOW COLUMNS FROM saved_searches LIKE 'alert_now'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE saved_searches
+            ADD COLUMN alert_now TINYINT(1) NOT NULL DEFAULT 0 AFTER criteria,
+            ADD COLUMN alert_checked_at DATETIME NULL AFTER alert_now,
+            ADD KEY saved_searches_alert (alert_now, alert_checked_at)');
+    }
+
+    // Upgrade: descriptions (for screen readers) on photos sent in messages.
+    if ($pdo->query("SHOW COLUMNS FROM message_photos LIKE 'alt_text'")->fetchColumn() === false) {
+        $pdo->exec("ALTER TABLE message_photos ADD COLUMN alt_text VARCHAR(250) NOT NULL DEFAULT '' AFTER file");
     }
 
     // Upgrade: a full-text index for search. If the database can't make one, search keeps

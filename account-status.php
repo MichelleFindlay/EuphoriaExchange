@@ -57,7 +57,22 @@ render_header('Your account');
                     <p class="hint">Can't find it? Check your spam or junk folder.</p>
                 </li>
             <?php endif; ?>
-            <?php if ($user['approval'] === 'pending'): ?>
+            <?php if ($user['approval'] === 'pending' && discord_verify_ready()): $discord = discord_settings(); ?>
+                <li id="discord">
+                    <strong>Verify with Discord, or wait for an admin to approve you.</strong>
+                    If you're in our Discord server with the right role, you'll be approved straight away.
+                    <?php if ($discord['hint'] !== ''): ?><?= e($discord['hint']) ?><?php endif; ?>
+                    <?php if (!empty($user['discord_id'])): ?>
+                        <p class="hint">Linked to Discord as <strong><?= e($user['discord_username']) ?></strong>, but it doesn't have the role yet<?= discord_recheck_ready() ? '. We check again each day, and approve you as soon as it does' : '' ?>.</p>
+                    <?php endif; ?>
+                    <p class="discord-actions">
+                        <a class="button small" href="<?= e(discord_start_url()) ?>"><?= empty($user['discord_id']) ? 'Verify with Discord' : 'Check my Discord role again' ?></a>
+                        <?php if ($discord['invite'] !== ''): ?><a class="button small ghost" href="<?= e($discord['invite']) ?>" target="_blank" rel="noopener noreferrer">Join our Discord server</a><?php endif; ?>
+                    </p>
+                    <p class="hint">Discord asks you to share your username and your roles in our server. We keep only your Discord username and ID, never your Discord login, and only admins see them.</p>
+                    <p class="hint">Otherwise, an admin will check your account by hand. <?= mail_enabled() ? 'We\'ll email you when you\'re approved.' : 'Log in again any time to check.' ?></p>
+                </li>
+            <?php elseif ($user['approval'] === 'pending'): ?>
                 <li>
                     <strong>Wait for an admin to approve your account.</strong>
                     We check new accounts by hand to keep the community safe.
@@ -84,7 +99,7 @@ render_header('Your account');
                     <button type="button" class="button ghost" id="push-disable" hidden>Turn off push on this device</button>
                 </div>
                 <?php if (!push_delivery_ready()): ?><p class="hint">Push delivery is unavailable until the site administrator enables PHP URL streams.</p><?php endif; ?>
-                <p class="hint">On iPhone or iPad, add this site to your Home Screen and open it there first.</p>
+                <p class="hint">On iPhone or iPad, add this site to your Home Screen and open it there first. On Android, use Chrome, Firefox or Samsung Internet (phones without Google Play services need Firefox; in Brave, turn on “Use Google services for push messaging” first).</p>
             </section>
         <?php endif; ?>
         <p>Once that's done, you'll be able to browse, list things and message other members. In the meantime, have a read of the <a href="rules">house rules and safety tips</a>.</p>

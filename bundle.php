@@ -76,7 +76,7 @@ render_header($bundle['title']);
 
     <h2><?= count($items) ?> <?= count($items) === 1 ? 'item' : 'items' ?> in this bundle</h2>
     <?php if ($hiddenCount): ?>
-        <p class="hint muted-note"><?= $hiddenCount ?> more <?= $hiddenCount === 1 ? 'item is' : 'items are' ?> hidden because <?= $hiddenCount === 1 ? 'it matches' : 'they match' ?> your muted words or categories. <a href="account#muted">Change what you've muted</a></p>
+        <p class="hint muted-note"><?= $hiddenCount ?> more <?= $hiddenCount === 1 ? 'item is' : 'items are' ?> hidden because <?= $hiddenCount === 1 ? 'it matches' : 'they match' ?> your muted words or categories. <a href="account?section=muted">Change what you've muted</a></p>
     <?php endif; ?>
     <?php if ($items): ?>
         <div class="grid">

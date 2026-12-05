@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" width="600" height="800">
+<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e3e8ec"/><stop offset="1" stop-color="#c6d0d7"/></linearGradient>
+<radialGradient id="glow" cx=".5" cy=".38" r=".6"><stop offset="0" stop-color="#fff" stop-opacity=".45"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient></defs>
+<rect width="600" height="800" fill="url(#bg)"/><rect width="600" height="800" fill="url(#glow)"/><ellipse cx="280" cy="490" rx="200" ry="24" fill="#000" opacity=".13"/>
+<g stroke-linejoin="round" stroke-linecap="round">
+<g fill="#9aa3ad"><rect x="110" y="260" width="70" height="200" rx="14"/><rect x="200" y="280" width="70" height="180" rx="14"/><rect x="290" y="300" width="70" height="160" rx="14"/><rect x="380" y="320" width="70" height="140" rx="14"/></g>
+<g stroke="#6b737c" stroke-width="5"><path d="M120 280 v-30 M135 280 v-30 M150 280 v-30 M165 280 v-30"/><path d="M210 300 v-25 M225 300 v-25 M240 300 v-25 M255 300 v-25"/><path d="M300 320 v-20 M315 320 v-20 M330 320 v-20 M345 320 v-20"/><path d="M390 340 v-15 M405 340 v-15 M420 340 v-15 M435 340 v-15"/></g>
+<g font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="26" font-weight="700" fill="#2a2d33" text-anchor="middle"><text x="145" y="430">3</text><text x="235" y="430">6</text><text x="325" y="430">9</text><text x="415" y="430">12</text></g>
+<text x="300" y="540" text-anchor="middle" font-size="22" fill="#4c555e" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif">mm</text>
+</g></svg>

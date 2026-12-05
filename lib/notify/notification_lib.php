@@ -12,6 +12,8 @@ const MEMBER_NOTIFICATION_TYPES = [
     'meetup_checkin',
     'report_update',
     'account_warning',
+    'account_status',
+    'saved_search',
 ];
 
 /** How many notifications the header dropdown shows (the page shows the rest). */

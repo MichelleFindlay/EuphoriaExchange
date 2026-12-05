@@ -9,7 +9,7 @@ require __DIR__ . '/bootstrap.php';
 $user = require_login();
 if (!empty($user['totp_secret'])) {
     flash('info', 'Your authenticator app is already set up.');
-    redirect('account#two-factor');
+    redirect('account?section=security#two-factor');
 }
 
 $_SESSION['totp_setup'] ??= new_totp_secret();
@@ -34,7 +34,7 @@ if (is_post()) {
         }
         security_email($user, 'An authenticator app was set up for two-factor sign-in on your account.');
         flash('success', 'Two-factor sign-in is on. You\'ll be asked for a code from your app when you log in.');
-        redirect('account#two-factor');
+        redirect('account?section=security#two-factor');
     }
 }
 
@@ -71,6 +71,6 @@ render_header('Set up an authenticator app');
             </form>
         </li>
     </ol>
-    <p><a href="account#two-factor">Cancel</a></p>
+    <p><a href="account?section=security#two-factor">Cancel</a></p>
 </section>
 <?php render_footer();

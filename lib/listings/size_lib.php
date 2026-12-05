@@ -185,17 +185,36 @@ function split_size_profile(string $stored): array
 }
 
 /** A multi-select of standard sizes plus an "Other sizes" box, for one profile field. */
+/**
+ * The size buttons on Account → Sizes: every standard size as a button to press on or off
+ * (tick boxes underneath, so it works by keyboard and without JavaScript), grouped by sizing
+ * system, plus a box for other sizes. Groups with a size chosen start open.
+ */
 function size_profile_picker(string $name, string $stored, array $types, string $label): string
 {
     [$standard, $other] = split_size_profile($stored);
-    return '<div class="size-profile">'
-        . '<label for="' . e($name) . '">' . e($label) . ' <span class="hint">choose any that fit you</span></label>'
-        . '<select id="' . e($name) . '" name="' . e($name) . '[]" multiple size="6" class="size-multi">'
-        . size_options('', $types, true, $standard) . '</select>'
-        . '<label class="sr-only" for="' . e($name) . '_other">Other ' . e(strtolower($label)) . '</label>'
-        . '<input id="' . e($name) . '_other" name="' . e($name) . '_other" maxlength="200" value="' . e(implode(', ', $other)) . '"'
-        . ' placeholder="Other sizes, separated by commas (optional)">'
-        . '</div>';
+    $html = '<fieldset class="size-buttons size-profile"><legend>' . e($label) . '</legend>'
+        . '<p class="hint">Press every size that fits you. Press again to take it off.</p>';
+    foreach (size_catalogue() as $type => $groups) {
+        if ($types && !in_array($type, $types, true)) {
+            continue;
+        }
+        foreach ($groups as $groupLabel => $sizes) {
+            $chosen = count(array_intersect($sizes, $standard));
+            $html .= '<details class="size-group"' . ($chosen ? ' open' : '') . '><summary>' . e($groupLabel)
+                . ($chosen ? ' <span class="size-count">(' . $chosen . ' chosen)</span>' : '') . '</summary>'
+                . '<div class="size-chips" role="group" aria-label="' . e($groupLabel) . '">';
+            foreach ($sizes as $size) {
+                $html .= '<label class="size-chip"><input type="checkbox" name="' . e($name) . '[]" value="' . e($size) . '"'
+                    . (in_array($size, $standard, true) ? ' checked' : '') . '><span>' . e($size) . '</span></label>';
+            }
+            $html .= '</div></details>';
+        }
+    }
+    return $html
+        . '<label for="' . e($name) . '_other">Other ' . e(strtolower($label)) . ' <span class="hint">optional, separated by commas</span></label>'
+        . '<input id="' . e($name) . '_other" name="' . e($name) . '_other" maxlength="200" value="' . e(implode(', ', $other)) . '">'
+        . '</fieldset>';
 }
 
 /** Reads a profile size field back into the saved "UK 14, M" form (standard sizes first). */

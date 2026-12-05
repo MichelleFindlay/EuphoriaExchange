@@ -104,7 +104,7 @@ foreach ($reminderCandidates as $listing) {
 $due = db()->query(
     "SELECT s.id AS search_id, s.user_id, s.name, s.criteria, s.last_sent_at,
             u.email, u.display_name, u.email_notify_search_digest, u.email_verified_at, u.search_digest_sent_at,
-            u.muted_words, u.muted_categories
+            u.muted_words, u.muted_categories, u.size_clothing, u.size_shoes, u.size_gear
      FROM saved_searches s JOIN users u ON u.id = s.user_id
      WHERE s.last_sent_at <= UTC_TIMESTAMP() - INTERVAL 7 DAY
        AND u.search_digest_sent_at <= UTC_TIMESTAMP() - INTERVAL 7 DAY
@@ -114,7 +114,7 @@ $due = db()->query(
 
 $savedChanges = db()->query(
     "SELECT s.user_id, s.listing_id, s.last_seen_price_pence, s.last_seen_status, s.last_seen_reserved,
-            l.title, l.area, l.show_area, l.price_pence, l.kind, l.status, l.reserved, l.updated_at,
+            l.title, l.area_shown, l.show_area, l.price_pence, l.kind, l.status, l.reserved, l.updated_at,
             u.email, u.display_name, u.email_notify_search_digest, u.email_verified_at, u.search_digest_sent_at
      FROM saved_listings s
      JOIN listings l ON l.id = s.listing_id
@@ -167,21 +167,10 @@ foreach ($byUser as $userId => $group) {
     $matches = [];
 
     foreach ($searches as $search) {
-        $decoded = json_decode($search['criteria'], true);
-        if (!is_array($decoded)) {
+        $criteria = decode_saved_search((string) $search['criteria']);
+        if ($criteria === null) {
             error_log('Euphoria Exchange: invalid saved-search criteria for search ' . (int) $search['search_id']);
             continue;
-        }
-        $criteria = array_replace(
-            [
-                'cat' => '', 'sub' => '', 'kind' => '', 'condition' => '', 'size' => '',
-                'q' => '', 'area' => '', 'meetup' => 0, 'details' => [],
-                'brand' => '', 'colour' => '', 'material' => '', 'price_min' => 0, 'price_max' => 0,
-            ],
-            $decoded
-        );
-        if (!is_array($criteria['details'])) {
-            $criteria['details'] = [];
         }
         [$sql, $params] = saved_search_query($criteria, (int) $userId, $search['last_sent_at'], $search);
         $stmt = db()->prepare($sql);
@@ -205,7 +194,7 @@ foreach ($byUser as $userId => $group) {
     if ($matches) {
         $lines = [];
         foreach ($matches as $listing) {
-            $line = '- ' . $listing['title'] . (!empty($listing['show_area']) && $listing['area'] !== '' ? ' (' . $listing['area'] . ')' : '');
+            $line = '- ' . $listing['title'] . (!empty($listing['show_area']) && $listing['area_shown'] !== '' ? ' (' . $listing['area_shown'] . ')' : '');
             if ($listing['price_pence'] !== null) {
                 $line .= ' — ' . money((int) $listing['price_pence']);
             } elseif ($listing['kind'] === 'free') {

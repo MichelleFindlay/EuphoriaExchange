@@ -42,7 +42,8 @@ if ($existing) {
         'swap_for' => $copyFrom['swap_for'], 'item_condition' => (string) $copyFrom['item_condition'],
         'washed' => 0, // binders and gaffs: confirm again for each item
         'size' => $copyFrom['size'], 'area' => $copyFrom['area'] !== '' ? $copyFrom['area'] : $user['area'],
-        'show_area' => (int) $copyFrom['show_area'], 'details' => listing_detail_values($copyFrom),
+        'show_area' => (int) $copyFrom['show_area'], 'area_precision' => $copyFrom['area_precision'] ?? 'town',
+        'details' => listing_detail_values($copyFrom),
         'charity_id' => $copyFrom['charity_id'], 'charity_percent' => $copyFrom['charity_percent'],
     ];
     $copyPct = $copyFrom['charity_id'] ? (int) $copyFrom['charity_percent'] : 0;
@@ -52,7 +53,7 @@ if ($existing) {
     $v = [
         'category' => input($_GET, 'cat', 100),
         'title' => '', 'description' => '', 'kind' => 'sell', 'price' => '', 'swap_for' => '',
-        'item_condition' => '', 'washed' => 0, 'size' => '', 'area' => $user['area'], 'show_area' => 0,
+        'item_condition' => '', 'washed' => 0, 'size' => '', 'area' => $user['area'], 'show_area' => 0, 'area_precision' => 'town',
         'details' => [], 'charity_id' => null, 'charity_percent' => null,
     ];
 }
@@ -202,6 +203,7 @@ if (is_post()) {
             delete_photo($original);
         }
         set_listing_meetups($listingId, $chosenMeetups);
+        chat_announce_listing($listingId); // to the community chat, if set up, once it's live
         // Listed in reply to a wanted post: offer it to that post straight away.
         $wantedId = (int) ($_POST['wanted_id'] ?? 0);
         if (!$existing && $wantedId && wanted_enabled()) {
@@ -315,7 +317,7 @@ render_header($existing ? 'Edit listing' : 'New listing');
         <?= field_error($errors, 'title') ?>
 
         <fieldset id="kind-field">
-            <legend>Type of listing</legend>
+            <legend>Type of listing <?= help_tip('Type of listing', 'For sale has a price. To swap says what you\'d like in return. Free is free to a good home. Time-swaps are for skills and help.', 'listing-an-item') ?></legend>
             <div class="radio-row">
                 <?php foreach (LISTING_KINDS as $k => $label): if ($k === 'time') continue; ?>
                     <label class="radio"><input type="radio" name="kind" value="<?= e($k) ?>" <?= $v['kind'] === $k ? 'checked' : '' ?>> <?= e($label) ?></label>
@@ -342,7 +344,7 @@ render_header($existing ? 'Edit listing' : 'New listing');
 
             <?php if ($charities): $single = count($charities) === 1 ? $charities[0] : null; ?>
                 <fieldset class="charity-box" id="charity-box" data-currency="<?= e(config('currency')) ?>">
-                    <legend>Would you like to donate part of the sale to <?= $single ? e($single['name']) : 'charity' ?>?</legend>
+                    <legend>Would you like to donate part of the sale to <?= $single ? e($single['name']) : 'charity' ?>? <?= help_tip('Donating part of the sale', 'Optional. You pass the money on yourself after the sale, then confirm the amount, and it\'s added to the totals on the home page.', 'listing-an-item') ?></legend>
                     <?php if ($single && $single['description'] !== ''): ?>
                         <p class="hint"><?= e($single['description']) ?></p>
                     <?php endif; ?>
@@ -446,7 +448,7 @@ render_header($existing ? 'Edit listing' : 'New listing');
 
         <?php if ($currentMeetups): ?>
             <fieldset class="meetup-picker">
-                <legend>Can you bring it to any of these? <span class="hint">optional</span></legend>
+                <legend>Can you bring it to any of these? <span class="hint">optional</span> <?= help_tip('Events and places', 'Organised events and places are the safest way to meet. People can filter listings by the event they\'re going to.', 'where-to-meet') ?></legend>
                 <?php foreach ($currentMeetups as $m): ?>
                     <label class="check">
                         <input type="checkbox" name="meetups[]" value="<?= (int) $m['id'] ?>" <?= in_array((int) $m['id'], $chosenMeetups, true) ? 'checked' : '' ?>>
@@ -464,8 +466,20 @@ render_header($existing ? 'Edit listing' : 'New listing');
         </label>
         <div id="area-field">
             <label for="area">Roughly where can you meet? <span class="hint">a town or neighbourhood, never your address</span></label>
-            <input id="area" name="area" maxlength="100" value="<?= e($v['area']) ?>">
+            <input id="area" name="area" maxlength="100" value="<?= e($v['area']) ?>" list="area-suggestions" autocomplete="off"><?= area_datalist() ?>
             <?= field_error($errors, 'area') ?>
+            <fieldset class="area-precision">
+                <legend>How much of it to show on your listing <?= help_tip('Area privacy', 'We can show just the town (“Gloucester”) instead of your neighbourhood, so your listing doesn\'t point too closely to where you live. What you type stays private.', 'where-to-meet') ?></legend>
+                <?php $precision = ($v['area_precision'] ?? 'town') === 'exact' ? 'exact' : 'town'; ?>
+                <label class="radio"><input type="radio" name="area_precision" value="town" <?= $precision === 'town' ? 'checked' : '' ?>>
+                    <span><strong>Just the town or city</strong> <span class="hint">recommended: “Kingsholm, Gloucester” shows as “Gloucester”, and a village as “near Stroud”</span></span></label>
+                <label class="radio"><input type="radio" name="area_precision" value="exact" <?= $precision === 'exact' ? 'checked' : '' ?>>
+                    <span><strong>Exactly as I've written it</strong></span></label>
+                <?php if ($existing && !empty($existing['show_area']) && ($existing['area_shown'] ?? '') !== ''): ?>
+                    <p class="hint">Shown on your listing now as: <strong><?= e($existing['area_shown']) ?></strong></p>
+                <?php endif; ?>
+                <p class="hint">What you type here is kept private either way; only the part above is shown.</p>
+            </fieldset>
         </div>
 
         <?php $maxPhotos = (int) (config('max_photos') ?: 6); $currentPhotos = $existing ? listing_photos((int) $existing['id']) : []; ?>

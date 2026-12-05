@@ -29,6 +29,11 @@ require __DIR__ . '/../lib/members/twofa_lib.php';
 require __DIR__ . '/../lib/notify/mail_lib.php';
 require __DIR__ . '/../lib/members/webauthn_lib.php';
 require __DIR__ . '/../lib/core/updates_lib.php';
+require __DIR__ . '/../lib/members/device_lib.php';
+require __DIR__ . '/../lib/community/message_photo_lib.php';
+require __DIR__ . '/../lib/community/chat_lib.php';
+require __DIR__ . '/../lib/members/discord_lib.php';
+require __DIR__ . '/../lib/core/places_lib.php';
 
 $checks = 0;
 $assert = static function (bool $condition, string $message) use (&$checks): void {
@@ -81,11 +86,11 @@ $assert($detailParams === ['%Uniq\\%%'], 'detail filter values are parameterized
     'size_shoes' => 'EU 42',
     'size_gear' => '',
 ]);
-$assert(str_contains($sizeProfileSql, 'l.category = ?') && str_contains($sizeProfileSql, 'l.size REGEXP ?'), 'size matches are scoped to matching categories and exact size tokens');
+$assert(str_contains($sizeProfileSql, 'l.category IN (?, ?)') && str_contains($sizeProfileSql, 'l.size REGEXP ?'), 'size matches are scoped to matching categories and exact size tokens');
 $assert($sizeProfileParams === [
-    'clothing', '(^|[^[:alnum:]])(UK 14|M)([^[:alnum:]]|$)',
+    'clothing', 'accessories', '(^|[^[:alnum:]])(UK 14|M)([^[:alnum:]]|$)',
     'shoes', '(^|[^[:alnum:]])(EU 42)([^[:alnum:]]|$)',
-], 'size profile terms are parameterized in SQL order');
+], 'size profile terms are parameterized in SQL order, and clothing sizes also cover accessories');
 $assert(size_profile_filter(['size_clothing' => '', 'size_shoes' => '', 'size_gear' => '']) === ['', []], 'empty size profiles do not add a browse filter');
 $assert(in_array('scam', MEMBER_REPORT_REASONS, true), 'report form offers scam as a reason');
 $assert(!in_array('javascript', MEMBER_REPORT_REASONS, true), 'report reasons reject arbitrary values');
@@ -343,6 +348,8 @@ $photoName = str_repeat('ab', 16) . '.jpg';
 $assert(photo_thumb_url($photoName) === 'photo?file=' . $photoName . '&size=small', 'cards and thumbnails ask for the small copy of a photo');
 $assert(photo_thumb_url('demo-boots.svg') === 'images/demo/demo-boots.svg' && photo_thumb_url(null) === null,
     'demo pictures and missing photos are unchanged');
+$assert(profile_photo_url(3, 'demo-avatar-alex.svg') === 'images/demo/demo-avatar-alex.svg'
+    && is_file(dirname(__DIR__) . '/images/demo/demo-avatar-alex.svg'), 'demo members use the built-in avatar illustrations');
 $assert(profile_photo_url(7, $photoName) === 'profile-photo?id=7&v=abababab&size=small'
     && profile_photo_url(7, 'cdcdcdcd' . substr($photoName, 8), false) === 'profile-photo?id=7&v=cdcdcdcd',
     'profile photo links change when the photo changes, so they can be cached');
@@ -411,5 +418,164 @@ foreach (array_merge(glob(dirname(__DIR__) . '/*.php'), glob(dirname(__DIR__) . 
     }
 }
 $assert($clashes === [], 'SQL result names must not be table names (they break in the demo): ' . implode(', ', $clashes));
+
+/* Signed-in devices: a rough label from the browser string, never the string itself. */
+$assert(device_label('Mozilla/5.0 (Android 14; Mobile; rv:133.0) Gecko/133.0 Firefox/133.0') === 'Firefox on Android', 'Firefox on Android is recognised');
+$assert(device_label('Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1') === 'Safari on iPhone', 'Safari on iPhone is recognised');
+$assert(device_label('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0') === 'Edge on Windows', 'Edge is not mistaken for Chrome');
+$assert(device_label('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36') === 'Chrome on Mac', 'Chrome is not mistaken for Safari');
+$assert(device_label('Mozilla/5.0 (Linux; Android 14; SM-S911B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/26.0 Chrome/122.0.0.0 Mobile Safari/537.36') === 'Samsung Internet on Android', 'Samsung Internet is recognised');
+$assert(device_label('') === 'Unknown browser' && device_label('curl/8.0') === 'Unknown browser', 'unrecognised browsers get a plain label');
+$assert(device_idle_seconds() >= 1440 + 3600, 'devices stay listed for at least the default PHP session lifetime plus a margin');
+
+/* Photos in messages. */
+$assert(message_preview_text('') === '📷 Photo' && message_preview_text('Hello') === 'Hello', 'a photo-only message previews as "Photo"');
+
+/* Community chat: only real Discord webhooks and Matrix room IDs are accepted. */
+$assert(chat_discord_url_valid('https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyz_ABCDEF-123'), 'a Discord webhook address is accepted');
+$assert(!chat_discord_url_valid('https://discord.com.evil.example/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyz')
+    && !chat_discord_url_valid('http://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyz')
+    && !chat_discord_url_valid('https://example.org/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyz'), 'other addresses are not accepted as Discord webhooks');
+$assert(chat_matrix_homeserver_valid('https://matrix.org') && chat_matrix_homeserver_valid('https://matrix.example.org:8448')
+    && !chat_matrix_homeserver_valid('http://matrix.org') && !chat_matrix_homeserver_valid('https://matrix.org/path'), 'Matrix servers must be bare https addresses');
+$assert(chat_matrix_room_valid('!AbCdEf123:matrix.org') && !chat_matrix_room_valid('#room:matrix.org') && !chat_matrix_room_valid('!nope'), 'Matrix rooms must be room IDs');
+
+/* Discord verification: role IDs are read from a pasted list, and any one required role is enough. */
+$assert(discord_parse_ids("123456789012345678, 234567890123456789\n123456789012345678 junk 42") === ['123456789012345678', '234567890123456789'],
+    'Discord role IDs are read from a pasted list, without duplicates or short numbers');
+$assert(discord_id_valid('123456789012345678') && !discord_id_valid('12345') && !discord_id_valid('12345678901234567x'), 'Discord IDs are long numbers');
+$assert(discord_roles_match(['111111111111111111', '222222222222222222'], ['222222222222222222'])
+    && !discord_roles_match(['111111111111111111'], ['222222222222222222']) && !discord_roles_match([], ['222222222222222222']),
+    'any one required Discord role is enough, and no roles is not');
+
+/* Place suggestions for area boxes (database/places.tsv, built by tools/build-places.php). */
+$assert(is_file(places_file()) && str_starts_with((string) file_get_contents(places_file(), false, null, 0, 40), '# Place names from GeoNames'),
+    'the place list ships with the site and credits GeoNames');
+$assert((place_search('glouc')[0] ?? '') === 'Gloucester', 'typing the start of a town suggests it');
+$assert((place_search('LONDON')[0] ?? '') === 'London', 'place search ignores capital letters');
+$assert(in_array('Newcastle upon Tyne', place_search('tyne', 50), true), 'a later word in a place name matches too');
+$assert(place_search('g') === [] && place_search('zzqxv') === [], 'one letter, or nonsense, suggests nothing');
+$assert(count(place_search('new')) === PLACE_SEARCH_LIMIT, 'searches return a handful of suggestions, not the whole list');
+
+/* Area privacy: rounding a listing's area to its town. */
+foreach ([
+    'Kingsholm, Gloucester' => 'Gloucester',   // a town named in the area
+    'Kingsholm' => 'Gloucester',               // a neighbourhood, found in its town
+    'Gloucester city centre' => 'Gloucester',  // words that aren't part of a name are ignored
+    'Didsbury' => 'Manchester',                // a big neighbourhood goes to its city
+    'Painswick' => 'Stroud',                   // a village close to a town
+    'Winchcombe' => 'near Cheltenham',         // a village further out
+    'North Shields' => 'North Shields',        // "North" is part of this name
+    'Tewkesbury' => 'Tewkesbury',              // a town keeps its own name
+    'Clifton, Bristol' => 'Bristol',
+] as $typed => $shown) {
+    $assert(place_round_to_town($typed) === $shown, "the area “{$typed}” is shown as “{$shown}”");
+}
+$assert(place_round_to_town('Clifton') === null && place_round_to_town('Nowhereville') === null && place_round_to_town(' , ') === null,
+    'an ambiguous or unknown area is not guessed (the member is asked to add their town)');
+
+/* Saved searches in my sizes, with instant alerts. */
+$sizesSearch = ['my_sizes' => 1] + saved_search_defaults();
+$assert(saved_search_name($sizesSearch) === 'In my sizes', 'a sizes search is named "In my sizes"');
+$assert(str_contains(saved_search_url($sizesSearch), 'might_fit=1') && !str_contains(saved_search_url($sizesSearch), 'my_sizes'),
+    'a sizes search opens Browse with "Might fit me" on');
+$assert(push_category_for_tag('search-3-9') === 'searches', 'instant saved-search alerts have their own push category');
+$assert(in_array('saved_search', MEMBER_NOTIFICATION_TYPES, true), 'instant saved-search alerts are a notification type');
+
+/* Help: every help icon's "More help" link goes to a heading on the default Help page. */
+require_once __DIR__ . '/../lib/core/pages_lib.php';
+preg_match_all('/^#{2,3}\s+(.+)$/m', default_help_text(), $helpHeadings);
+$helpAnchors = array_map('policy_anchor', $helpHeadings[1]);
+$brokenTips = [];
+foreach (array_merge(glob(dirname(__DIR__) . '/*.php'), glob(dirname(__DIR__) . '/lib/*/*.php')) as $codeFile) {
+    preg_match_all("/help_tip\((?:'(?:[^'\\\\]|\\\\.)*',\s*){2}'([a-z0-9-]+)'\)/", (string) file_get_contents($codeFile), $tipAnchors);
+    foreach ($tipAnchors[1] as $anchor) {
+        if (!in_array($anchor, $helpAnchors, true)) {
+            $brokenTips[] = basename($codeFile) . ': ' . $anchor;
+        }
+    }
+}
+$assert($brokenTips === [], 'help icons link to headings on the Help page: ' . implode(', ', $brokenTips));
+preg_match_all('~^!\[[^\]]*\]\(([^)]+)\)$~m', default_help_text(), $helpPictures);
+$assert(count($helpPictures[1]) >= 6 && array_filter($helpPictures[1], static fn (string $f): bool => !is_file(dirname(__DIR__) . '/' . $f)) === [],
+    'every screenshot on the Help page exists');
+$assert(str_contains((string) policy_picture_html('![A test](images/help/help-size-buttons.svg)'), '<img src="images/help/help-size-buttons.svg" alt="A test"')
+    && policy_picture_html('![x](https://example.org/a.png)') === null
+    && policy_picture_html('![x](images/../config.php)') === null && policy_picture_html('![x](images/help/missing.png)') === null,
+    'pages show pictures from the site\'s images folder only');
+$assert(policy_anchor('Content Control') === 'content-control' && policy_anchor('Saved searches and alerts') === 'saved-searches-and-alerts',
+    'headings get simple anchors');
+$assert(str_contains(policy_inline('Press *Save search* now'), '<em>Save search</em>') && policy_inline('2 * 3 = 6') === '2 * 3 = 6',
+    'help text supports *italics* without touching other asterisks');
+
+/* Colour contrast (WCAG 1.4.3 and 1.4.11) for every theme: light, dark, and both high-contrast versions. */
+$css = (string) file_get_contents(dirname(__DIR__) . '/css/style.css');
+$tokens = static function (string $selector) use ($css): array {
+    $start = strpos($css, $selector . ' {');
+    if ($start === false) {
+        return [];
+    }
+    $open = strpos($css, '{', $start);
+    preg_match_all('/--([\w-]+):\s*(#[0-9a-fA-F]{6})\b/', substr($css, $open, strpos($css, '}', $open) - $open), $m);
+    return array_combine($m[1], $m[2]);
+};
+$luminance = static function (string $hex): float {
+    $channels = array_map(static function (string $pair): float {
+        $c = hexdec($pair) / 255;
+        return $c <= 0.03928 ? $c / 12.92 : (($c + 0.055) / 1.055) ** 2.4;
+    }, str_split(substr($hex, 1), 2));
+    return 0.2126 * $channels[0] + 0.7152 * $channels[1] + 0.0722 * $channels[2];
+};
+$contrast = static function (string $a, string $b) use ($luminance): float {
+    [$hi, $lo] = [max($luminance($a), $luminance($b)), min($luminance($a), $luminance($b))];
+    return ($hi + 0.05) / ($lo + 0.05);
+};
+$light = $tokens(':root');
+$dark = $tokens(':root[data-theme="dark"]');
+$themes = ['light' => $light, 'dark' => $dark,
+    'high contrast' => array_merge($light, $tokens('html.a11y-contrast')),
+    'dark high contrast' => array_merge($dark, $tokens('html.a11y-contrast[data-theme="dark"]'))];
+$contrastProblems = [];
+foreach ($themes as $themeName => $t) {
+    $pairs = [
+        // [text colour, background, minimum]: 4.5 for text, 3 for focus outlines and borders that matter
+        ['text', 'bg', 4.5], ['text', 'surface', 4.5], ['text', 'surface-2', 4.5], ['text', 'blue-soft', 4.5], ['text', 'pink-soft', 4.5],
+        ['muted', 'bg', 4.5], ['muted', 'surface', 4.5], ['muted', 'surface-2', 4.5],
+        ['accent', 'bg', 4.5], ['accent', 'surface', 4.5], ['accent-text', 'accent', 4.5],
+        ['blue-text', 'bg', 4.5], ['blue-text', 'surface', 4.5], ['blue-text', 'surface-2', 4.5], ['blue-text', 'blue-soft', 4.5],
+        ['success-text', 'success-bg', 4.5], ['error-text', 'error-bg', 4.5], ['danger', 'surface', 4.5],
+        ['blue', 'surface', 3.0], ['blue', 'bg', 3.0],
+    ];
+    foreach ($pairs as [$fg, $bg, $min]) {
+        if (!isset($t[$fg], $t[$bg])) {
+            $contrastProblems[] = "{$themeName}: --{$fg} or --{$bg} is missing";
+        } elseif (($ratio = $contrast($t[$fg], $t[$bg])) < $min) {
+            $contrastProblems[] = "{$themeName}: --{$fg} on --{$bg} is " . round($ratio, 2) . ":1 (needs {$min}:1)";
+        }
+    }
+}
+$assert($contrastProblems === [], 'theme colours have enough contrast: ' . implode('; ', $contrastProblems));
+$dupBlue = array_filter(preg_split('/\R/', $css) ?: [], static fn (string $l): bool => (bool) preg_match('/(?<![\w-])color:\s*var\(--blue\)/', $l));
+$assert($dupBlue === [], 'text uses --blue-text, not --blue (which is too light for text in the light theme): ' . implode(' | ', $dupBlue));
+
+/* Accessibility options: the panel, the Accessibility page and the server all use the same list. */
+$assert(array_diff(array_keys(A11Y_CHECKBOXES), A11Y_OPTIONS) === [], 'every Accessibility panel option is accepted by the server');
+$assert(str_contains((string) file_get_contents(dirname(__DIR__) . '/js/app.js'), "getAttribute('data-options')"),
+    'the panel script reads its options from the page rather than its own list');
+
+/* Demo: every built-in picture the example data names exists (extra listing photos, avatars). */
+preg_match_all("/'(demo-[a-z0-9-]+\\.svg)'/", (string) file_get_contents(dirname(__DIR__) . '/lib/demo/demo_seed.php'), $demoPictures);
+$missingDemo = array_filter(array_unique($demoPictures[1]), static fn (string $f): bool => !is_file(dirname(__DIR__) . '/images/demo/' . $f));
+$assert(count($demoPictures[1]) >= 10 && $missingDemo === [], 'demo pictures exist: ' . implode(', ', $missingDemo));
+/* Demo: every example listing has at least three photos (its main picture plus two more). */
+$demoSeed = (string) file_get_contents(dirname(__DIR__) . '/lib/demo/demo_seed.php');
+preg_match_all("/\\\$L\\['([a-z]+)'\\] = \\\$listing/", $demoSeed, $demoListings);
+$fewPhotos = array_filter($demoListings[1], static function (string $key) use ($demoSeed): bool {
+    $name = $key === 'sold' ? 'breton' : $key;
+    preg_match("/^\\s*'" . $key . "' => \\[(.*?)\\]\\],?\$/ms", $demoSeed, $m);
+    $extra = preg_match_all("/'demo-" . $name . "-\\d\\.svg'/", $m[1] ?? '');
+    return !is_file(dirname(__DIR__) . '/images/demo/demo-' . $name . '.svg') || $extra < 2;
+});
+$assert(count($demoListings[1]) >= 20 && $fewPhotos === [], 'every demo listing has at least three photos: ' . implode(', ', $fewPhotos));
 
 fwrite(STDOUT, "Passed {$checks} regression checks.\n");

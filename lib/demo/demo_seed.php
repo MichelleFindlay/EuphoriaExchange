@@ -39,11 +39,11 @@ function demo_seed(PDO $pdo): void
     };
     $alex = $member('alex_demo', 'Alex', 'she/they', 'Kingsholm, Gloucester',
         'Hi! I swap clothes and make-up I no longer use, and I give voice practice sessions. Happy to meet at swap events.', 240,
-        ['size_clothing' => 'UK 14, M', 'size_shoes' => 'UK 8, EU 42', 'size_gear' => 'M']);
-    $sam = $member('sam_demo', 'Sam', 'they/them', 'Stroud', 'Clearing out after a move. Everything washed and honestly described.', 420);
-    $jordan = $member('jordan_demo', 'Jordan', 'he/him', 'Gloucester city centre', 'Suits, books and tech. Always happy to help with CVs.', 700);
-    $riley = $member('riley_demo', 'Riley', 'she/her', 'Cheltenham', 'Wig fan and craft hoarder. Ask me anything about wig care!', 150);
-    $kit = $member('kit_demo', 'Kit', 'he/they', 'Tewkesbury', 'Musician, voice practice buddy and occasional lift-giver.', 365);
+        ['size_clothing' => 'UK 14, M', 'size_shoes' => 'UK 8, EU 42', 'size_gear' => 'M', 'profile_photo' => 'demo-avatar-alex.svg']);
+    $sam = $member('sam_demo', 'Sam', 'they/them', 'Stroud', 'Clearing out after a move. Everything washed and honestly described.', 420, ['profile_photo' => 'demo-avatar-sam.svg']);
+    $jordan = $member('jordan_demo', 'Jordan', 'he/him', 'Gloucester city centre', 'Suits, books and tech. Always happy to help with CVs.', 700, ['profile_photo' => 'demo-avatar-jordan.svg']);
+    $riley = $member('riley_demo', 'Riley', 'she/her', 'Cheltenham', 'Wig fan and craft hoarder. Ask me anything about wig care!', 150, ['profile_photo' => 'demo-avatar-riley.svg']);
+    $kit = $member('kit_demo', 'Kit', 'he/they', 'Tewkesbury', 'Musician, voice practice buddy and occasional lift-giver.', 365, ['profile_photo' => 'demo-avatar-kit.svg']);
 
     /* ---------- Charity, events and places ---------- */
     $charity = $ins('charities', ['name' => 'Local trans support group (example)', 'number' => '1234567',
@@ -69,7 +69,7 @@ function demo_seed(PDO $pdo): void
             'created_at' => $ago($hoursAgo), 'updated_at' => $ago($hoursAgo), 'availability_confirmed_at' => $ago($hoursAgo),
         ], $extra));
     };
-    $at = fn (string $area) => ['area' => $area, 'show_area' => 1];
+    $at = fn (string $area) => ['area' => $area, 'show_area' => 1, 'area_precision' => 'exact', 'area_shown' => $area];
     $L = [];
     // Clothing
     $L['blazer'] = $listing($jordan, 'clothing', 'formalwear', 'Navy blazer, perfect for interviews', 'sell', 1500, 'good', '40R', 'Dry-cleaned and ready to go. Fits true to size.', 20, ['brand' => 'Next', 'colour' => 'navy']);
@@ -129,6 +129,76 @@ function demo_seed(PDO $pdo): void
         if (is_file(dirname(__DIR__, 2) . '/images/demo/' . $file)) {
             $setPhoto->execute([$file, $listingId]);
             $addPhoto->execute([$listingId, $file, $photoDescriptions[$key] ?? '']);
+        }
+    }
+    // Two more photos for every listing (three in all), so the gallery, thumbnails and photo viewer have something to show.
+    $addMorePhotos = $pdo->prepare('INSERT INTO listing_photos (listing_id, file, alt_text, position) VALUES (?, ?, ?, ?)');
+    foreach ([
+        'blazer' => [['demo-blazer-2.svg', 'The label inside the blazer: Next, size 40R'],
+                     ['demo-blazer-3.svg', 'The back of the blazer, with its single centre vent']],
+        'dress' => [['demo-dress-2.svg', 'The back of the dress on its hanger'],
+                    ['demo-dress-3.svg', 'Close-up of the wrap tie at the waist']],
+        'jeans' => [['demo-jeans-2.svg', 'The back of the jeans, showing both back pockets'],
+                    ['demo-jeans-3.svg', 'The leather patch on the back waistband, size 14']],
+        'coat' => [['demo-coat-2.svg', 'Close-up of the cuff, with a few small marks'],
+                   ['demo-coat-3.svg', 'The inside of the parka, showing the warm quilted lining']],
+        'pyjamas' => [['demo-pyjamas-2.svg', 'The pyjama top laid out, with its buttons and chest pocket'],
+                      ['demo-pyjamas-3.svg', 'Close-up of the soft red tartan flannel']],
+        'boots' => [['demo-boots-2.svg', 'The boots from behind, showing the block heel and grippy tread'],
+                    ['demo-boots-3.svg', 'One boot from the side, showing the full-length zip']],
+        'loafers' => [['demo-loafers-2.svg', 'The soles, re-soled last year with plenty of tread'],
+                      ['demo-loafers-3.svg', 'The loafers from above, showing the leather strap across each']],
+        'heels' => [['demo-heels-2.svg', 'The pair of silver heels from the front, showing the straps'],
+                    ['demo-heels-3.svg', 'The soles, showing only light wear from one party']],
+        'binder' => [['demo-binder-2.svg', 'The back of the binder, laid flat'],
+                     ['demo-binder-3.svg', 'Close-up of the hem, where it has stretched a little']],
+        'forms' => [['demo-forms-2.svg', 'The purple storage case the forms come in'],
+                    ['demo-forms-3.svg', 'One form from the side, showing its natural shape']],
+        'gaff' => [['demo-gaff-2.svg', 'The back of the gaff'],
+                   ['demo-gaff-3.svg', 'The waistband stretched out, showing the elastic is still firm']],
+        'wig' => [['demo-wig-2.svg', 'The wig from the side, showing the soft wave'],
+                  ['demo-wig-3.svg', 'The wig stand on its own, which is included']],
+        'foundation' => [['demo-foundation-2.svg', 'The back of the bottle, with the seal still unbroken'],
+                         ['demo-foundation-3.svg', 'A swatch of the shade, Light-medium, on the box']],
+        'trimmer' => [['demo-trimmer-2.svg', 'All the combs that come with the trimmer'],
+                      ['demo-trimmer-3.svg', 'The trimmer standing in its charging stand, with the cable']],
+        'bag' => [['demo-bag-2.svg', 'The back of the backpack, with its padded straps'],
+                  ['demo-bag-3.svg', 'Inside the backpack: one roomy section and a zip pocket']],
+        'glasses' => [['demo-glasses-2.svg', 'The frames from the side, showing the arm and hinge'],
+                      ['demo-glasses-3.svg', 'The frames in a hard case']],
+        'necklace' => [['demo-necklace-2.svg', 'Close-up of the silver key pendant'],
+                       ['demo-necklace-3.svg', 'The clasp, stamped 925 for sterling silver']],
+        'memoirs' => [['demo-memoirs-2.svg', 'The five spines, all in good condition'],
+                      ['demo-memoirs-3.svg', 'One of the books open, with clean pages']],
+        'voicebook' => [['demo-voicebook-2.svg', 'Inside the workbook, with a few pencil notes in the margin'],
+                        ['demo-voicebook-3.svg', 'The back cover of the workbook']],
+        'zines' => [['demo-zines-2.svg', 'All six zines laid out'],
+                    ['demo-zines-3.svg', 'One zine open, with hand-drawn pages']],
+        'bedding' => [['demo-bedding-2.svg', 'The duvet cover and pillowcases, folded'],
+                      ['demo-bedding-3.svg', 'The two pans, which have plenty of life left']],
+        'kettle' => [['demo-kettle-2.svg', 'Inside the kettle, freshly descaled'],
+                     ['demo-kettle-3.svg', 'The power base and its cable']],
+        'flag' => [['demo-flag-2.svg', 'The flag laid flat, showing its full size'],
+                   ['demo-flag-3.svg', 'Close-up of the brass eyelets for hanging']],
+        'voice' => [['demo-voice-2.svg', 'A video call on a laptop: practising online'],
+                    ['demo-voice-3.svg', 'Two coffees on a café table: practising in person']],
+        'cv' => [['demo-cv-2.svg', 'A table set up for a mock interview, with two chairs'],
+                 ['demo-cv-3.svg', 'A CV on screen with suggested changes marked up']],
+        'lift' => [['demo-lift-2.svg', 'A map with a route to the clinic'],
+                   ['demo-lift-3.svg', 'A calendar with weekdays marked as available']],
+        'keyboard' => [['demo-keyboard-2.svg', 'Close-up of the keys, lit up in rainbow colours'],
+                       ['demo-keyboard-3.svg', 'The keyboard from the side, with its braided cable']],
+        'wool' => [['demo-wool-2.svg', 'The box, full of wool in lots of colours'],
+                   ['demo-wool-3.svg', 'The knitting patterns that come with the wool']],
+        'ukulele' => [['demo-ukulele-2.svg', 'The ukulele in its soft black case'],
+                      ['demo-ukulele-3.svg', 'Close-up of the tuning pegs and new strings']],
+        'sold' => [['demo-breton-2.svg', 'The back of the striped top'],
+                   ['demo-breton-3.svg', 'Close-up of the wide boat neckline']],
+    ] as $key => $morePhotos) {
+        foreach ($morePhotos as $i => [$file, $description]) {
+            if (isset($L[$key]) && is_file(dirname(__DIR__, 2) . '/images/demo/' . $file)) {
+                $addMorePhotos->execute([$L[$key], $file, $description, $i + 1]);
+            }
         }
     }
 

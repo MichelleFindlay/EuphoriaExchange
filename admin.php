@@ -28,7 +28,7 @@ $moderatorTabs = ['review' => ADMIN_TABS['review'], 'reports' => ADMIN_TABS['rep
  * turning off someone's 2FA, deleting accounts, installing code) need the admin's
  * password again within the last ADMIN_REAUTH_MINUTES. Backups check this too.
  */
-const ADMIN_REAUTH_ACTIONS = ['save_email', 'make_admin', 'reset_2fa', 'delete', 'updates_install', 'updates_auto_save'];
+const ADMIN_REAUTH_ACTIONS = ['save_email', 'make_admin', 'reset_2fa', 'delete', 'updates_install', 'updates_auto_save', 'save_chat', 'save_discord'];
 const ADMIN_REAUTH_TABS = ['users', 'email', 'updates', 'settings'];
 $visibleTabs = $isSiteAdmin ? ADMIN_TABS : $moderatorTabs;
 $requestedTab = input($_GET, 'tab', 20);
@@ -194,6 +194,14 @@ if (is_post()) {
             set_setting('require_member_approval', !empty($_POST['require_member_approval']) ? '1' : '0');
             set_setting('demo_enabled', !empty($_POST['demo_enabled']) ? '1' : '0');
             set_setting('join_question', input($_POST, 'join_question', 300));
+            // Suggested areas for area boxes: one per line, tidied and without repeats.
+            $suggestedAreas = [];
+            foreach (preg_split('/\R/u', input($_POST, 'area_suggestions', 10000)) ?: [] as $line) {
+                if (($line = trim($line)) !== '') {
+                    $suggestedAreas[mb_strtolower($line)] = mb_substr($line, 0, 100);
+                }
+            }
+            set_setting('area_suggestions', implode("\n", array_slice(array_values($suggestedAreas), 0, 300)));
             set_setting('auto_archive_days', (string) max(0, min(3650, (int) input($_POST, 'auto_archive_days', 5))));
             $exit = input($_POST, 'exit_url', 500);
             if ($exit !== '' && (!preg_match('~^https://~i', $exit) || !filter_var($exit, FILTER_VALIDATE_URL))) {
@@ -218,6 +226,129 @@ if (is_post()) {
             record_admin_action($adminId, 'save_word_lists', 'settings', null, 'Word lists');
             flash('success', $message . ' They apply to new and edited listings, bundles and wanted posts.');
             redirect('admin?tab=settings#word-lists');
+
+        /* --- Community chat (Discord / Matrix) --- */
+        case 'save_chat':
+            $problems = [];
+            $discord = trim(input($_POST, 'chat_discord_webhook', 500));
+            if (!empty($_POST['clear_discord'])) {
+                set_setting('chat_discord_webhook', '');
+            } elseif ($discord !== '') {
+                // Like a password, the saved address isn't shown again: blank keeps it.
+                if (chat_discord_url_valid($discord)) {
+                    set_setting('chat_discord_webhook', $discord);
+                } else {
+                    $problems[] = 'The Discord webhook address doesn\'t look right (it starts https://discord.com/api/webhooks/), so it wasn\'t changed.';
+                }
+            }
+            $homeserver = rtrim(trim(input($_POST, 'chat_matrix_homeserver', 300)), '/');
+            $room = trim(input($_POST, 'chat_matrix_room', 300));
+            if ($homeserver !== '' && !chat_matrix_homeserver_valid($homeserver)) {
+                $problems[] = 'The Matrix server must be an https:// address with nothing after it, e.g. https://matrix.org, so it wasn\'t changed.';
+            } else {
+                set_setting('chat_matrix_homeserver', $homeserver);
+            }
+            if ($room !== '' && !chat_matrix_room_valid($room)) {
+                $problems[] = 'The Matrix room must be its room ID, starting with ! (Room settings → Advanced), so it wasn\'t changed.';
+            } else {
+                set_setting('chat_matrix_room', $room);
+            }
+            $token = trim(is_string($_POST['chat_matrix_token'] ?? null) ? $_POST['chat_matrix_token'] : '');
+            if (!empty($_POST['clear_matrix_token'])) {
+                set_setting('chat_matrix_token', '');
+            } elseif ($token !== '') {
+                set_setting('chat_matrix_token', mb_substr($token, 0, 500));
+            }
+            set_setting('chat_post_listings', !empty($_POST['chat_post_listings']) ? '1' : '0');
+            set_setting('chat_post_events', !empty($_POST['chat_post_events']) ? '1' : '0');
+            $skip = is_array($_POST['chat_skip_categories'] ?? null)
+                ? array_values(array_intersect(array_keys(categories()), array_filter($_POST['chat_skip_categories'], 'is_string')))
+                : [];
+            set_setting('chat_skip_categories', implode(',', $skip));
+            record_admin_action($adminId, 'save_chat_settings', 'setting', null, 'Community chat',
+                'Posting to: ' . (implode(', ', array_map(static fn (string $t): string => CHAT_TARGET_NAMES[$t], array_keys(chat_targets()))) ?: 'nowhere'));
+            foreach ($problems as $problem) {
+                flash('error', $problem);
+            }
+            flash('success', 'Community chat settings saved.'
+                . ((setting('chat_post_listings') === '1' || setting('chat_post_events') === '1') && !chat_targets()
+                    ? ' Nothing will be posted until a Discord webhook or a complete Matrix room is added.' : ''));
+            redirect('admin?tab=settings#community-chat');
+
+        case 'test_chat':
+            $targets = chat_targets();
+            if (!$targets) {
+                flash('error', 'Add a Discord webhook or a Matrix room first.');
+            }
+            foreach (array_keys($targets) as $target) {
+                try {
+                    deliver_chat(['target' => $target, 'txn' => bin2hex(random_bytes(12)),
+                        'text' => 'Test post from ' . site_name() . '. New listings and events will appear here like this.' . "\n" . site_url()]);
+                    flash('success', 'Test post sent to ' . CHAT_TARGET_NAMES[$target] . '.');
+                } catch (Throwable $ex) {
+                    flash('error', 'The ' . CHAT_TARGET_NAMES[$target] . ' test post failed: ' . $ex->getMessage());
+                }
+            }
+            redirect('admin?tab=settings#community-chat');
+
+        /* --- Discord verification --- */
+        case 'save_discord':
+            $problems = [];
+            $clientId = trim(input($_POST, 'discord_client_id', 40));
+            $guildId = trim(input($_POST, 'discord_guild_id', 40));
+            $roleIds = discord_parse_ids(input($_POST, 'discord_role_ids', 1000));
+            if ($clientId !== '' && !discord_id_valid($clientId)) {
+                $problems[] = 'The application ID should be a long number (Discord Developer Portal → your application → General Information), so it wasn\'t changed.';
+            } else {
+                set_setting('discord_client_id', $clientId);
+            }
+            if ($guildId !== '' && !discord_id_valid($guildId)) {
+                $problems[] = 'The server ID should be a long number (right-click the server with Developer Mode on → Copy Server ID), so it wasn\'t changed.';
+            } else {
+                set_setting('discord_guild_id', $guildId);
+            }
+            set_setting('discord_role_ids', implode(',', $roleIds));
+            // Secrets, like the SMTP password: never shown again, and blank keeps the saved one.
+            foreach (['discord_client_secret' => 'clear_discord_secret', 'discord_bot_token' => 'clear_discord_bot'] as $name => $clear) {
+                $value = trim(is_string($_POST[$name] ?? null) ? $_POST[$name] : '');
+                if (!empty($_POST[$clear])) {
+                    set_setting($name, '');
+                } elseif ($value !== '') {
+                    set_setting($name, mb_substr($value, 0, 500));
+                }
+            }
+            set_setting('discord_role_hint', input($_POST, 'discord_role_hint', 300));
+            $invite = trim(input($_POST, 'discord_invite_url', 300));
+            if ($invite !== '' && !preg_match('~^https://(discord\.gg|discord\.com/invite)/[A-Za-z0-9\-]+$~', $invite)) {
+                $problems[] = 'The invite link should look like https://discord.gg/abc123, so it wasn\'t changed.';
+            } else {
+                set_setting('discord_invite_url', $invite);
+            }
+            set_setting('discord_verify_enabled', !empty($_POST['discord_verify_enabled']) ? '1' : '0');
+            record_admin_action($adminId, 'save_discord_settings', 'setting', null, 'Discord verification',
+                (setting('discord_verify_enabled') === '1' ? 'On' : 'Off') . '; server ' . ($guildId ?: 'not set') . '; roles ' . (implode(', ', $roleIds) ?: 'none'));
+            foreach ($problems as $problem) {
+                flash('error', $problem);
+            }
+            if (setting('discord_verify_enabled') === '1' && !discord_verify_ready()) {
+                flash('info', 'Discord verification is switched on, but it needs the application ID, client secret, server ID and at least one role before members can use it.');
+            }
+            flash('success', 'Discord verification settings saved.');
+            redirect('admin?tab=settings#discord-verification');
+
+        case 'discord_recheck_now':
+            if (!discord_recheck_ready()) {
+                flash('error', 'Re-checking needs a bot token, and Discord verification set up and switched on.');
+                redirect('admin?tab=settings#discord-verification');
+            }
+            db()->exec('UPDATE users SET discord_checked_at = NULL WHERE discord_id IS NOT NULL');
+            [$checked, $approvedNow, $sentBack] = discord_recheck_scan(microtime(true) + 20);
+            $error = explode('|', setting('discord_last_error') ?? '', 2)[1] ?? '';
+            flash($error !== '' && !$checked ? 'error' : 'success', $error !== '' && !$checked
+                ? 'Discord didn\'t answer the role check: ' . $error . '. Check the bot token, and that the bot has been added to the server.'
+                : "Checked {$checked} member(s): {$approvedNow} approved, {$sentBack} sent back for approval."
+                    . ($checked >= DISCORD_RECHECK_BATCH ? ' The rest are checked by cron over the next few runs.' : ''));
+            redirect('admin?tab=settings#discord-verification');
 
         case 'delete_listing':
             $stmt = db()->prepare('SELECT id, title FROM listings WHERE id = ?');
@@ -269,7 +400,7 @@ if (is_post()) {
                 redirect($back);
             }
             if ($action === 'approve_member') {
-                db()->prepare("UPDATE users SET approval = 'approved', approval_note = '' WHERE id = ?")->execute([$member['id']]);
+                db()->prepare("UPDATE users SET approval = 'approved', approval_note = '', approved_by_discord = 0 WHERE id = ?")->execute([$member['id']]);
                 record_admin_action($adminId, $action, 'member', (int) $member['id'], $member['username']);
                 $emailSent = send_approved_email($member);
                 flash('success', $member['username'] . ' is approved' . ($emailSent ? ' and has been sent an email.' : ' and can now take part.'));
@@ -301,6 +432,7 @@ if (is_post()) {
                     updated_at = CURRENT_TIMESTAMP, availability_confirmed_at = UTC_TIMESTAMP(), availability_reminder_at = NULL WHERE id = ?")
                     ->execute([$postId]);
                 record_admin_action($adminId, 'approve_listing', 'listing', $postId, $listing['title']);
+                chat_announce_listing($postId); // to the community chat, if set up
                 if ($ownerId !== $adminId) {
                     send_message($postId, $adminId, $ownerId,
                         "Good news: your listing \"{$listing['title']}\" has been approved and is now live.");
@@ -418,6 +550,7 @@ if (is_post()) {
                 } else {
                     db()->prepare('INSERT INTO meetups (' . implode(', ', $cols) . ') VALUES (' . implode(', ', array_fill(0, count($cols), '?')) . ')')
                         ->execute(array_values($data));
+                    chat_announce_meetup((int) db()->lastInsertId()); // to the community chat, if set up
                     flash('success', MEETUP_KINDS[$data['kind']] . ' added.');
                 }
                 redirect('admin?tab=meetups');
@@ -795,6 +928,8 @@ if ($tab === 'review') {
          ORDER BY FIELD(r.status, \'open\', \'reviewed\', \'dismissed\'), r.created_at DESC
          LIMIT 200'
     )->fetchAll();
+    // Photos in reported messages (photo.php lets moderators see these once reported).
+    $reportPhotos = message_photos_for(array_column($reports, 'message_id'));
 } elseif ($tab === 'activity') {
     $activity = db()->query(
         'SELECT a.*, u.username AS admin_username
@@ -862,6 +997,11 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                         <?php if ($u['pronouns'] !== ''): ?><span class="pronouns">(<?= e($u['pronouns']) ?>)</span><?php endif; ?></h3>
                     <dl class="facts">
                         <dt>Email</dt><dd><?= e($u['email']) ?> <?= is_email_verified($u) ? '<span class="tag">confirmed</span>' : '<span class="tag">not confirmed yet</span>' ?></dd>
+                        <?php if (discord_verify_ready() || !empty($u['discord_id'])): ?>
+                            <dt>Discord</dt><dd><?= !empty($u['discord_id'])
+                                ? e($u['discord_username']) . ' <span class="meta">(' . e($u['discord_id']) . ')</span> <span class="tag">' . ($u['discord_role_ok'] ? 'has the role' : 'doesn\'t have the role') . '</span>'
+                                : 'Not linked' ?></dd>
+                        <?php endif; ?>
                         <?php if ($u['area'] !== ''): ?><dt>Area</dt><dd><?= e($u['area']) ?></dd><?php endif; ?>
                     </dl>
                     <?php if ($hints = returning_member_hints($u)): ?>
@@ -922,7 +1062,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                             <dt><?= e($field['label']) ?></dt><dd><?= nl2br(e($value)) ?></dd>
                         <?php endif; ?>
                     <?php endforeach; ?>
-                    <?php if ($l['area'] !== ''): ?><dt>Area</dt><dd><?= e($l['area']) ?><?= empty($l['show_area']) ? ' (hidden)' : '' ?></dd><?php endif; ?>
+                    <?php if ($l['area'] !== ''): ?><dt>Area</dt><dd><?= e($l['area']) ?><?= empty($l['show_area']) ? ' (hidden)' : ($l['area_shown'] !== $l['area'] ? ' <span class="meta">(shown as “' . e($l['area_shown']) . '”)</span>' : '') ?></dd><?php endif; ?>
                     <?php if ($lm): ?><dt>Can bring to</dt><dd><?= e(implode(', ', array_map('meetup_label', $lm))) ?></dd><?php endif; ?>
                     <?php $listerWarnings = (int) $l['warning_count']; ?>
                     <dt>Lister</dt><dd><?= e($l['display_name']) ?> (@<?= e($l['username']) ?>), joined <?= e(nice_date($l['member_since'])) ?>, <?= (int) $l['approved_count'] ?> approved before<?php if ($listerWarnings): ?> <span class="tag tag-warning"><?= $listerWarnings ?> <?= $listerWarnings === 1 ? 'warning' : 'warnings' ?></span><?php endif; ?></dd>
@@ -1137,7 +1277,8 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                 <?php endif; ?>
                 <?php if ($report['listing_title']): ?><p>Listing: <a href="listing?id=<?= (int) $report['listing_id'] ?>"><?= e($report['listing_title']) ?></a></p><?php endif; ?>
                 <?php if ($report['bundle_title']): ?><p>Bundle: <a href="bundle?id=<?= (int) $report['bundle_id'] ?>"><?= e($report['bundle_title']) ?></a></p><?php endif; ?>
-                <?php if ($report['message_body'] !== null): ?><div class="description"><?= nl2br(e($report['message_body'])) ?></div><?php endif; ?>
+                <?php if ($report['message_body'] !== null): ?><div class="description"><?= nl2br(e(message_preview_text((string) $report['message_body']))) ?></div>
+                    <?= render_message_photos($reportPhotos[(int) $report['message_id']] ?? [], (string) ($report['target_name'] ?? 'the member')) ?><?php endif; ?>
                 <?php if ($report['status'] === 'open'): ?>
                     <form method="post" class="report-review-form">
                         <?= csrf_field() ?>
@@ -1168,6 +1309,10 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                         'resolve_report' => 'Reviewed report',
                         'dismiss_report' => 'Dismissed report',
                         'approve_member' => 'Approved member',
+                        'discord_approve_member' => 'Approved member (has the Discord role)',
+                        'discord_unapprove_member' => 'Sent back for approval (Discord)',
+                        'discord_link_refused' => 'Refused a Discord link',
+                        'save_discord_settings' => 'Changed Discord verification settings',
                         'reject_member' => 'Rejected member',
                         'approve_listing' => 'Approved listing',
                         'reject_listing' => 'Rejected listing',
@@ -1199,7 +1344,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                     ?>
                     <tr>
                         <td><?= e(nice_date($entry['created_at'])) ?></td>
-                        <td><?= e($entry['admin_username'] ?? 'Deleted admin') ?></td>
+                        <td><?= e($entry['admin_username'] ?? ($entry['admin_id'] === null && str_starts_with((string) $entry['action'], 'discord_') ? 'Automatic (Discord)' : 'Deleted admin')) ?></td>
                         <td><?= e($actionLabel) ?></td>
                         <td><?= e($entry['target_label']) ?> <span class="meta">(<?= e($entry['target_type']) ?><?= $entry['target_id'] !== null ? ' #' . (int) $entry['target_id'] : '' ?>)</span></td>
                         <td><?= e($entry['note']) ?></td>
@@ -1264,6 +1409,10 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
 
         <label for="join_question">Question for new members <span class="hint">shown on the join form when member approval is on; answering is optional</span></label>
         <input id="join_question" name="join_question" maxlength="300" value="<?= e(setting('join_question') ?? '') ?>" placeholder="<?= e(join_question()) ?>">
+
+        <label for="area_suggestions">Suggested areas <span class="hint">one per line, e.g. towns or neighbourhoods near you; offered as people type in area boxes</span></label>
+        <textarea id="area_suggestions" name="area_suggestions" rows="4" placeholder="e.g. Gloucester&#10;Cheltenham&#10;Stroud"><?= e(setting('area_suggestions') ?? '') ?></textarea>
+        <p class="hint">Areas members have chosen to show on their profiles or listings, used by at least <?= AREA_SUGGESTION_MIN_MEMBERS ?> different members are suggested too, so a suggestion never points to just one person.</p>
         <fieldset class="category-toggles">
             <legend>Categories and subcategories</legend>
             <p class="hint">Untick a category or subcategory to hide it from browsing, the list-something form and the house rules page. Existing listings are kept, not deleted, and come back if you tick it again.</p>
@@ -1351,9 +1500,13 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                     <tbody>
                     <?php foreach ($failedJobs as $j): $p = json_decode((string) $j['payload'], true) ?: []; ?>
                         <tr>
-                            <td><?= $j['kind'] === 'email' ? 'Email' : 'Push' ?></td>
-                            <td><?= e($j['kind'] === 'email' ? (string) ($p['to'] ?? '') : 'Member #' . (int) ($p['user_id'] ?? 0)) ?><br>
-                                <span class="meta"><?= e((string) ($p['subject'] ?? $p['title'] ?? '')) ?></span></td>
+                            <td><?= match ($j['kind']) { 'email' => 'Email', 'chat' => 'Chat post', default => 'Push' } ?></td>
+                            <td><?= e(match ($j['kind']) {
+                                'email' => (string) ($p['to'] ?? ''),
+                                'chat' => CHAT_TARGET_NAMES[(string) ($p['target'] ?? '')] ?? 'Chat',
+                                default => 'Member #' . (int) ($p['user_id'] ?? 0),
+                            }) ?><br>
+                                <span class="meta"><?= e(mb_strimwidth((string) ($p['subject'] ?? $p['title'] ?? $p['text'] ?? ''), 0, 120, '…')) ?></span></td>
                             <td><?= e($j['last_error']) ?></td>
                             <td><?= e(nice_date($j['created_at'])) ?></td>
                         </tr>
@@ -1384,6 +1537,156 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
             <label class="check"><input type="checkbox" name="reset_banned" value="1"> Put the blocked words back to the built-in list when saving</label>
         <?php endif; ?>
     </form>
+
+    <?php
+    $chatTargets = chat_targets();
+    $chatDiscordSaved = (setting('chat_discord_webhook') ?? '') !== '';
+    $chatTokenSaved = (setting('chat_matrix_token') ?? '') !== '';
+    $chatSkipped = chat_skipped_categories();
+    ?>
+    <form method="post" class="admin-panel wide-panel" id="community-chat" action="admin?tab=settings">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="save_chat">
+        <h2>Community chat <span class="tag"><?= $chatTargets ? 'Posting to ' . e(implode(' and ', array_map(static fn (string $t): string => CHAT_TARGET_NAMES[$t], array_keys($chatTargets)))) : 'Off' ?></span></h2>
+        <p class="hint">Post new listings and events to a Discord channel or Matrix room your group already uses, so people there see what's new. Each post has the title, category, size, price or type, and a link. It never includes who listed it, their area or photos. Anyone in that channel sees the posts<?= members_only() ? ', but the links only open for signed-in members, because the site is members-only' : '' ?>.</p>
+
+        <fieldset>
+            <legend>What to post</legend>
+            <label class="check"><input type="checkbox" name="chat_post_listings" value="1" <?= setting('chat_post_listings') === '1' ? 'checked' : '' ?>>
+                <span><strong>New listings</strong><br><span class="hint">When a listing first goes live (after review, if review is on). Listings already live aren't posted.</span></span></label>
+            <label class="check"><input type="checkbox" name="chat_post_events" value="1" <?= setting('chat_post_events') === '1' ? 'checked' : '' ?>>
+                <span><strong>New events and places</strong><br><span class="hint">When you add one in Events &amp; places.<?= !public_meetups_enabled() ? ' Events are currently hidden from visitors on the site; posting shares their details with the channel.' : '' ?></span></span></label>
+        </fieldset>
+
+        <fieldset>
+            <legend>Never post listings from these categories</legend>
+            <p class="hint">For example, ones members might not want announced somewhere more public.</p>
+            <?php foreach (categories() as $slug => $category): ?>
+                <label class="check"><input type="checkbox" name="chat_skip_categories[]" value="<?= e($slug) ?>" <?= in_array($slug, $chatSkipped, true) ? 'checked' : '' ?>> <?= e($category['name']) ?></label>
+            <?php endforeach; ?>
+        </fieldset>
+
+        <h3>Discord</h3>
+        <label for="chat_discord_webhook">Webhook address <span class="hint">in Discord: Channel settings → Integrations → Webhooks → New webhook → Copy webhook URL</span></label>
+        <input id="chat_discord_webhook" name="chat_discord_webhook" type="password" maxlength="500" autocomplete="off"
+               placeholder="<?= $chatDiscordSaved ? 'Saved. Leave blank to keep it' : 'https://discord.com/api/webhooks/…' ?>">
+        <?php if ($chatDiscordSaved): ?>
+            <label class="check"><input type="checkbox" name="clear_discord" value="1"> Stop posting to Discord (remove the saved webhook)</label>
+        <?php endif; ?>
+        <p class="hint">Anyone with this address can post to the channel, so it's kept like a password and not shown again.</p>
+
+        <h3>Matrix</h3>
+        <div class="charity-row">
+            <div>
+                <label for="chat_matrix_homeserver">Server <span class="hint">the bot account's homeserver</span></label>
+                <input id="chat_matrix_homeserver" name="chat_matrix_homeserver" maxlength="300" value="<?= e(setting('chat_matrix_homeserver') ?? '') ?>" placeholder="https://matrix.org">
+            </div>
+            <div>
+                <label for="chat_matrix_room">Room ID <span class="hint">Room settings → Advanced</span></label>
+                <input id="chat_matrix_room" name="chat_matrix_room" maxlength="300" value="<?= e(setting('chat_matrix_room') ?? '') ?>" placeholder="!AbCdEf123:matrix.org">
+            </div>
+        </div>
+        <label for="chat_matrix_token">Access token <span class="hint">from a separate bot account that has joined the room</span></label>
+        <input id="chat_matrix_token" name="chat_matrix_token" type="password" maxlength="500" autocomplete="off"
+               placeholder="<?= $chatTokenSaved ? 'Saved. Leave blank to keep it' : '' ?>">
+        <?php if ($chatTokenSaved): ?>
+            <label class="check"><input type="checkbox" name="clear_matrix_token" value="1"> Stop posting to Matrix (remove the saved token)</label>
+        <?php endif; ?>
+        <p class="hint">Use an account made just for this, never your own: the token can do anything that account can. It's not shown again after saving.</p>
+
+        <p class="hint">Posts go out with emails and push alerts<?= cron_running() ? ' in the background, and failed ones are retried (see Background tasks above)' : '; set up cron (above) so failed posts are retried' ?>.</p>
+        <button type="submit" class="button">Save community chat settings</button>
+    </form>
+    <?php if ($chatTargets): ?>
+        <form method="post" class="admin-panel wide-panel" action="admin?tab=settings">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="test_chat">
+            <strong>Send a test post</strong>
+            <p class="hint">Posts a short test message to <?= e(implode(' and ', array_map(static fn (string $t): string => CHAT_TARGET_NAMES[$t], array_keys($chatTargets)))) ?> now, and shows the reply if it fails.</p>
+            <button class="button small">Send test post</button>
+        </form>
+    <?php endif; ?>
+
+    <?php
+    $discord = discord_settings();
+    $discordStats = discord_stats();
+    $discordError = explode('|', setting('discord_last_error') ?? '', 2);
+    ?>
+    <form method="post" class="admin-panel wide-panel" id="discord-verification" action="admin?tab=settings">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="save_discord">
+        <h2>Discord verification <span class="tag"><?= discord_verify_ready() ? 'On' : 'Off' ?></span></h2>
+        <p class="hint">New members waiting for approval can sign in with Discord once. If they have one of the roles below in your Discord server, they're approved straight away; otherwise they wait for you as usual. The site keeps only their Discord username and ID (shown to admins only), and cancels Discord's login token straight after the check.</p>
+        <?php if (!member_approval_on()): ?>
+            <p class="flash flash-info">Member approval is switched off (above), so new members are approved anyway. Turn it on for Discord verification to make a difference.</p>
+        <?php endif; ?>
+        <?php if (discord_verify_ready()): ?>
+            <div class="stats">
+                <div><strong><?= $discordStats['linked'] ?></strong> linked</div>
+                <div><strong><?= $discordStats['with_role'] ?></strong> with the role</div>
+                <div><strong><?= $discordStats['approved_by_discord'] ?></strong> approved by their role</div>
+            </div>
+        <?php endif; ?>
+
+        <label class="check"><input type="checkbox" name="discord_verify_enabled" value="1" <?= $discord['enabled'] ? 'checked' : '' ?>>
+            <span><strong>Let members verify with Discord</strong></span></label>
+
+        <h3>1. Your Discord application</h3>
+        <p class="hint">At <strong>discord.com/developers/applications</strong>, make a new application. Under <strong>OAuth2</strong>, add this redirect exactly:</p>
+        <pre class="cron-line"><code><?= e(discord_redirect_uri()) ?></code></pre>
+        <p class="hint">If that address is wrong, set the site address in the E-mail tab first.</p>
+        <div class="charity-row">
+            <div>
+                <label for="discord_client_id">Application (client) ID</label>
+                <input id="discord_client_id" name="discord_client_id" maxlength="40" inputmode="numeric" value="<?= e($discord['client_id']) ?>">
+            </div>
+            <div>
+                <label for="discord_client_secret">Client secret <span class="hint">OAuth2 → Reset Secret</span></label>
+                <input id="discord_client_secret" name="discord_client_secret" type="password" maxlength="500" autocomplete="off"
+                       placeholder="<?= $discord['client_secret'] !== '' ? 'Saved. Leave blank to keep it' : '' ?>">
+                <?php if ($discord['client_secret'] !== ''): ?><label class="check"><input type="checkbox" name="clear_discord_secret" value="1"> Remove the saved secret</label><?php endif; ?>
+            </div>
+        </div>
+
+        <h3>2. Your server and roles</h3>
+        <p class="hint">In Discord, turn on Developer Mode (User Settings → Advanced), then right-click your server or a role to copy its ID.</p>
+        <div class="charity-row">
+            <div>
+                <label for="discord_guild_id">Server ID</label>
+                <input id="discord_guild_id" name="discord_guild_id" maxlength="40" inputmode="numeric" value="<?= e($discord['guild_id']) ?>">
+            </div>
+            <div>
+                <label for="discord_role_ids">Role IDs <span class="hint">any one of these is enough; separate with commas</span></label>
+                <input id="discord_role_ids" name="discord_role_ids" maxlength="1000" value="<?= e(implode(', ', $discord['role_ids'])) ?>">
+            </div>
+        </div>
+        <label for="discord_role_hint">What members should know <span class="hint">shown on the waiting page, e.g. how to get the role</span></label>
+        <input id="discord_role_hint" name="discord_role_hint" maxlength="300" value="<?= e($discord['hint']) ?>" placeholder="e.g. You'll need the Verified role, which our Discord mods give after a quick chat.">
+        <label for="discord_invite_url">Invite link to your server <span class="hint">optional</span></label>
+        <input id="discord_invite_url" name="discord_invite_url" maxlength="300" value="<?= e($discord['invite']) ?>" placeholder="https://discord.gg/…">
+
+        <h3>3. Daily re-checks <span class="hint">recommended</span></h3>
+        <p class="hint">With a bot token, each linked member's roles are checked once a day by cron. Anyone approved because of their role who no longer has it (or has left the server) goes back to waiting for approval, and you and they are told. Members you approved yourself are never sent back. In the Developer Portal, under <strong>Bot</strong>, copy the token, then add the bot to your server (OAuth2 → URL Generator → scope "bot", no permissions needed).</p>
+        <label for="discord_bot_token">Bot token</label>
+        <input id="discord_bot_token" name="discord_bot_token" type="password" maxlength="500" autocomplete="off"
+               placeholder="<?= $discord['bot_token'] !== '' ? 'Saved. Leave blank to keep it' : 'Without one, roles are only checked when a member verifies' ?>">
+        <?php if ($discord['bot_token'] !== ''): ?><label class="check"><input type="checkbox" name="clear_discord_bot" value="1"> Remove the saved bot token (stop daily re-checks)</label><?php endif; ?>
+        <p class="hint">The client secret and bot token are kept like passwords and not shown again.<?= !cron_running() && $discord['bot_token'] !== '' ? ' Cron isn\'t running, so daily re-checks won\'t happen until it is (see Background tasks above).' : '' ?></p>
+        <?php if (($discordError[1] ?? '') !== ''): ?>
+            <p class="flash flash-error">The last re-check failed (<?= e(nice_date($discordError[0])) ?>): <?= e($discordError[1]) ?>. Check the bot token, and that the bot is in the server. Nobody was sent back because of it.</p>
+        <?php endif; ?>
+
+        <button type="submit" class="button">Save Discord settings</button>
+    </form>
+    <?php if (discord_recheck_ready()): ?>
+        <form method="post" class="admin-panel wide-panel" action="admin?tab=settings">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="discord_recheck_now">
+            <strong>Check everyone's roles now</strong>
+            <p class="hint">Useful after changing the roles above. Up to <?= DISCORD_RECHECK_BATCH ?> members are checked straight away, and cron does the rest.</p>
+            <button class="button small">Check roles now</button>
+        </form>
+    <?php endif; ?>
 
 <?php elseif ($tab === 'updates'): $release = app_update_cached_release(); ?>
     <section class="admin-panel wide-panel">
@@ -1484,6 +1787,8 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                         <?php if ($u['approval'] === 'rejected'): ?><span class="tag">not approved</span><?php endif; ?>
                         <?php if (!is_email_verified($u)): ?><span class="tag">email not confirmed</span><?php endif; ?>
                         <?php if (has_two_factor($u)): ?><span class="tag">2FA on</span><?php endif; ?>
+                        <?php if (!empty($u['discord_id'])): ?><span class="tag" title="Discord: <?= e($u['discord_username']) ?> (<?= e($u['discord_id']) ?>)">Discord<?= $u['discord_role_ok'] ? ' ✓' : ': no role' ?></span><?php endif; ?>
+                        <?php if (!empty($u['approved_by_discord']) && $u['approval'] === 'approved'): ?><span class="tag">approved by Discord role</span><?php endif; ?>
                         <?php if ((int) $u['warning_count']): $warnings = member_warnings((int) $u['id']); ?>
                             <details class="warning-history">
                                 <summary><span class="tag tag-warning"><?= (int) $u['warning_count'] ?> <?= (int) $u['warning_count'] === 1 ? 'warning' : 'warnings' ?></span></summary>
@@ -1801,7 +2106,8 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
             <summary>How to format the text</summary>
             <ul>
                 <li><code>## Heading</code> for a heading, <code>### Smaller heading</code> for a subheading</li>
-                <li><code>- item</code> for a bullet point</li>
+                <li><code>- item</code> for a bullet point, and <code>*words*</code> for italics</li>
+                <li><code>![what it shows](images/help/picture.png)</code> on its own line for a picture from the site's <code>images</code> folder (the Help page's screenshots are in <code>images/help/</code>)</li>
                 <li>A blank line starts a new paragraph</li>
                 <li>Web addresses and email addresses become links automatically</li>
                 <li><code>{site_name}</code> and <code>{contact_email}</code> are filled in for you</li>

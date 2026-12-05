@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" width="600" height="800">
+<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b2738"/><stop offset="1" stop-color="#4a4360"/></linearGradient>
+<radialGradient id="glow" cx=".5" cy=".38" r=".6"><stop offset="0" stop-color="#fff" stop-opacity=".12"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient></defs>
+<rect width="600" height="800" fill="url(#bg)"/><rect width="600" height="800" fill="url(#glow)"/><ellipse cx="300" cy="650" rx="190" ry="24" fill="#000" opacity=".3"/>
+<g stroke-linejoin="round" stroke-linecap="round">
+<g transform="rotate(-6 220 420)"><path d="M180 200 q50 -40 100 0 q10 90 -10 170 q-20 40 -20 110 v90 q-20 25 -40 0 v-90 q0 -70 -20 -110 q-20 -80 -10 -170 Z" fill="#c9ccd6"/>
+<rect x="208" y="560" width="44" height="60" rx="8" fill="#8b8fa3"/>
+<ellipse cx="230" cy="250" rx="30" ry="22" fill="#b0b4c0"/></g>
+<g transform="rotate(6 380 420)"><path d="M340 200 q50 -40 100 0 q10 90 -10 170 q-20 40 -20 110 v90 q-20 25 -40 0 v-90 q0 -70 -20 -110 q-20 -80 -10 -170 Z" fill="#c9ccd6"/>
+<rect x="368" y="560" width="44" height="60" rx="8" fill="#8b8fa3"/>
+<ellipse cx="390" cy="250" rx="30" ry="22" fill="#b0b4c0"/></g>
+<text x="300" y="720" text-anchor="middle" font-size="28" font-weight="600" fill="#d8d4e6" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif">EU 43</text>
+</g></svg>

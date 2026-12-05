@@ -42,7 +42,7 @@ $resolveTarget = static function (string $type, int $id, int $reporter): ?array 
             return null;
         }
         return [
-            'label' => 'Message: ' . mb_strimwidth($message['body'], 0, 100, '…'),
+            'label' => 'Message: ' . mb_strimwidth(message_preview_text((string) $message['body']), 0, 100, '…'),
             'message_id' => (int) $message['id'],
             'listing_id' => (int) $message['listing_id'],
             'user_id' => (int) $message['sender_id'],

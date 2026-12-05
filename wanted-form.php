@@ -110,7 +110,7 @@ render_header($existing ? 'Edit wanted post' : 'Post a wanted ask');
         </div>
 
         <label for="area">Your general area <span class="hint">optional, a town or neighbourhood, never your address</span></label>
-        <input id="area" name="area" maxlength="100" value="<?= e($v['area']) ?>">
+        <input id="area" name="area" maxlength="100" value="<?= e($v['area']) ?>" list="area-suggestions" autocomplete="off"><?= area_datalist() ?>
 
         <p class="hint">Posts close automatically after their "needed by" date, or after <?= WANTED_EXPIRE_DAYS ?> days.</p>
         <button type="submit" class="button"><?= $existing ? 'Save changes' : 'Post' ?></button>

@@ -1,8 +1,132 @@
 <?php
 declare(strict_types=1);
 
+/** The Account pages, each its own page (account?section=…), in menu order. */
+const ACCOUNT_SECTIONS = [
+    'profile'       => 'Profile',
+    'sizes'         => 'Sizes',
+    'muted'         => 'Content Control',
+    'notifications' => 'Notifications',
+    'password'      => 'Password',
+    'security'      => 'Security',
+];
+
+/** The address of an Account page, e.g. account_url('security', 'two-factor'). */
+function account_url(string $section = 'profile', string $anchor = ''): string
+{
+    return ($section === 'profile' ? 'account' : 'account?section=' . rawurlencode($section)) . ($anchor !== '' ? '#' . $anchor : '');
+}
+
+/** Suggestions for the pronouns box. Members can still type anything. */
+const PRONOUN_SUGGESTIONS = [
+    'she/her', 'he/him', 'they/them', 'she/they', 'he/they', 'they/she', 'they/he', 'she/he', 'he/she',
+    'xe/xem', 'ze/zir', 'ze/hir', 'fae/faer', 'it/its', 'any pronouns', 'no pronouns, use my name', 'ask me',
+];
+
+/** An area is only suggested once at least this many different members use it, so it can't point to one person. */
+const AREA_SUGGESTION_MIN_MEMBERS = 3;
+
+/**
+ * Suggestions for area boxes: the admin's list (Settings) first, then areas already shown on the
+ * site (on profiles and listings whose owners chose to show their area) by at least
+ * AREA_SUGGESTION_MIN_MEMBERS different members, most used first.
+ */
+function area_suggestions(): array
+{
+    static $areas = null;
+    if ($areas !== null) {
+        return $areas;
+    }
+    $areas = [];
+    foreach (preg_split('/\R/u', setting('area_suggestions') ?? '') ?: [] as $line) {
+        if (($line = trim($line)) !== '') {
+            $areas[mb_strtolower($line)] = mb_substr($line, 0, 100);
+        }
+    }
+    try {
+        $rows = db()->prepare(
+            "SELECT MIN(a.area) AS area_name, COUNT(DISTINCT a.user_id) AS members FROM (
+                SELECT id AS user_id, TRIM(area) AS area FROM users WHERE area <> '' AND profile_area_visible = 1 AND is_banned = 0
+                UNION ALL
+                SELECT user_id, TRIM(area_shown) FROM listings WHERE area_shown <> '' AND area_shown NOT LIKE 'near %' AND show_area = 1 AND status <> 'removed'
+             ) a GROUP BY a.area HAVING COUNT(DISTINCT a.user_id) >= ? ORDER BY members DESC, area_name LIMIT 200"
+        );
+        $rows->execute([AREA_SUGGESTION_MIN_MEMBERS]);
+        foreach ($rows->fetchAll() as $row) {
+            $areas[mb_strtolower((string) $row['area_name'])] ??= (string) $row['area_name'];
+        }
+    } catch (PDOException $ex) {
+        error_log('Euphoria Exchange: could not read area suggestions: ' . $ex->getMessage());
+    }
+    return $areas = array_values($areas);
+}
+
+/** The <datalist> for pronoun boxes (list="pronoun-suggestions"). Printed once per page. */
+function pronoun_datalist(): string
+{
+    static $done = false;
+    if ($done) {
+        return '';
+    }
+    $done = true;
+    return '<datalist id="pronoun-suggestions">'
+        . implode('', array_map(static fn (string $p): string => '<option value="' . e($p) . '">', PRONOUN_SUGGESTIONS))
+        . '</datalist>';
+}
+
+/** The <datalist> for area boxes (list="area-suggestions"). Printed once per page. */
+function area_datalist(): string
+{
+    static $done = false;
+    if ($done) {
+        return '';
+    }
+    $done = true;
+    return '<datalist id="area-suggestions">'
+        . implode('', array_map(static fn (string $a): string => '<option value="' . e($a) . '">', area_suggestions()))
+        . '</datalist>';
+}
+
+/**
+ * A small "?" next to a heading that explains the section, shown on hover, keyboard focus or tap
+ * (a "toggletip"). The note is linked to the button with aria-describedby, so screen readers read
+ * it out when the button is focused; Esc or clicking elsewhere closes it (see app.js), and without
+ * JavaScript hovering or focusing still shows it. $anchor links to that part of the Help page.
+ */
+function help_tip(string $label, string $text, string $anchor = ''): string
+{
+    static $count = 0;
+    $id = 'help-tip-' . (++$count);
+    return '<span class="help-tip">'
+        . '<button type="button" class="help-tip-button" aria-expanded="false" aria-controls="' . $id . '" aria-describedby="' . $id . '">'
+        . '<span aria-hidden="true">?</span><span class="sr-only">Help: ' . e($label) . '</span></button>'
+        . '<span class="help-tip-bubble" id="' . $id . '" role="note">' . e($text)
+        . ($anchor !== '' ? ' <a href="help#' . e($anchor) . '">More help</a>' : '')
+        . '</span></span>';
+}
+
 /** Accessibility options a visitor can switch on (kept in the "a11y" cookie). */
-const A11Y_OPTIONS = ['text-lg', 'text-xl', 'contrast', 'readable', 'links', 'spacing', 'motion'];
+const A11Y_OPTIONS = ['text-lg', 'text-xl', 'contrast', 'readable', 'links', 'spacing', 'motion',
+    'targets', 'hidephotos', 'helptext', 'readaloud'];
+
+/** The on/off options in the Accessibility panel and on the Accessibility page: option => [label, hint]. */
+const A11Y_CHECKBOXES = [
+    'contrast'   => ['High contrast', 'Stronger colours and borders'],
+    'readable'   => ['Easier-to-read font', 'Plainer letters with more space between them'],
+    'links'      => ['Underline all links', 'Makes links easier to spot'],
+    'spacing'    => ['More line spacing', 'More room between lines and paragraphs'],
+    'motion'     => ['Reduce motion', 'Turns off animations and movement'],
+    'targets'    => ['Larger buttons', 'Bigger buttons, links and controls that are easier to press'],
+    'hidephotos' => ['Hide photos until I tap them', 'Shows a plain box instead, and saves mobile data'],
+    'helptext'   => ['Always show help text', 'Shows the notes behind each ? under its heading'],
+    'readaloud'  => ['Read aloud buttons', 'Adds buttons that read listings and messages aloud, using your device'],
+];
+
+/** The visitor's accessibility choices, from the a11y cookie (only known values). */
+function a11y_choices(): array
+{
+    return array_values(array_intersect(explode(',', is_string($_COOKIE['a11y'] ?? null) ? $_COOKIE['a11y'] : ''), A11Y_OPTIONS));
+}
 
 /** A small donation box icon (a box with a coin going into the slot and a heart), coloured like the text around it. */
 function donation_box_icon(): string
@@ -40,6 +164,12 @@ function exit_url(): string
 
 function render_header(string $title): void
 {
+    // The page is collected and sent from render_footer(), so the error summary at the top can
+    // list errors shown further down (see add_error_summary()).
+    if (!defined('EE_PAGE_BUFFERED')) {
+        define('EE_PAGE_BUFFERED', true);
+        ob_start();
+    }
     $user = current_user();
     // Unread messages and notifications in one query. (The result names mustn't be table
     // names: the demo renames every table name in a query to its demo_ copy.)
@@ -59,7 +189,7 @@ function render_header(string $title): void
     // Light/dark choice from the toggle (no cookie = follow the device setting).
     $theme = in_array($_COOKIE['theme'] ?? '', ['light', 'dark'], true) ? $_COOKIE['theme'] : '';
     // Accessibility choices, applied as classes so the page renders correctly straight away.
-    $a11y = array_values(array_intersect(explode(',', is_string($_COOKIE['a11y'] ?? null) ? $_COOKIE['a11y'] : ''), A11Y_OPTIONS));
+    $a11y = a11y_choices();
     $htmlClass = implode(' ', array_map(fn ($o) => 'a11y-' . $o, $a11y));
     $page = basename($_SERVER['SCRIPT_NAME'] ?? '', '.php');
     // Drafts the browser can forget now they've been saved (see "drafts" in js/app.js).
@@ -71,18 +201,21 @@ function render_header(string $title): void
     $here = ($page === 'index' || $page === '' ? './' : $page) . ($qs !== '' ? '?' . $qs : '');
     $nav = function (string $href, string $label, string $extra = '') use ($page): string {
         $current = $page === ($href === './' ? 'index' : $href) ? ' aria-current="page"' : '';
+        // On phones these links become the tab bar along the bottom: a short label under an icon.
         $mobileLabels = [
-            './' => 'Shop',
+            './' => 'Browse',
             'wanted' => 'Wants',
             'meetups' => 'Events',
-            'listing-form' => '+ List',
+            'listing-form' => 'List',
             'my-listings' => 'Listings',
+            'login' => 'Log in',
+            'account-status' => 'Account',
         ];
         $mobileLabel = $mobileLabels[$href] ?? null;
         $class = $mobileLabel === null ? '' : ' class="nav-compact"';
         $labelMarkup = $mobileLabel === null
             ? e($label)
-            : '<span class="nav-label-full">' . e($label) . '</span><span class="nav-label-mobile">' . e($mobileLabel) . '</span>';
+            : nav_icon($href) . '<span class="nav-label-full">' . e($label) . '</span><span class="nav-label-mobile">' . e($mobileLabel) . '</span>';
         return '<a href="' . e($href) . '"' . $class . $current . '>' . $labelMarkup . $extra . '</a>';
     };
     ?>
@@ -90,7 +223,7 @@ function render_header(string $title): void
 <html lang="en-GB"<?= $theme ? ' data-theme="' . $theme . '"' : '' ?><?= $htmlClass !== '' ? ' class="' . e($htmlClass) . '"' : '' ?>>
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex">
     <meta name="theme-color" content="#6242a6">
     <meta name="apple-mobile-web-app-capable" content="yes">
@@ -103,7 +236,7 @@ function render_header(string $title): void
     <link rel="stylesheet" href="css/style.css?v=<?= (int) @filemtime(dirname(__DIR__, 2) . '/css/style.css') ?>">
     <script src="js/app.js?v=<?= (int) @filemtime(dirname(__DIR__, 2) . '/js/app.js') ?>" defer></script>
 </head>
-<body>
+<body<?= $user && !demo_active() ? ' data-session-seconds="' . max(300, (int) ini_get('session.gc_maxlifetime')) . '"' : '' ?>>
 <a class="skip-link" href="#main">Skip to main content</a>
 
 <div class="side-widget" role="region" aria-label="Site controls">
@@ -115,7 +248,7 @@ function render_header(string $title): void
     </a>
 </div>
 
-<div class="a11y-panel" id="a11y-panel" role="dialog" aria-modal="true" aria-labelledby="a11y-title" hidden>
+<div class="a11y-panel" id="a11y-panel" role="dialog" aria-modal="true" aria-labelledby="a11y-title" hidden data-options="<?= e(implode(',', A11Y_OPTIONS)) ?>">
     <div class="a11y-panel-head">
         <h2 id="a11y-title">Accessibility</h2>
         <button type="button" class="a11y-close" id="a11y-close" aria-label="Close accessibility options">&#x2715;</button>
@@ -129,18 +262,12 @@ function render_header(string $title): void
             <?php endforeach; ?>
         </div>
     </fieldset>
-    <?php foreach ([
-        'contrast' => ['High contrast', 'Stronger colours and borders'],
-        'readable' => ['Easier-to-read font', 'Plainer letters with more space between them'],
-        'links'    => ['Underline all links', 'Makes links easier to spot'],
-        'spacing'  => ['More line spacing', 'More room between lines and paragraphs'],
-        'motion'   => ['Reduce motion', 'Turns off animations and movement'],
-    ] as $opt => [$label, $hint]): ?>
+    <?php foreach (A11Y_CHECKBOXES as $opt => [$label, $hint]): ?>
         <label class="check"><input type="checkbox" name="a11y-<?= e($opt) ?>" value="<?= e($opt) ?>" <?= in_array($opt, $a11y, true) ? 'checked' : '' ?>>
             <span><strong><?= e($label) ?></strong><br><span class="hint"><?= e($hint) ?></span></span></label>
     <?php endforeach; ?>
     <button type="button" class="button small ghost" id="a11y-reset">Reset to default</button>
-    <p class="hint">Your choices are remembered on this device. You can also use your browser's zoom (Ctrl and +).</p>
+    <p class="hint">Your choices are remembered on this device. You can also use your browser's zoom (Ctrl and +). <a href="accessibility">More about accessibility</a></p>
 </div>
 
 <header class="site-header">
@@ -151,7 +278,7 @@ function render_header(string $title): void
             <?php else: ?>
                 <span class="brand-mark" aria-hidden="true"></span>
             <?php endif; ?>
-            <?= e($site) ?>
+            <span class="brand-name"><?= e($site) ?></span>
         </a>
         <nav class="main-nav" aria-label="Main">
             <div class="main-nav-primary">
@@ -165,7 +292,7 @@ function render_header(string $title): void
                     <?= $nav('my-listings', 'My Listings') ?>
                 <?php else: ?>
                     <?= $nav('login', 'Log in') ?>
-                    <a class="button small" href="register">Join</a>
+                    <a class="button small nav-join" href="register"><?= nav_icon('register') ?><span>Join</span></a>
                 <?php endif; ?>
             </div>
             <?php if ($user): ?>
@@ -196,14 +323,29 @@ function render_header(string $title): void
                             <span class="sr-only">Favourites</span>
                         </a>
                         <?= notification_bell($unreadNotifications, $page === 'notifications', true) ?>
-                        <a class="icon-nav" href="account" aria-label="Account" title="Account" <?= $page === 'account' ? 'aria-current="page"' : '' ?>>
-                            <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
-                                <circle cx="12" cy="8" r="3.5"></circle>
-                                <path d="M5 21v-1a7 7 0 0 1 14 0v1"></path>
-                            </svg>
-                            <span class="sr-only">Account</span>
-                        </a>
-                        <form method="post" action="logout" class="inline">
+                        <div class="account-menu">
+                            <a class="icon-nav" href="account" id="account-toggle" aria-label="Account" title="Account"
+                               aria-expanded="false" aria-controls="account-panel" <?= $page === 'account' ? 'aria-current="page"' : '' ?>>
+                                <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
+                                    <circle cx="12" cy="8" r="3.5"></circle>
+                                    <path d="M5 21v-1a7 7 0 0 1 14 0v1"></path>
+                                </svg>
+                                <span class="sr-only">Account</span>
+                            </a>
+                            <nav class="account-panel" id="account-panel" aria-label="Account" hidden>
+                                <a class="account-panel-name" href="my-listings" title="My listings"><strong><?= e($user['display_name']) ?></strong> <span class="meta">@<?= e($user['username']) ?></span><span class="sr-only">: my listings</span></a>
+                                <ul>
+                                    <?php foreach (ACCOUNT_SECTIONS as $sectionKey => $sectionLabel): ?>
+                                        <li><a href="<?= e(account_url($sectionKey)) ?>"<?= $page === 'account' && ($_GET['section'] ?? 'profile') === $sectionKey ? ' aria-current="page"' : '' ?>><?= e($sectionLabel) ?></a></li>
+                                    <?php endforeach; ?>
+                                </ul>
+                                <form method="post" action="logout" class="account-panel-logout">
+                                    <?= csrf_field() ?>
+                                    <button type="submit">Log out</button>
+                                </form>
+                            </nav>
+                        </div>
+                        <form method="post" action="logout" class="inline nav-logout">
                             <?= csrf_field() ?>
                             <button type="submit" class="logout-icon" aria-label="Log out" title="Log out">
                                 <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
@@ -221,7 +363,7 @@ function render_header(string $title): void
 <main class="wrap" id="main" tabindex="-1">
     <?php if (demo_active()): ?>
         <div class="demo-banner" role="note">
-            <span><strong>Demo</strong> · You're browsing as an example member. Everything here is made up, and nothing you do is saved.</span>
+            <span><strong>Demo</strong> · <span class="demo-banner-long">You're browsing as an example member. Everything here is made up, and nothing you do is saved.</span><span class="demo-banner-short">Made-up data. Nothing is saved.</span></span>
             <form method="post" action="demo" class="inline">
                 <?= csrf_field() ?>
                 <button class="button small" name="action" value="exit">Exit demo</button>
@@ -244,6 +386,7 @@ function render_header(string $title): void
     <?php foreach (take_flashes() as $f): ?>
         <div class="flash flash-<?= e($f['type']) ?>" role="status"><?= e($f['message']) ?></div>
     <?php endforeach; ?>
+    <!--ee-error-summary-->
 <?php
 }
 
@@ -267,6 +410,9 @@ function render_footer(): void
                 session_write_close();
                 litespeed_finish_request();
             }
+            if (function_exists('maybe_run_saved_search_alerts')) {
+                maybe_run_saved_search_alerts();
+            }
             if (function_exists('maybe_run_wanted_scan')) {
                 maybe_run_wanted_scan();
             }
@@ -281,7 +427,7 @@ function render_footer(): void
     <div class="wrap">
         <div class="footer-inner">
             <p>Buy, sell and swap in person. Be kind, be honest, stay safe, and give back.<br>
-                <a href="rules">House rules and safety tips</a> · <a href="terms">Terms and conditions</a> · <a href="privacy">Privacy policy</a><?php if (!$user && setting('demo_enabled') === '1'): ?> · <a href="demo">Demo</a><?php endif; ?></p>
+                <a href="help">Help</a> · <a href="accessibility">Accessibility</a> · <a href="rules">House rules and safety tips</a> · <a href="terms">Terms and conditions</a> · <a href="privacy">Privacy policy</a><?php if (!$user && setting('demo_enabled') === '1'): ?> · <a href="demo">Demo</a><?php endif; ?></p>
             <div class="footer-actions">
                 <?php if ($user && can_moderate($user)): $isModerator = is_moderator($user) && !is_admin($user); $pendingReview = pending_count() + ($isModerator ? 0 : pending_member_count()); ?>
                     <a class="button small" href="admin"<?= basename($_SERVER['SCRIPT_NAME'] ?? '', '.php') === 'admin' ? ' aria-current="page"' : '' ?>><?= $isModerator ? 'Moderation' : 'Admin' ?><?= $pendingReview ? ' <span class="badge" title="Items waiting for review">' . $pendingReview . '</span>' : '' ?></a>
@@ -303,19 +449,109 @@ function render_footer(): void
             <a class="footer-brand-link" href="https://github.com/MichelleFindlay/EuphoriaExchange" target="_blank" rel="noopener noreferrer">EuphoriaExchange</a>
             <span aria-hidden="true">-</span>
             <span><?= e(app_version()) ?></span>
-            <span aria-hidden="true">-</span>
-            <a class="footer-brand-link" href="https://github.com/MichelleFindlay/EuphoriaExchange/issues" target="_blank" rel="noopener noreferrer">Report a Bug</a>
-            <span aria-hidden="true">-</span>
-            <a class="footer-brand-link" href="https://github.com/MichelleFindlay/EuphoriaExchange/issues" target="_blank" rel="noopener noreferrer">Request a Feature</a>
+            <span class="footer-brand-lead" aria-hidden="true">-</span>
+            <span class="footer-brand-extra">
+                <a class="footer-brand-link" href="https://github.com/MichelleFindlay/EuphoriaExchange/issues" target="_blank" rel="noopener noreferrer">Report a Bug</a>
+                <span aria-hidden="true">-</span>
+                <a class="footer-brand-link" href="https://github.com/MichelleFindlay/EuphoriaExchange/issues" target="_blank" rel="noopener noreferrer">Request a Feature</a>
+            </span>
         </div>
     </div>
 </footer>
 </body>
 </html>
 <?php
+    if (defined('EE_PAGE_BUFFERED') && ob_get_level() > 0) {
+        echo add_error_summary((string) ob_get_clean(), field_errors_shown());
+    }
 }
 
-/** The sign-up fields shared by registration and admin setup. */
+/** Every error field_error() has shown on this page: [[id, message], ...]. */
+function field_errors_shown(?array $add = null): array
+{
+    static $shown = [];
+    if ($add !== null) {
+        $shown[] = $add;
+    }
+    return $shown;
+}
+
+/**
+ * Without needing JavaScript: puts a "There's a problem" summary, linking to each error, at the
+ * top of the page, and marks the field before each error aria-invalid and describes it with the
+ * error (a group of choices, the fieldset, is described instead). app.js adds the same links to
+ * the field itself and moves focus to the summary.
+ */
+function add_error_summary(string $html, array $errors): string
+{
+    $marker = '<!--ee-error-summary-->';
+    if (!$errors) {
+        return str_replace($marker, '', $html);
+    }
+    // Link each error to its field, last first, so earlier positions don't move.
+    $positions = [];
+    foreach ($errors as [$id]) {
+        if (($pos = strpos($html, 'id="' . $id . '"')) !== false && ($start = strrpos(substr($html, 0, $pos), '<')) !== false) {
+            $positions[$id] = $start;
+        }
+    }
+    arsort($positions);
+    foreach ($positions as $id => $errorStart) {
+        $windowStart = max(0, $errorStart - 8000);
+        $window = substr($html, $windowStart, $errorStart - $windowStart);
+        if (!preg_match_all('/<(input|select|textarea)\b[^>]*>/i', $window, $fields, PREG_OFFSET_CAPTURE)) {
+            continue;
+        }
+        $target = null;
+        for ($i = count($fields[0]) - 1; $i >= 0; $i--) {
+            if (!preg_match('/\btype="(hidden|submit|button|reset)"/i', $fields[0][$i][0])) {
+                $target = $fields[0][$i];
+                break;
+            }
+        }
+        if ($target === null) {
+            continue;
+        }
+        $between = substr($window, $target[1] + strlen($target[0]));
+        if (preg_match('/<\/?form\b/i', $between)) {
+            continue; // not the same form
+        }
+        if (preg_match('/<(label|legend)\b/i', $between)) {
+            continue; // another field's label comes first: the error belongs to a field after it (app.js links those)
+        }
+        $isChoice = (bool) preg_match('/\btype="(radio|checkbox)"/i', $target[0]);
+        $closesGroup = stripos($between, '</fieldset>') !== false;
+        $invalid = true;
+        if ($isChoice || $closesGroup) {
+            // A group of choices: describe the fieldset instead (it can't be "invalid").
+            $searchUpTo = $closesGroup ? $target[1] + strlen($target[0]) + stripos($between, '</fieldset>') : $target[1];
+            $open = strripos(substr($window, 0, $searchUpTo), '<fieldset');
+            if ($open === false || (!$closesGroup && stripos(substr($window, $open, $target[1] - $open), '</fieldset') !== false)) {
+                continue; // no group still open around it
+            }
+            $tagEnd = strpos($window, '>', $open);
+            $target = [substr($window, $open, $tagEnd - $open + 1), $open];
+            $invalid = false;
+        }
+        $tag = $target[0];
+        if (preg_match('/\baria-describedby="([^"]*)"/', $tag, $m)) {
+            $newTag = str_replace($m[0], 'aria-describedby="' . trim($m[1] . ' ' . $id) . '"', $tag);
+        } else {
+            $newTag = preg_replace('/\s*\/?>$/', ' aria-describedby="' . $id . '"$0', $tag, 1);
+        }
+        if ($invalid && !str_contains($newTag, 'aria-invalid=')) {
+            $newTag = preg_replace('/\s*\/?>$/', ' aria-invalid="true"$0', (string) $newTag, 1);
+        }
+        $html = substr_replace($html, (string) $newTag, $windowStart + $target[1], strlen($tag));
+    }
+    $count = count($errors);
+    $summary = '<div class="error-summary" role="alert" tabindex="-1" data-server-summary>'
+        . '<h2>' . ($count === 1 ? 'There\'s a problem' : 'There are ' . $count . ' problems') . '</h2><ul>';
+    foreach ($errors as [$id, $message]) {
+        $summary .= '<li><a href="#' . e($id) . '">' . e($message) . '</a></li>';
+    }
+    return str_replace($marker, $summary . '</ul></div>', $html);
+}
 function account_fields(array $v, array $errors): void
 {
     ?>
@@ -328,14 +564,14 @@ function account_fields(array $v, array $errors): void
     <?= field_error($errors, 'display_name') ?>
 
     <label for="pronouns">Pronouns <span class="hint">optional</span></label>
-    <input id="pronouns" name="pronouns" value="<?= e($v['pronouns']) ?>" placeholder="e.g. she/her, they/them">
+    <input id="pronouns" name="pronouns" value="<?= e($v['pronouns']) ?>" placeholder="e.g. she/her, they/them" list="pronoun-suggestions" autocomplete="off"><?= pronoun_datalist() ?>
 
     <label for="email">Email <span class="hint">never shown to other members</span></label>
     <input id="email" name="email" type="email" value="<?= e($v['email']) ?>" autocomplete="email" required>
     <?= field_error($errors, 'email') ?>
 
     <label for="area">Your general area <span class="hint">optional, e.g. a town or neighbourhood, never your address</span></label>
-    <input id="area" name="area" value="<?= e($v['area']) ?>">
+    <input id="area" name="area" value="<?= e($v['area']) ?>" list="area-suggestions" autocomplete="off"><?= area_datalist() ?>
 
     <label for="password">Password <span class="hint">at least 10 characters</span></label>
     <input id="password" name="password" type="password" autocomplete="new-password" required>
@@ -352,6 +588,24 @@ function account_fields(array $v, array $errors): void
  * latest notifications (loaded by app.js from notifications?format=json when it's opened);
  * without JavaScript, or for members still waiting for approval, it's a link to the page.
  */
+/** Icon shown above a main link's short label in the phone tab bar (hidden on wider screens). */
+function nav_icon(string $href): string
+{
+    $paths = [
+        './' => '<path d="M6 7h12l1 14H5z"></path><path d="M9 7a3 3 0 0 1 6 0"></path>',
+        'wanted' => '<circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path>',
+        'meetups' => '<rect x="3" y="5" width="18" height="16" rx="2"></rect><path d="M3 10h18M8 3v4M16 3v4"></path>',
+        'listing-form' => '<circle cx="12" cy="12" r="9"></circle><path d="M12 8v8M8 12h8"></path>',
+        'my-listings' => '<path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"></path>',
+        'login' => '<path d="M14 3h5a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-5M10 17l5-5-5-5M15 12H3"></path>',
+        'account-status' => '<circle cx="12" cy="8" r="3.5"></circle><path d="M5 21v-1a7 7 0 0 1 14 0v1"></path>',
+        'register' => '<circle cx="10" cy="8" r="3.5"></circle><path d="M3 21v-1a7 7 0 0 1 12.5-4.3M19 14v6M16 17h6"></path>',
+    ];
+    return isset($paths[$href])
+        ? '<svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24" focusable="false">' . $paths[$href] . '</svg>'
+        : '';
+}
+
 function notification_bell(int $unread, bool $current, bool $dropdown): string
 {
     $label = 'Notifications' . ($unread ? ' (' . $unread . ' unread)' : '');
@@ -384,7 +638,9 @@ function field_error(array $errors, string $key): string
         return '';
     }
     $count++;
-    return '<p class="field-error" id="error-' . e(preg_replace('/[^a-z0-9_-]/i', '-', $key)) . '-' . $count . '">'
+    $id = 'error-' . preg_replace('/[^a-z0-9_-]/i', '-', $key) . '-' . $count;
+    field_errors_shown([$id, (string) $errors[$key]]); // for the summary at the top (add_error_summary())
+    return '<p class="field-error" id="' . e($id) . '">'
         . '<span class="sr-only">Error: </span>' . e($errors[$key]) . '</p>';
 }
 

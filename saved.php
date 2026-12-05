@@ -30,7 +30,7 @@ render_header('Favourites');
 ?>
 <h1>Favourites</h1>
 <section>
-    <h2>Your favourites</h2>
+    <h2>Your favourites <?= help_tip('Favourites', 'Listings you\'ve saved with the heart. Your weekly email tells you if one changes price, gets reserved or goes.', 'browsing-and-searching') ?></h2>
     <div class="empty" id="saved-favourites-empty" <?= $savedListings ? 'hidden' : '' ?>>
         <p>No favourites yet. Tap the heart on any listing to add it here.</p>
     </div>
@@ -42,18 +42,23 @@ render_header('Favourites');
 </section>
 
 <section>
-    <h2>Saved searches</h2>
-    <p class="hint">Daily email alerts are sent when enabled in your account’s Email notifications.</p>
+    <h2>Saved searches <?= help_tip('Saved searches', 'Sets of filters you\'ve saved from Browse. Turn on instant alerts to hear as soon as something new matches.', 'saved-searches-and-alerts') ?></h2>
+    <p class="hint">Searches with instant alerts tell you (by notification, and push if it's on) as soon as something new matches. All of them go in your weekly email when that's on in <a href="<?= e(account_url('notifications', 'email-notifications')) ?>">Account → Notifications</a>.</p>
     <?php if (!$savedSearches): ?>
         <div class="empty"><p>No saved searches yet. Choose filters on Browse and select “Save this search”.</p></div>
     <?php else: ?>
         <ul class="saved-list">
-            <?php foreach ($savedSearches as $search): $criteria = json_decode($search['criteria'], true) ?: []; ?>
+            <?php foreach ($savedSearches as $search): $criteria = decode_saved_search((string) $search['criteria']) ?? saved_search_defaults(); ?>
                 <li>
-                    <a href="<?= e('./?' . http_build_query(array_filter($criteria, static fn ($value): bool => is_array($value)
-                        ? $value !== []
-                        : ($value !== '' && $value !== 0)))) ?>"><?= e($search['name']) ?></a>
-                    <span class="meta">Created <?= e(nice_date($search['created_at'])) ?></span>
+                    <a href="<?= e(saved_search_url($criteria)) ?>"><?= e($search['name']) ?></a>
+                    <span class="meta">Created <?= e(nice_date($search['created_at'])) ?><?= $search['alert_now'] ? ' · instant alerts on' : '' ?></span>
+                    <form method="post" action="saved-action" class="inline">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="toggle_alert">
+                        <input type="hidden" name="search_id" value="<?= (int) $search['id'] ?>">
+                        <input type="hidden" name="alert_now" value="<?= $search['alert_now'] ? '0' : '1' ?>">
+                        <button class="button small ghost"><?= $search['alert_now'] ? 'Turn off instant alerts' : 'Tell me straight away' ?></button>
+                    </form>
                     <form method="post" action="saved-action" class="inline">
                         <?= csrf_field() ?>
                         <input type="hidden" name="action" value="delete_search">

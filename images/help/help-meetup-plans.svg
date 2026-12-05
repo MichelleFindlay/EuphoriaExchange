@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 400" width="720" height="400" font-family="system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif">
+<rect width="720" height="400" rx="16" fill="#fbfaff"/>
+<rect x="20.5" y="20.5" width="679" height="359" rx="14" fill="#ffffff" stroke="#e1deee"/>
+<text x="44" y="56" font-size="18" font-weight="700" fill="#1f1d2b">Jordan <tspan font-size="14" font-weight="400" fill="#62607a">(he/him)</tspan></text>
+<text x="44" y="78" font-size="13" fill="#62607a">About: Navy blazer, perfect for interviews</text>
+<rect x="44" y="94" width="330" height="40" rx="18" fill="#ffffff" stroke="#e1deee"/><text x="60" y="119" font-size="14" fill="#1f1d2b">Hi! Is the blazer still available?</text>
+<rect x="346" y="146" width="330" height="40" rx="18" fill="#d9f1fd"/><text x="362" y="171" font-size="14" fill="#1f1d2b">Yes! Shall we meet at the swap?</text>
+<rect x="44.5" y="206.5" width="631" height="152" rx="12" fill="#f3f1fa" stroke="#e1deee"/>
+<text x="64" y="236" font-size="16" font-weight="700" fill="#1f1d2b">Meet-up plans</text>
+<text x="64" y="266" font-size="14" fill="#1f1d2b"><tspan font-weight="700">Jordan</tspan> proposed Sat 12 Dec, 11:00 at <tspan font-weight="700">Winter Clothes Swap</tspan></text>
+<rect x="520" y="252" width="74" height="22" rx="11" fill="#e3f6ea"/><text x="557" y="268" font-size="12" font-weight="700" fill="#1d5e35" text-anchor="middle">Accepted</text>
+<text x="64" y="290" font-size="13" fill="#62607a">Official site event · Community hall, Gloucester city centre</text>
+<rect x="64" y="306" width="214" height="36" rx="18" fill="#6a4bc4"/><text x="171" y="329" font-size="14" font-weight="700" fill="#fff" text-anchor="middle">Confirm exchange complete</text>
+<rect x="290.5" y="306.5" width="110" height="35" rx="17.5" fill="#fff" stroke="#c9c5db"/><text x="345" y="329" font-size="14" fill="#1f1d2b" text-anchor="middle">Cancel plan</text>
+</svg>

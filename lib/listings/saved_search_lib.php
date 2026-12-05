@@ -167,7 +167,46 @@ function normalize_saved_search(array $source): array
         'material' => input($source, 'material', 60),
         'price_min' => price_filter_pence(input($source, 'price_min', 12)),
         'price_max' => price_filter_pence(input($source, 'price_max', 12)),
+        // "In my sizes": the member's sizes at the time of matching (Account → Sizes), so changing
+        // them changes what the search finds. Browse calls this "Might fit me" (might_fit=1).
+        'my_sizes' => !empty($source['my_sizes']) || input($source, 'might_fit', 1) === '1' ? 1 : 0,
     ];
+}
+
+/** Every saved-search setting, empty: for reading searches saved before a setting existed. */
+function saved_search_defaults(): array
+{
+    return [
+        'cat' => '', 'sub' => '', 'kind' => '', 'condition' => '', 'size' => '',
+        'q' => '', 'area' => '', 'meetup' => 0, 'details' => [],
+        'brand' => '', 'colour' => '', 'material' => '', 'price_min' => 0, 'price_max' => 0, 'my_sizes' => 0,
+    ];
+}
+
+/** A saved search as stored, with any missing settings filled in. */
+function decode_saved_search(string $json): ?array
+{
+    $decoded = json_decode($json, true);
+    if (!is_array($decoded)) {
+        return null;
+    }
+    $criteria = array_replace(saved_search_defaults(), $decoded);
+    if (!is_array($criteria['details'])) {
+        $criteria['details'] = [];
+    }
+    return $criteria;
+}
+
+/** The browse page address for a saved search (my_sizes is "Might fit me" there). */
+function saved_search_url(array $criteria): string
+{
+    if (!empty($criteria['my_sizes'])) {
+        $criteria['might_fit'] = '1';
+    }
+    unset($criteria['my_sizes']);
+    return './?' . http_build_query(array_filter($criteria, static fn ($value): bool => is_array($value)
+        ? $value !== []
+        : ($value !== '' && $value !== 0)));
 }
 
 function saved_search_name(array $criteria): string
@@ -192,6 +231,9 @@ function saved_search_name(array $criteria): string
     }
     if ($criteria['size'] !== '') {
         $parts[] = 'Size ' . $criteria['size'];
+    }
+    if (!empty($criteria['my_sizes'])) {
+        $parts[] = 'In my sizes';
     }
     foreach (['brand' => 'Brand', 'colour' => 'Colour', 'material' => 'Material'] as $key => $label) {
         if (($criteria[$key] ?? '') !== '') {
@@ -263,7 +305,7 @@ function saved_search_query(array $criteria, int $userId, ?string $createdAfter 
         array_push($params, ...$searchParams);
     }
     if ($criteria['area'] !== '') {
-        $where[] = 'l.show_area = 1 AND l.area LIKE ?'; // hidden areas are never searchable
+        $where[] = 'l.show_area = 1 AND l.area_shown LIKE ?'; // only the part listers chose to show is searchable
         $params[] = '%' . like_escape($criteria['area']) . '%';
     }
     if ($criteria['meetup']) {
@@ -276,6 +318,12 @@ function saved_search_query(array $criteria, int $userId, ?string $createdAfter 
     [$detailWhere, $detailParams] = listing_detail_filter_query($criteria['details'] ?? []);
     array_push($where, ...$detailWhere);
     array_push($params, ...$detailParams);
+    if (!empty($criteria['my_sizes'])) {
+        // With no sizes saved (or no member to read them from), "in my sizes" matches nothing.
+        [$sizeSql, $sizeParams] = $member !== null ? size_profile_filter($member) : ['', []];
+        $where[] = $sizeSql !== '' ? $sizeSql : '0 = 1';
+        array_push($params, ...$sizeParams);
+    }
     if ($member !== null) {
         [$muteSql, $muteParams] = muted_listing_filter($member);
         if ($muteSql !== '') {
@@ -288,10 +336,81 @@ function saved_search_query(array $criteria, int $userId, ?string $createdAfter 
         $params[] = $createdAfter;
     }
     return [
-        'SELECT l.id, l.title, l.area, l.show_area, l.price_pence, l.kind, l.created_at
+        'SELECT l.id, l.title, l.area_shown, l.show_area, l.price_pence, l.kind, l.created_at
          FROM listings l JOIN users u ON u.id = l.user_id
          WHERE ' . implode(' AND ', $where) . '
          ORDER BY l.created_at DESC, l.id DESC LIMIT 20',
         $params,
     ];
+}
+
+/* ---------- Instant alerts ("tell me as soon as something matches") ---------- */
+
+const SAVED_SEARCH_ALERT_MINUTES = 10;  // without cron, check this often during normal browsing
+const SAVED_SEARCH_ALERTS_PER_RUN = 3;  // alerts per search per check; more are summed up in one
+
+/**
+ * Checks saved searches with instant alerts for listings that appeared since they were last
+ * checked, and tells each member by notification and push alert (the weekly email digest still
+ * includes them). Mutes, blocks and "in my sizes" are applied as in the digest. Returns alerts sent.
+ */
+function saved_search_alert_scan(): int
+{
+    $now = gmdate('Y-m-d H:i:s');
+    $searches = db()->query(
+        "SELECT s.id AS search_id, s.user_id, s.name, s.criteria, s.alert_checked_at,
+                u.muted_words, u.muted_categories, u.size_clothing, u.size_shoes, u.size_gear
+         FROM saved_searches s JOIN users u ON u.id = s.user_id
+         WHERE s.alert_now = 1 AND u.approval = 'approved' AND u.is_banned = 0
+         ORDER BY s.alert_checked_at IS NOT NULL, s.alert_checked_at LIMIT 500"
+    )->fetchAll();
+    $mark = db()->prepare('UPDATE saved_searches SET alert_checked_at = ? WHERE id = ?');
+    $sent = 0;
+    foreach ($searches as $search) {
+        $mark->execute([$now, (int) $search['search_id']]);
+        $criteria = decode_saved_search((string) $search['criteria']);
+        if ($criteria === null || $search['alert_checked_at'] === null) {
+            continue; // just switched on: start from now rather than alerting about older listings
+        }
+        [$sql, $params] = saved_search_query($criteria, (int) $search['user_id'], (string) $search['alert_checked_at'], $search);
+        $stmt = db()->prepare($sql);
+        $stmt->execute($params);
+        $matches = array_values(array_filter($stmt->fetchAll(), static fn (array $l): bool => $l['created_at'] <= $now));
+        if (!$matches) {
+            continue;
+        }
+        $userId = (int) $search['user_id'];
+        foreach (array_slice($matches, 0, SAVED_SEARCH_ALERTS_PER_RUN) as $listing) {
+            $body = '“' . $listing['title'] . '” was just listed and matches your saved search “' . $search['name'] . '”.';
+            $link = 'listing?id=' . (int) $listing['id'];
+            create_notification($userId, 'saved_search', 'New match for a saved search', $body, $link);
+            send_push_to_user($userId, 'New match for a saved search', $body, site_url($link), 'search-' . (int) $search['search_id'] . '-' . (int) $listing['id']);
+            $sent++;
+        }
+        if (($more = count($matches) - SAVED_SEARCH_ALERTS_PER_RUN) > 0) {
+            $body = $more . ' more new ' . ($more === 1 ? 'listing matches' : 'listings match') . ' your saved search “' . $search['name'] . '”.';
+            create_notification($userId, 'saved_search', 'More matches for a saved search', $body, saved_search_url($criteria));
+            $sent++;
+        }
+    }
+    set_setting('saved_search_alert_last', $now);
+    return $sent;
+}
+
+/** When cron isn't running, check instant alerts every few minutes during normal browsing instead. */
+function maybe_run_saved_search_alerts(): void
+{
+    if ((function_exists('demo_active') && demo_active()) || (function_exists('cron_running') && cron_running())) {
+        return;
+    }
+    $last = setting('saved_search_alert_last') ?? '';
+    if ($last !== '' && strtotime($last . ' UTC') > time() - SAVED_SEARCH_ALERT_MINUTES * 60) {
+        return;
+    }
+    try {
+        set_setting('saved_search_alert_last', gmdate('Y-m-d H:i:s')); // first, so parallel page views don't all check
+        saved_search_alert_scan();
+    } catch (Throwable $ex) {
+        error_log('Euphoria Exchange: saved search alerts failed: ' . $ex->getMessage());
+    }
 }

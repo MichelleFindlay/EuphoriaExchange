@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" width="600" height="800">
+<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4ebe6"/><stop offset="1" stop-color="#e1d0c5"/></linearGradient>
+<radialGradient id="glow" cx=".5" cy=".38" r=".6"><stop offset="0" stop-color="#fff" stop-opacity=".45"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient></defs>
+<rect width="600" height="800" fill="url(#bg)"/><rect width="600" height="800" fill="url(#glow)"/><ellipse cx="300" cy="630" rx="170" ry="24" fill="#000" opacity=".13"/>
+<g stroke-linejoin="round" stroke-linecap="round">
+<rect x="150" y="200" width="300" height="400" rx="12" fill="#f2e8e1" stroke="#cbb6a7" stroke-width="4"/>
+<path d="M200 330 q60 -60 120 -20 q60 40 90 0 q10 60 -40 90 q-80 40 -150 10 q-40 -20 -20 -80 Z" fill="#d9a988"/>
+<path d="M230 345 q50 -30 90 -10" stroke="#fff" stroke-width="8" opacity=".4" fill="none"/>
+<text x="300" y="490" text-anchor="middle" font-size="34" font-weight="700" fill="#6f4f3a" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif">Light-medium</text>
+<path d="M210 530 h180" stroke="#cbb6a7" stroke-width="6"/>
+</g></svg>

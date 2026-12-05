@@ -95,7 +95,8 @@ render_header('My Listings');
     <input type="hidden" name="return" value="my-listings">
     <?php if ($paused): ?>
         <input type="hidden" name="action" value="unpause">
-        <p><strong>You're taking a break.</strong> Your listings are hidden from everyone else and nobody can start a new conversation about them.</p>
+        <p><strong>You're taking a break.</strong> Your listings are hidden from everyone else and nobody can start a new conversation about them.
+            <?php if (($away = away_message($user)) !== ''): ?>Your away message: “<?= e($away) ?>” (<a href="account#away-message-form">change it</a>)<?php else: ?><a href="account#away-message-form">Add an away message</a> for people you're already talking to.<?php endif; ?></p>
         <button type="submit" class="button">Bring my listings back</button>
     <?php else: ?>
         <input type="hidden" name="action" value="pause">
@@ -106,7 +107,7 @@ render_header('My Listings');
 
 <section class="my-bundles" aria-labelledby="my-bundles-title">
     <div class="my-bundles-head">
-        <h2 id="my-bundles-title">Bundles</h2>
+        <h2 id="my-bundles-title">Bundles <?= help_tip('Bundles', 'Group 2 to 20 of your listings into one deal, like “All 5 for £20”. Each item stays listed on its own too.', 'listing-an-item') ?></h2>
         <?php if ($counts['available'] + $counts['reserved'] >= BUNDLE_MIN_ITEMS): ?>
             <a class="button small" href="bundle-form">+ Make a bundle</a>
         <?php endif; ?>

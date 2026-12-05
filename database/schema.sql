@@ -39,15 +39,23 @@ CREATE TABLE IF NOT EXISTS users (
     webauthn_handle VARCHAR(64) NULL,
     session_version INT UNSIGNED NOT NULL DEFAULT 0,
     listings_paused_at DATETIME NULL,
+    away_message  VARCHAR(200) NOT NULL DEFAULT '',
     muted_words   VARCHAR(2000) NOT NULL DEFAULT '',
     muted_categories VARCHAR(2000) NOT NULL DEFAULT '',
     push_muted    VARCHAR(255) NOT NULL DEFAULT '',
     signup_ip_hash CHAR(64)    NULL,
     last_ip_hash  CHAR(64)     NULL,
     checklist     VARCHAR(100) NOT NULL DEFAULT '',
+    discord_id    VARCHAR(25)  NULL,
+    discord_username VARCHAR(40) NOT NULL DEFAULT '',
+    discord_role_ok TINYINT(1) NOT NULL DEFAULT 0,
+    discord_checked_at DATETIME NULL,
+    approved_by_discord TINYINT(1) NOT NULL DEFAULT 0,
     created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY users_username (username),
-    UNIQUE KEY users_email (email)
+    UNIQUE KEY users_email (email),
+    UNIQUE KEY users_discord (discord_id),
+    KEY users_discord_check (discord_checked_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS member_follows (
@@ -126,12 +134,15 @@ CREATE TABLE IF NOT EXISTS listings (
     details        TEXT         NULL,
     area           VARCHAR(100) NOT NULL,
     show_area      TINYINT(1)   NOT NULL DEFAULT 0,
+    area_precision ENUM('town','exact') NOT NULL DEFAULT 'town',
+    area_shown     VARCHAR(100) NOT NULL DEFAULT '',
     photo          VARCHAR(64)  NULL,
     charity_id     INT UNSIGNED NULL,
     charity_percent TINYINT UNSIGNED NULL,
     charity_name  VARCHAR(120) NOT NULL DEFAULT '',
     status         ENUM('active','done','pending','rejected','stale','removed') NOT NULL DEFAULT 'active',
     reserved       TINYINT(1)   NOT NULL DEFAULT 0,
+    chat_posted    TINYINT(1)   NOT NULL DEFAULT 0,
     review_note    VARCHAR(500) NOT NULL DEFAULT '',
     created_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -141,6 +152,7 @@ CREATE TABLE IF NOT EXISTS listings (
     KEY listings_recent (status, created_at),
     KEY listings_photo (photo),
     FULLTEXT KEY listings_search (title, description, size, swap_for, details),
+    KEY listings_area_shown (area_shown),
     KEY listings_user (user_id),
     KEY listings_availability_confirmed (status, availability_confirmed_at),
     KEY listings_availability_reminder (status, availability_reminder_at),
@@ -261,9 +273,12 @@ CREATE TABLE IF NOT EXISTS saved_searches (
     user_id INT UNSIGNED NOT NULL,
     name VARCHAR(120) NOT NULL,
     criteria TEXT NOT NULL,
+    alert_now TINYINT(1) NOT NULL DEFAULT 0,
+    alert_checked_at DATETIME NULL,
     last_sent_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     KEY saved_searches_user (user_id, created_at),
+    KEY saved_searches_alert (alert_now, alert_checked_at),
     CONSTRAINT saved_searches_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -405,7 +420,7 @@ CREATE TABLE IF NOT EXISTS passkeys (
 -- Outbox for background sending by cron.php: emails and push alerts waiting to go out.
 CREATE TABLE IF NOT EXISTS outbox (
     id         INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-    kind       ENUM('email','push') NOT NULL,
+    kind       ENUM('email','push','chat') NOT NULL,
     payload    MEDIUMTEXT   NOT NULL,
     status     ENUM('queued','sent','failed') NOT NULL DEFAULT 'queued',
     attempts   TINYINT UNSIGNED NOT NULL DEFAULT 0,
@@ -530,4 +545,32 @@ CREATE TABLE IF NOT EXISTS member_warnings (
     KEY member_warnings_user (user_id, created_at),
     CONSTRAINT member_warnings_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
     CONSTRAINT member_warnings_admin_fk FOREIGN KEY (admin_id) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Signed-in devices (Account -> Signed-in devices). Each sign-in gets a random token kept in its
+-- session; only a hash of it is stored. The label is a rough description such as "Firefox on
+-- Android", never the full browser string or an IP address. Deleting a row signs that device out.
+CREATE TABLE IF NOT EXISTS user_sessions (
+    id           INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    user_id      INT UNSIGNED NOT NULL,
+    token_hash   CHAR(64)     NOT NULL,
+    label        VARCHAR(100) NOT NULL DEFAULT '',
+    created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_seen_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY user_sessions_token (token_hash),
+    KEY user_sessions_user (user_id, last_seen_at),
+    CONSTRAINT user_sessions_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Photos sent in private messages ("here's the label"). Only the two members in the
+-- conversation can see them (and moderators, once the message is reported).
+CREATE TABLE IF NOT EXISTS message_photos (
+    id         INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    message_id INT UNSIGNED NOT NULL,
+    file       VARCHAR(64)  NOT NULL,
+    alt_text   VARCHAR(250) NOT NULL DEFAULT '',
+    position   TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    KEY message_photos_message (message_id, position),
+    KEY message_photos_file (file),
+    CONSTRAINT message_photos_message_fk FOREIGN KEY (message_id) REFERENCES messages (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

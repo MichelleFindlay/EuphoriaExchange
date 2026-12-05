@@ -14,7 +14,7 @@ if ($listingId && $withId) {
     $stmt->execute([$listingId]);
     $listing = $stmt->fetch();
 
-    $stmt = db()->prepare('SELECT id, email, display_name, pronouns, email_notify_new_message, is_banned, approval, email_verified_at, listings_paused_at FROM users WHERE id = ?');
+    $stmt = db()->prepare('SELECT id, email, display_name, pronouns, email_notify_new_message, is_banned, approval, email_verified_at, listings_paused_at, away_message FROM users WHERE id = ?');
     $stmt->execute([$withId]);
     $other = $stmt->fetch();
 
@@ -34,6 +34,9 @@ if ($listingId && $withId) {
 
     $error = '';
     $body = '';
+    // What's typed in the reply box is kept in this browser until it's sent, so being signed out
+    // or losing the connection doesn't lose a long message (see "drafts" in js/app.js).
+    $draftKey = 'message:' . $me . ':l' . $listingId . 'w' . $withId;
     if (is_post()) {
         verify_csrf();
         $body = input($_POST, 'body', 2000);
@@ -41,10 +44,12 @@ if ($listingId && $withId) {
         if ($body === '' && ($quick = input($_POST, 'quick', 20)) !== '') {
             $body = quick_reply_text($quick, $ownerId === $me);
         }
+        // Photos ("here's the label"), stored like listing photos, with their metadata removed.
+        $photoUploads = message_photo_uploads(); // each with its description for screen readers
         if ($blocked) {
             $error = 'Messaging is unavailable because one of you has blocked the other.';
-        } elseif ($body === '') {
-            $error = 'Write a message first.';
+        } elseif ($body === '' && !$photoUploads) {
+            $error = 'Write a message or add a photo first.';
         } elseif (($listing['status'] !== 'active' || $listing['reserved']) && $ownerId !== $me && !thread_exists($listingId, $me, $withId)) {
             $error = 'This listing is no longer available.';
         } elseif ($ownerPaused && !thread_exists($listingId, $me, $withId)) {
@@ -52,17 +57,48 @@ if ($listingId && $withId) {
         } elseif (($other['is_banned'] || !is_approved($other)) && !thread_exists($listingId, $me, $withId)) {
             // A lister can't use a listing to cold-message suspended or not-yet-approved accounts.
             $error = 'This member can\'t receive new messages right now.';
+        } elseif (($problem = message_photo_problem($user, count($photoUploads))) !== '') {
+            $error = $problem; // no photos from brand-new accounts, and only a few at a time
         } elseif (($problem = message_send_problem($user, $listingId, $withId, $body, !thread_exists($listingId, $me, $withId))) !== '') {
             $error = $problem; // brand-new account limits (see lib/community/scam_lib.php)
         } else {
+            $photoFiles = [];
+            try {
+                $photoFiles = store_photos(array_column($photoUploads, 'file'));
+            } catch (RuntimeException $ex) {
+                $error = $ex->getMessage();
+            }
+        }
+        if ($error === '') {
             // Flag scam and safety risks, so the recipient sees a gentle warning under this message.
             $riskFlags = implode(',', message_risks($body, !thread_exists($listingId, $me, $withId)));
             // A buyer can ask about other items from the same seller, or a whole bundle, in this one conversation.
             $listingRefs = $ownerId !== $me ? valid_listing_refs($_POST['also'] ?? null, $ownerId, $listingId) : [];
             $bundleRef = $ownerId !== $me ? valid_message_bundle($_POST['bundle_id'] ?? null, $ownerId, $listingId) : null;
-            db()->prepare('INSERT INTO messages (listing_id, sender_id, recipient_id, body, risk_flags, listing_refs, bundle_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
-                ->execute([$listingId, $me, $withId, $body, $riskFlags, implode(',', $listingRefs), $bundleRef]);
+            $pdo = db();
+            $pdo->beginTransaction();
+            try {
+                $pdo->prepare('INSERT INTO messages (listing_id, sender_id, recipient_id, body, risk_flags, listing_refs, bundle_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
+                    ->execute([$listingId, $me, $withId, $body, $riskFlags, implode(',', $listingRefs), $bundleRef]);
+                save_message_photos((int) $pdo->lastInsertId(), array_map(
+                    static fn (string $file, int $i): array => ['file' => $file, 'alt' => $photoUploads[$i]['alt'] ?? ''],
+                    $photoFiles, array_keys($photoFiles)
+                ));
+                $pdo->commit();
+            } catch (Throwable $ex) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                foreach ($photoFiles as $file) {
+                    delete_photo($file);
+                }
+                throw $ex;
+            }
+            foreach ($photoFiles as $file) {
+                photo_thumbnail_path($file, 'small', true); // the small copy shown in the conversation
+            }
             send_message_notification($other, $user, $listing);
+            $_SESSION['clear_drafts'][] = $draftKey; // sent, so the browser can forget its copy
             redirect("messages?listing=$listingId&with=$withId#latest");
         }
     }
@@ -83,6 +119,7 @@ if ($listingId && $withId) {
     $thread = array_reverse(array_slice($thread, 0, $showCount));
     $isArchived = $thread && thread_is_archived($me, $listingId, $withId, (string) $thread[count($thread) - 1]['created_at'], (string) $listing['status']);
     $messageRefs = message_refs_for($thread, $me);
+    $messagePhotos = message_photos_for(array_column($thread, 'id'));
     $threadHasBundle = (bool) array_filter(array_column($thread, 'bundle_id'));
     $meetupProposals = thread_meetup_proposals($listingId, $me, $withId);
     $feedbackGiven = feedback_given_for($me, array_column($meetupProposals, 'id'));
@@ -166,8 +203,9 @@ if ($listingId && $withId) {
         </div>
     </div>
     <p class="flash flash-info thread-item-status" id="thread-item-status" role="status" <?= $itemStatusNotice === '' ? 'hidden' : '' ?>><?= e($itemStatusNotice) ?></p>
-    <?php if ($ownerPaused): ?>
-        <p class="flash flash-info"><?= e($other['display_name']) ?> is taking a break, so they may be slow to reply.</p>
+    <?php if (listings_paused($other)): $otherAway = away_message($other); ?>
+        <p class="flash flash-info away-notice"><?= e($other['display_name']) ?> is taking a break, so they may be slow to reply.<?php if ($otherAway !== ''): ?>
+            <span class="away-message">Their away message: “<?= e($otherAway) ?>”</span><?php endif; ?></p>
     <?php endif; ?>
     <?php if ($isArchived): ?>
         <p class="flash flash-info">This conversation is archived. It comes back to your inbox if either of you sends a new message.</p>
@@ -231,7 +269,8 @@ if ($listingId && $withId) {
         data-user-id="<?= $me ?>" data-other-name="<?= e($other['display_name']) ?>">
         <?php foreach ($thread as $i => $m): $mine = (int) $m['sender_id'] === $me; ?>
             <li class="bubble <?= $mine ? 'mine' : 'theirs' ?>" data-message-id="<?= (int) $m['id'] ?>" <?= $i === count($thread) - 1 ? 'id="latest"' : '' ?>>
-                <div class="bubble-body"><?= e($m['body']) ?></div>
+                <?php if ($m['body'] !== ''): ?><div class="bubble-body"><?= e($m['body']) ?></div><?php endif; ?>
+                <?= render_message_photos($messagePhotos[(int) $m['id']] ?? [], $mine ? 'you' : (string) $other['display_name']) ?>
                 <?= render_message_refs($messageRefs[(int) $m['id']] ?? null) ?>
                 <div class="bubble-meta"><?= $mine ? 'You' : e($other['display_name']) ?> · <?= e(nice_date($m['created_at'])) ?></div>
                 <?php if (!$mine && ($warning = message_risk_warning((string) ($m['risk_flags'] ?? ''))) !== ''): ?>
@@ -248,12 +287,27 @@ if ($listingId && $withId) {
     <?php if ($blocked): ?>
         <p class="flash flash-info">Messaging is unavailable because one of you has blocked the other.</p>
     <?php else: ?>
-        <form class="reply" method="post">
+        <form class="reply" method="post" enctype="multipart/form-data" data-draft="<?= e($draftKey) ?>" <?= is_post() ? '' : 'data-draft-restore' ?>>
             <?= csrf_field() ?>
             <?php if ($error): ?><p class="field-error"><?= e($error) ?></p><?php endif; ?>
             <?= render_quick_replies($ownerId === $me) ?>
             <label for="body" class="sr-only">Reply</label>
-            <textarea id="body" name="body" rows="3" maxlength="2000" required placeholder="Write a message…"><?= e($body) ?></textarea>
+            <textarea id="body" name="body" rows="3" maxlength="2000" placeholder="Write a message…"><?= e($body) ?></textarea>
+            <?php if (message_photo_problem($user, 1) === ''): ?>
+                <details class="message-photo-picker"<?= $error !== '' && !empty($photoUploads) ? ' open' : '' ?>>
+                    <summary>Add photos</summary>
+                    <p class="hint">Up to <?= MESSAGE_PHOTOS_MAX ?>, e.g. the label or a mark. Only <?= e($other['display_name']) ?> can see them. Location and other hidden details are removed before they're sent.</p>
+                    <?php for ($p = 1; $p <= MESSAGE_PHOTOS_MAX; $p++): ?>
+                        <fieldset class="message-photo-row">
+                            <legend>Photo <?= $p ?></legend>
+                            <label for="message_photo_<?= $p ?>" class="sr-only">Choose photo <?= $p ?></label>
+                            <input id="message_photo_<?= $p ?>" name="message_photos[]" type="file" accept="image/jpeg,image/png,image/webp,image/gif">
+                            <label for="message_photo_alt_<?= $p ?>">Describe this photo <span class="hint">optional, for people who use screen readers</span></label>
+                            <input id="message_photo_alt_<?= $p ?>" name="message_photo_alt[]" maxlength="<?= MESSAGE_PHOTO_ALT_MAX ?>" placeholder="e.g. The care label, size 14" autocomplete="off">
+                        </fieldset>
+                    <?php endfor; ?>
+                </details>
+            <?php endif; ?>
             <?php if ($ownerId !== $me && !$ownerPaused): ?>
                 <?= render_also_ask_picker(also_ask_candidates($ownerId, $listingId, $user), (string) $other['display_name'], 'reply') ?>
             <?php endif; ?>
@@ -267,7 +321,7 @@ if ($listingId && $withId) {
              data-listing-id="<?= (int) $listingId ?>" data-with-id="<?= (int) $withId ?>"
              data-user-id="<?= $me ?>" data-csrf="<?= e(csrf_token()) ?>" data-blocked="<?= $blocked ? '1' : '0' ?>"
              data-proposal-snapshot="<?= e($proposalSnapshot) ?>">
-        <h2>Meet-up plans</h2>
+        <h2>Meet-up plans <?= help_tip('Meet-up plans', 'Propose a date, time and public place, or one of the site\'s events. Both of you confirm when the exchange is done, and we\'ll check in privately afterwards.', 'meet-up-plans') ?></h2>
         <p class="safety-note">Whenever possible, arrange to meet at an official event listed on the site. These public, organised meet-ups are a safer option.</p>
         <div class="meetup-proposal-list" id="meetup-proposal-list" aria-live="polite">
             <?php foreach ($meetupProposals as $proposal): ?>
@@ -552,7 +606,7 @@ function render_message_inbox(
                             'pending', 'rejected' => ' (unavailable)',
                             default => $t['reserved'] ? ' (reserved)' : '',
                         } ?></span>
-                        <span class="preview"><?= (int) $t['sender_id'] === $me ? 'You: ' : '' ?><?= e(mb_strimwidth($t['body'], 0, 90, '…')) ?></span>
+                        <span class="preview"><?= (int) $t['sender_id'] === $me ? 'You: ' : '' ?><?= e(mb_strimwidth(message_preview_text((string) $t['body']), 0, 90, '…')) ?></span>
                     </span>
                     <span class="when"><?= e(nice_date($t['created_at'])) ?></span>
                 </a>

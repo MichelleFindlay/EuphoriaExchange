@@ -23,6 +23,10 @@
       if (panel && !panel.hidden) return; // Esc closes the accessibility panel first
       var notifications = document.getElementById('notify-panel');
       if (notifications && !notifications.hidden) return; // ...and the notifications dropdown
+      var accountMenu = document.getElementById('account-panel');
+      if (accountMenu && !accountMenu.hidden) return; // ...and the account menu
+      var openTip = document.querySelector('.help-tip.is-open, .help-tip:focus-within');
+      if (openTip && !openTip.classList.contains('is-dismissed')) return; // ...and an open help note
       if (document.querySelector('dialog.lightbox[open]')) return; // ...and the photo viewer
       var now = Date.now();
       if (now - lastEsc < 1000) {
@@ -54,7 +58,8 @@
   }
   if (a11yToggle && a11yPanel) {
     var html = document.documentElement;
-    var options = ['text-lg', 'text-xl', 'contrast', 'readable', 'links', 'spacing', 'motion'];
+    // Every option the server accepts (A11Y_OPTIONS in lib/core/layout.php).
+    var options = (a11yPanel.getAttribute('data-options') || '').split(',').filter(Boolean);
     var save = function () {
       var on = [];
       var size = a11yPanel.querySelector('input[name="a11y-size"]:checked');
@@ -64,6 +69,7 @@
       });
       options.forEach(function (o) { html.classList.toggle('a11y-' + o, on.indexOf(o) !== -1); });
       document.cookie = 'a11y=' + on.join(',') + '; path=/; max-age=31536000; SameSite=Lax';
+      document.dispatchEvent(new CustomEvent('a11y-change')); // so read aloud, photos and help text update straight away
     };
     var openPanel = function () {
       a11yPanel.hidden = false;
@@ -429,6 +435,25 @@
       }
       return box;
     };
+    // Photos sent with a message (same markup as render_message_photos()).
+    var renderMessagePhotos = function (photos, senderName) {
+      if (!photos || !photos.length) return null;
+      var box = document.createElement('div');
+      box.className = 'message-photos';
+      photos.forEach(function (photo, i) {
+        var a = document.createElement('a');
+        a.href = photo.full;
+        a.target = '_blank';
+        a.rel = 'noopener';
+        var img = document.createElement('img');
+        img.src = photo.thumb;
+        img.loading = 'lazy';
+        img.alt = photo.alt || ('Photo ' + (photos.length > 1 ? (i + 1) + ' of ' + photos.length + ' ' : '') + 'from ' + senderName);
+        a.appendChild(img);
+        box.appendChild(a);
+      });
+      return box;
+    };
     var renderMessages = function (data) {
       if (!data.messages.length) return;
       var nearBottom = messageThread.scrollHeight - messageThread.scrollTop - messageThread.clientHeight < 120;
@@ -441,13 +466,18 @@
         row.className = 'bubble' + (message.sender_id === Number(messageThread.dataset.userId) ? ' mine' : ' theirs');
         row.id = 'latest';
         row.dataset.messageId = String(message.id);
-        var body = document.createElement('div');
-        body.className = 'bubble-body';
-        body.textContent = message.body;
+        var mine = message.sender_id === Number(messageThread.dataset.userId);
         var meta = document.createElement('div');
         meta.className = 'bubble-meta';
-        meta.textContent = (message.sender_id === Number(messageThread.dataset.userId) ? 'You' : messageThread.dataset.otherName) + ' · ' + message.time;
-        row.appendChild(body);
+        meta.textContent = (mine ? 'You' : messageThread.dataset.otherName) + ' · ' + message.time;
+        if (message.body !== '') {
+          var body = document.createElement('div');
+          body.className = 'bubble-body';
+          body.textContent = message.body;
+          row.appendChild(body);
+        }
+        var photos = renderMessagePhotos(message.photos, mine ? 'you' : messageThread.dataset.otherName);
+        if (photos) row.appendChild(photos);
         var refs = renderMessageRefs(message.refs);
         if (refs) row.appendChild(refs);
         row.appendChild(meta);
@@ -1151,7 +1181,7 @@
     if (!storage) return;
     var key = DRAFT_PREFIX + draftForm.getAttribute('data-draft');
     var skip = function (el) {
-      return !el.name || el.disabled || el.name === 'csrf' || el.name === 'new_photo_alt[]'
+      return !el.name || el.disabled || el.name === 'csrf' || el.name === 'new_photo_alt[]' || el.name === 'message_photo_alt[]'
         || ['file', 'password', 'hidden', 'submit', 'button'].indexOf(el.type) !== -1;
     };
     var collect = function () {
@@ -1270,6 +1300,32 @@
     var setPushStatus = function (message) {
       pushStatus.textContent = message;
     };
+    var androidDevice = /android/i.test(navigator.userAgent);
+    var braveBrowser = !!navigator.brave;
+    var firefoxBrowser = /firefox|fxios/i.test(navigator.userAgent);
+    // Turns the browser's own error into what to do about it. "Registration failed - push service
+    // error" (an AbortError) means the browser couldn't reach its push service: Brave has it off by
+    // default, and Chrome-based browsers can't use it without Google Play services (on some Android
+    // phones) or Google's keys (some Chromium builds). Firefox uses Mozilla's own service instead.
+    var pushErrorMessage = function (error) {
+      var name = error && error.name;
+      if (name === 'NotAllowedError') {
+        return 'Notifications are blocked for this site. Allow them in your browser\'s site settings, then try again.';
+      }
+      if (name === 'AbortError' || /push service/i.test((error && error.message) || '')) {
+        if (braveBrowser) {
+          return 'Brave has push switched off. In Brave, go to Settings → Privacy and security, turn on “Use Google services for push messaging”, restart Brave, then try again.';
+        }
+        if (androidDevice && !firefoxBrowser) {
+          return 'This browser couldn\'t reach its push service. On Android, push in Chrome, Samsung Internet, Edge and Opera needs Google Play services. If your phone doesn\'t have them, or this keeps happening, use Firefox for Android instead.';
+        }
+        return 'This browser couldn\'t reach its push service. Check you\'re online and try again. Some browsers (such as Chromium builds without Google services) can\'t use push at all; Firefox, Chrome or Edge will work.';
+      }
+      if (name === 'InvalidStateError') {
+        return 'This browser has an old push subscription. Use “Turn off push on this device” (or clear this site\'s data), then enable it again.';
+      }
+      return (error && error.message) || 'Could not enable push notifications. Please try again.';
+    };
     var postPush = function (action, subscription) {
       var fields = new URLSearchParams({ action: action, csrf: pushCsrf });
       if (subscription) fields.set('subscription', JSON.stringify(subscription));
@@ -1345,7 +1401,7 @@
             setPushStatus('Push is enabled on this device.');
           });
         }).catch(function (error) {
-          setPushStatus(error.message || 'Could not enable push notifications. Please try again.');
+          setPushStatus(pushErrorMessage(error));
         }).then(function () {
           pushEnable.disabled = false;
         });
@@ -1683,6 +1739,28 @@
       }
       group.items.push({ text: err.textContent.replace(/^\s*Error:\s*/, '').trim(), field: focusable });
     });
+    // The server already put a summary at the top of the page (add_error_summary()): make its links
+    // move to the fields, and use it rather than adding another.
+    var serverSummary = document.querySelector('.error-summary[data-server-summary]');
+    if (serverSummary) {
+      var fieldsByError = {};
+      document.querySelectorAll('.field-error[id]').forEach(function (err) {
+        var target = fieldBefore(err) || fieldAfter(err);
+        if (target && target.tagName === 'FIELDSET') target = target.querySelector(controlSel);
+        if (target) fieldsByError[err.id] = target;
+      });
+      serverSummary.querySelectorAll('a[href^="#"]').forEach(function (a) {
+        var field = fieldsByError[a.getAttribute('href').slice(1)];
+        if (!field) return;
+        a.addEventListener('click', function (ev) {
+          ev.preventDefault();
+          field.focus();
+          if (field.scrollIntoView) field.scrollIntoView({ block: 'center' });
+        });
+      });
+      byForm = [];
+      summaries.push(serverSummary);
+    }
     byForm.forEach(function (group) {
       if (!group.form) return;
       var box = document.createElement('div');
@@ -1803,4 +1881,384 @@
     el.addEventListener('change', update);
   });
   update();
+})();
+
+/* The account menu under the profile icon. Without JavaScript the icon is a plain link to the Account page. */
+(function () {
+  var toggle = document.getElementById('account-toggle');
+  var panel = document.getElementById('account-panel');
+  if (!toggle || !panel) return;
+  var open = function (moveFocus) {
+    panel.hidden = false;
+    toggle.setAttribute('aria-expanded', 'true');
+    var first = panel.querySelector('a');
+    if (moveFocus && first) first.focus();
+  };
+  var openedByHover = false;
+  var close = function (returnFocus) {
+    if (panel.hidden) return;
+    openedByHover = false;
+    panel.hidden = true;
+    toggle.setAttribute('aria-expanded', 'false');
+    if (returnFocus) toggle.focus();
+  };
+  toggle.addEventListener('click', function (ev) {
+    if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button === 1) return; // opening the page in a new tab
+    ev.preventDefault();
+    // A click after hovering keeps the menu open (rather than closing what hovering just opened).
+    if (panel.hidden || openedByHover) {
+      openedByHover = false;
+      open(true);
+    } else {
+      close(true);
+    }
+  });
+  // With a mouse, it also opens when the pointer rests on the icon, and closes shortly after
+  // the pointer leaves both the icon and the menu (the delay lets it cross the gap between them).
+  var menu = toggle.parentNode;
+  var hoverTimer = null;
+  if (window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+    menu.addEventListener('mouseenter', function () {
+      clearTimeout(hoverTimer);
+      if (panel.hidden) {
+        openedByHover = true;
+        open(false);
+      }
+    });
+    menu.addEventListener('mouseleave', function () {
+      clearTimeout(hoverTimer);
+      hoverTimer = setTimeout(function () {
+        if (!panel.contains(document.activeElement)) close(false);
+      }, 250);
+    });
+  }
+  document.addEventListener('click', function (ev) {
+    if (!panel.hidden && !panel.contains(ev.target) && !toggle.contains(ev.target)) close(false);
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (panel.hidden) return;
+    if (ev.key === 'Escape') {
+      close(true);
+      return;
+    }
+    // Up and down arrows move between the links.
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+      var links = Array.prototype.slice.call(panel.querySelectorAll('a'));
+      var i = links.indexOf(document.activeElement);
+      if (i === -1) return;
+      ev.preventDefault();
+      links[(i + (ev.key === 'ArrowDown' ? 1 : links.length - 1)) % links.length].focus();
+    }
+  });
+  // Leaving the menu with Tab closes it, so it never hides what comes next.
+  panel.addEventListener('focusout', function (ev) {
+    if (ev.relatedTarget && !panel.contains(ev.relatedTarget) && ev.relatedTarget !== toggle) close(false);
+  });
+})();
+
+/* Area boxes: as people type, suggest places from the site's own list (place-search.php, which
+   searches UK place names kept on this site, so nothing goes to another service). Without
+   JavaScript the boxes still offer the suggestions already in the page. */
+(function () {
+  var list = document.getElementById('area-suggestions');
+  if (!list || !window.fetch) return;
+  var original = Array.prototype.map.call(list.options, function (o) { return o.value; });
+  var timer = null;
+  var controller = null;
+  var lastQuery = '';
+  var fill = function (values) {
+    list.textContent = '';
+    values.forEach(function (value) {
+      var option = document.createElement('option');
+      option.value = value;
+      list.appendChild(option);
+    });
+  };
+  var search = function (query) {
+    if (controller) controller.abort();
+    controller = window.AbortController ? new AbortController() : null;
+    var body = new URLSearchParams({ q: query });
+    fetch('place-search', {
+      method: 'POST',
+      body: body,
+      headers: { 'Accept': 'application/json' },
+      credentials: 'same-origin',
+      signal: controller ? controller.signal : undefined
+    }).then(function (response) {
+      return response.ok ? response.json() : { places: [] };
+    }).then(function (data) {
+      if (query === lastQuery) fill(data.places && data.places.length ? data.places : original);
+    }).catch(function () { /* offline or cancelled: keep what's there */ });
+  };
+  document.addEventListener('input', function (ev) {
+    var box = ev.target;
+    if (!box || box.getAttribute('list') !== 'area-suggestions') return;
+    var query = box.value.trim();
+    lastQuery = query;
+    clearTimeout(timer);
+    if (query.length < 2) {
+      fill(original);
+      return;
+    }
+    timer = setTimeout(function () { search(query); }, 200);
+  });
+})();
+
+/* Help icons: tap or click to keep a note open (hovering and focusing show it through CSS), Esc or a
+   click elsewhere closes it, and a note near the edge of the screen is moved back into view. */
+(function () {
+  var tips = document.querySelectorAll('.help-tip');
+  if (!tips.length) return;
+  var place = function (tip) {
+    var bubble = tip.querySelector('.help-tip-bubble');
+    if (!bubble) return;
+    tip.style.setProperty('--tip-shift', '0px');
+    var rect = bubble.getBoundingClientRect();
+    if (!rect.width) return;
+    var overRight = rect.right - (document.documentElement.clientWidth - 16);
+    var overLeft = 16 - rect.left;
+    if (overRight > 0) tip.style.setProperty('--tip-shift', (-overRight) + 'px');
+    else if (overLeft > 0) tip.style.setProperty('--tip-shift', overLeft + 'px');
+  };
+  var closeAll = function (except) {
+    Array.prototype.forEach.call(tips, function (tip) {
+      if (tip === except) return;
+      tip.classList.remove('is-open');
+      var button = tip.querySelector('.help-tip-button');
+      if (button) button.setAttribute('aria-expanded', 'false');
+    });
+  };
+  Array.prototype.forEach.call(tips, function (tip) {
+    var button = tip.querySelector('.help-tip-button');
+    if (!button) return;
+    var show = function () {
+      tip.classList.remove('is-dismissed');
+      // Measured once it's showing (after this event, when CSS has applied).
+      window.requestAnimationFrame(function () { place(tip); });
+    };
+    tip.addEventListener('mouseenter', show);
+    tip.addEventListener('focusin', show);
+    tip.addEventListener('mouseleave', function () { tip.classList.remove('is-dismissed'); });
+    button.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      var open = !tip.classList.contains('is-open');
+      closeAll(tip);
+      tip.classList.toggle('is-open', open);
+      tip.classList.remove('is-dismissed');
+      button.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) show();
+    });
+  });
+  document.addEventListener('click', function (ev) {
+    if (!ev.target.closest || !ev.target.closest('.help-tip')) closeAll(null);
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Escape') return;
+    Array.prototype.forEach.call(tips, function (tip) {
+      if (tip.classList.contains('is-open') || tip.matches(':hover') || tip.contains(document.activeElement)) {
+        tip.classList.add('is-dismissed');
+      }
+    });
+    closeAll(null);
+  });
+})();
+
+/* Hide photos until tapped (Accessibility option): the first tap or click on a hidden photo shows
+   it (and, in a listing's gallery or a message, the photos with it) instead of opening it. */
+(function () {
+  var root = document.documentElement;
+  var groupFor = function (el) {
+    return el.closest('.gallery') || el.closest('.message-photos') || el.closest('.card-photo');
+  };
+  document.addEventListener('click', function (ev) {
+    if (!root.classList.contains('a11y-hidephotos') || !ev.target.closest) return;
+    var spot = ev.target.closest('.card-photo, .listing-photo, .thumb, .message-photos a');
+    if (!spot || spot.classList.contains('no-photo')) return;
+    var group = groupFor(spot);
+    if (!group || group.classList.contains('photo-revealed')) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    group.classList.add('photo-revealed');
+  }, true); // before the photo viewer opens
+})();
+
+/* Always show help text (Accessibility option): each help note is shown under its heading as
+   ordinary text, instead of behind the "?". Switching the option off puts them back. */
+(function () {
+  var root = document.documentElement;
+  var apply = function () {
+    var on = root.classList.contains('a11y-helptext');
+    document.querySelectorAll('.help-inline').forEach(function (p) { p.remove(); });
+    document.querySelectorAll('.help-tip').forEach(function (tip) {
+      tip.hidden = false;
+      if (!on) return;
+      var bubble = tip.querySelector('.help-tip-bubble');
+      var heading = tip.closest('h1, h2, h3, h4, legend');
+      if (!bubble || !heading) return;
+      var p = document.createElement('p');
+      p.className = 'help-inline';
+      p.innerHTML = bubble.innerHTML; // our own server-escaped text and link
+      heading.insertAdjacentElement('afterend', p);
+      tip.hidden = true;
+    });
+  };
+  apply();
+  document.addEventListener('a11y-change', apply);
+})();
+
+/* Read aloud (Accessibility option): buttons that read a listing, a received message or a help page
+   aloud with the device's own voice (speechSynthesis), so nothing is sent anywhere. */
+(function () {
+  if (!('speechSynthesis' in window) || !window.SpeechSynthesisUtterance) return;
+  var root = document.documentElement;
+  var speaking = null;
+  var icon = '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>';
+  var stop = function () {
+    window.speechSynthesis.cancel();
+    if (speaking) speaking.querySelector('.read-aloud-label').textContent = speaking.getAttribute('data-label');
+    speaking = null;
+  };
+  var makeButton = function (label, getText, small) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'read-aloud button ghost small';
+    b.setAttribute('data-label', label);
+    b.innerHTML = icon + '<span class="read-aloud-label"></span>';
+    b.querySelector('.read-aloud-label').textContent = label;
+    b.addEventListener('click', function () {
+      if (speaking === b) { stop(); return; }
+      stop();
+      var u = new SpeechSynthesisUtterance(getText());
+      u.lang = document.documentElement.lang || 'en-GB';
+      u.onend = u.onerror = function () { if (speaking === b) stop(); };
+      speaking = b;
+      b.querySelector('.read-aloud-label').textContent = 'Stop reading';
+      window.speechSynthesis.speak(u);
+    });
+    return b;
+  };
+  var textOf = function (el) { return el ? el.innerText.replace(/\s+/g, ' ').trim() : ''; };
+  var addButtons = function (scope) {
+    if (!root.classList.contains('a11y-readaloud')) return;
+    // A listing: its title, price, details and description.
+    var listing = scope.querySelector ? scope.querySelector('article.listing') : null;
+    if (listing && !listing.querySelector('.read-aloud')) {
+      var title = listing.querySelector('h1');
+      if (title) title.insertAdjacentElement('afterend', makeButton('Read this listing aloud', function () {
+        var info = listing.querySelector('.listing-info') || listing;
+        return textOf(info).replace(/Read this listing aloud|Stop reading/g, '');
+      }));
+    }
+    // Help, Easy Read and other text pages.
+    var prose = scope.querySelector ? scope.querySelector('.policy') : null;
+    if (prose && !prose.querySelector('.read-aloud')) {
+      var h1 = prose.querySelector('h1');
+      if (h1) h1.insertAdjacentElement('afterend', makeButton('Read this page aloud', function () {
+        return textOf(prose).replace(/Read this page aloud|Stop reading/g, '');
+      }));
+    }
+    // Messages from the other person.
+    (scope.querySelectorAll ? scope.querySelectorAll('.bubble.theirs') : []).forEach(function (bubble) {
+      if (bubble.querySelector('.read-aloud')) return;
+      var body = bubble.querySelector('.bubble-body');
+      var meta = bubble.querySelector('.bubble-meta');
+      if (!body && !bubble.querySelector('.message-photos')) return;
+      var b = makeButton('Read aloud', function () {
+        var alts = Array.prototype.map.call(bubble.querySelectorAll('.message-photos img'), function (img) { return img.alt; });
+        return [textOf(meta), textOf(body)].concat(alts).filter(Boolean).join('. ');
+      }, true);
+      bubble.appendChild(b);
+    });
+  };
+  var removeButtons = function () {
+    stop();
+    document.querySelectorAll('.read-aloud').forEach(function (b) { b.remove(); });
+  };
+  addButtons(document);
+  document.addEventListener('a11y-change', function () {
+    if (root.classList.contains('a11y-readaloud')) addButtons(document); else removeButtons();
+  });
+  // New messages arriving while the page is open get a button too.
+  var thread = document.getElementById('message-thread');
+  if (thread && window.MutationObserver) {
+    new MutationObserver(function () { addButtons(thread); }).observe(thread, { childList: true });
+  }
+  window.addEventListener('pagehide', stop);
+})();
+
+/* Signed out for being idle: PHP ends a session after a while without a page load. While someone
+   is busy on a page (typing a long message, say) it's quietly kept going; if they've been idle,
+   they're warned two minutes before, with a button to stay signed in (WCAG 2.2.1). */
+(function () {
+  var seconds = parseInt(document.body.getAttribute('data-session-seconds') || '0', 10);
+  if (!seconds || !window.fetch) return;
+  var lastServer = Date.now();
+  var lastActivity = 0;
+  var box = null;
+  var keepEvery = Math.min(seconds / 3, 300) * 1000;       // while active, refresh this often
+  var warnAt = Math.max(seconds - 120, seconds * 0.75) * 1000;
+  ['keydown', 'input', 'pointerdown', 'wheel', 'touchstart'].forEach(function (type) {
+    document.addEventListener(type, function () { lastActivity = Date.now(); }, { passive: true, capture: true });
+  });
+  var hideBox = function () { if (box) { box.remove(); box = null; } };
+  // Any request to the site (checking for new messages, place suggestions...) also keeps the session going.
+  var siteFetch = window.fetch;
+  window.fetch = function (resource) {
+    var sameSite = typeof resource !== 'string' || !/^[a-z]+:\/\//i.test(resource) || resource.indexOf(location.origin) === 0;
+    return siteFetch.apply(this, arguments).then(function (response) {
+      if (sameSite && response.ok) lastServer = Date.now();
+      return response;
+    });
+  };
+  var ping = function () {
+    return siteFetch('session-ping', { method: 'POST', credentials: 'same-origin', headers: { 'Accept': 'application/json' }, cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (data.signed_in) {
+          lastServer = Date.now();
+          hideBox();
+        } else {
+          showBox(true);
+        }
+      })
+      .catch(function () { /* offline: try again on the next check */ });
+  };
+  var showBox = function (ended) {
+    if (box && box.getAttribute('data-ended') === (ended ? '1' : '0')) return;
+    hideBox();
+    box = document.createElement('div');
+    box.className = 'session-warning';
+    box.setAttribute('role', 'alert');
+    box.setAttribute('data-ended', ended ? '1' : '0');
+    var p = document.createElement('p');
+    p.textContent = ended
+      ? 'You were signed out because nothing happened for a while. Anything you were typing in a message or listing is kept on this device.'
+      : 'You\'ll be signed out soon because nothing has happened for a while.';
+    box.appendChild(p);
+    if (ended) {
+      var a = document.createElement('a');
+      a.className = 'button small';
+      a.href = 'login?next=' + encodeURIComponent((location.pathname.split('/').pop() || '') + location.search);
+      a.textContent = 'Log in again';
+      box.appendChild(a);
+    } else {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'button small';
+      b.textContent = 'Stay signed in';
+      b.addEventListener('click', function () { lastActivity = Date.now(); ping(); });
+      box.appendChild(b);
+    }
+    document.body.appendChild(box);
+  };
+  setInterval(function () {
+    var idleFor = Date.now() - lastServer;
+    if (lastActivity > lastServer && idleFor > keepEvery) {
+      ping();
+    } else if (idleFor > seconds * 1000) {
+      showBox(true);
+    } else if (idleFor > warnAt) {
+      showBox(false);
+    }
+  }, 15000);
 })();

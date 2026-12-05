@@ -2,10 +2,12 @@
 declare(strict_types=1);
 
 /*
- * Terms and conditions and privacy policy pages, editable in admin → Pages.
+ * Terms and conditions, privacy policy and help pages, editable in admin → Pages.
  *
  * Text uses a few simple conventions:
- *   ## Heading         a heading (### for a smaller one)
+ *   ## Heading         a heading (### for a smaller one); headings get anchors (help#sizes)
+ *   *words*            italics
+ *   ![description](images/help/picture.svg)   a picture, on its own line (pictures kept on the site only)
  *   - item             a bullet point
  *   blank line         a new paragraph
  *   https://… / emails become links automatically
@@ -15,7 +17,15 @@ declare(strict_types=1);
 const POLICY_PAGES = [
     'terms'   => 'Terms and conditions',
     'privacy' => 'Privacy policy',
+    'help'    => 'Help',
+    'easy-read' => 'Easy Read guide',
 ];
+
+/** "Content Control" -> "content-control": the anchor for a heading, so help icons can link to it. */
+function policy_anchor(string $heading): string
+{
+    return trim((string) preg_replace('/[^a-z0-9]+/', '-', strtolower($heading)), '-');
+}
 
 function policy_text(string $page): string
 {
@@ -31,6 +41,19 @@ function policy_updated(string $page): ?string
 function contact_email(): string
 {
     return setting('contact_email') ?? '';
+}
+
+/**
+ * A picture line, "![what it shows](images/help/picture.svg)", as HTML, or null if the line isn't
+ * one. Only files that exist in the site's images folder are shown (a screenshot on the Help page).
+ */
+function policy_picture_html(string $line): ?string
+{
+    if (!preg_match('~^!\[([^\]]*)\]\((images/[a-z0-9_\-/]+\.(?:svg|png|jpe?g|webp|gif))\)$~i', trim($line), $m)
+        || str_contains($m[2], '..') || !is_file(dirname(__DIR__, 2) . '/' . $m[2])) {
+        return null;
+    }
+    return '<figure class="policy-figure"><img src="' . e($m[2]) . '" alt="' . e(trim($m[1])) . '" loading="lazy"></figure>';
 }
 
 /** Turns the simple text format into safe HTML. */
@@ -60,10 +83,14 @@ function render_policy(string $text): string
         $t = trim($line);
         if ($t === '') {
             $flush();
+        } elseif (($picture = policy_picture_html($t)) !== null) {
+            $flush();
+            $html .= $picture . "\n";
         } elseif (preg_match('/^(#{2,3})\s+(.+)$/', $t, $m)) {
             $flush();
             $tag = strlen($m[1]) === 2 ? 'h2' : 'h3';
-            $html .= "<{$tag}>" . policy_inline($m[2]) . "</{$tag}>\n";
+            $anchor = policy_anchor($m[2]);
+            $html .= "<{$tag}" . ($anchor !== '' ? ' id="' . e($anchor) . '"' : '') . '>' . policy_inline($m[2]) . "</{$tag}>\n";
         } elseif (preg_match('/^[-*]\s+(.+)$/', $t, $m)) {
             if ($para) {
                 $flush();
@@ -84,12 +111,20 @@ function render_policy(string $text): string
 function policy_inline(string $s): string
 {
     $s = e($s);
+    // *words* in italics, e.g. the name of a button.
+    $s = (string) preg_replace('/(?<![\w*])\*([^*\s][^*]*?)\*(?![\w*])/u', '<em>$1</em>', $s);
     $s = preg_replace('~\bhttps?://[^\s<]+[^\s<.,;:!?)\]]~i', '<a href="$0" rel="noopener noreferrer" target="_blank">$0</a>', $s);
     return (string) preg_replace('~(?<![\w/@.])([\w.+-]+@[\w-]+(?:\.[\w-]+)+)~', '<a href="mailto:$1">$1</a>', (string) $s);
 }
 
 function default_policy_text(string $page): string
 {
+    if ($page === 'help') {
+        return default_help_text();
+    }
+    if ($page === 'easy-read') {
+        return default_easy_read_text();
+    }
     if ($page === 'privacy') {
         return <<<'TXT'
 ## Who we are
@@ -102,7 +137,7 @@ function default_policy_text(string $page): string
 - Your following relationships and, while you have it enabled, the time you last used the site while signed in.
 - Anything you post: listings, descriptions, photos, prices, donation pledges and seller-confirmed donation amounts.
 - The sizes you save privately to filter listings, and the specific swap-event dates you RSVP to.
-- Messages you send to other members through the site.
+- Messages you send to other members through the site, including any photos you add to them (only you, the member you're talking to and, if a message is reported, admins and moderators can see these), and the away message you show while taking a break.
 - Wanted posts you make, and whether you said a meet-up went well. Only a count of good swaps is shown on profiles, never who said so.
 - Whether you've turned on discreet mode for emails and alerts.
 - If you enable browser or mobile push notifications: a device subscription endpoint and encryption keys used to deliver notifications to that device.
@@ -111,6 +146,8 @@ function default_policy_text(string $page): string
 - Admins' moderation actions, including the action, target label and any note they record.
 - If you turn on two-factor sign-in: your authenticator app's secret key, the public part of any passkeys you add (never your fingerprint, face or PIN, which stay on your device), and scrambled copies of your recovery codes.
 - If we review new members, your answer to the joining question.
+- If you verify with Discord: your Discord user ID and username, whether you have the role we check for in our Discord server, and when it was last checked. We never keep your Discord login. If the site checks roles daily, it asks Discord about your roles in our server once a day.
+- The devices you're signed in on: a rough description of each browser (such as "Firefox on Android"), when it signed in and when it was last used, so you can see and sign them out from your Account page. We don't keep the full browser details or your IP address for this, and a device is removed once its sign-in ends.
 - Technical information: your IP address when you log in (used only to stop password-guessing, and deleted after a short time), a scrambled one-way code made from your network address when you join and each time you sign in (we can't turn it back into your address; admins only see whether it matches a suspended account), and basic server logs kept by our web host.
 
 We don't ask for or want details about your health, medical history or transition. Please don't include them in listings or messages.
@@ -236,6 +273,21 @@ function show_policy_page(string $page): void
     ?>
     <section class="prose policy">
         <h1><?= e($title) ?></h1>
+        <?php if ($page === 'help'): ?>
+            <p class="lede">Prefer short, simple sentences? Read the <a href="easy-read">Easy Read guide</a>.</p>
+        <?php elseif ($page === 'easy-read'): ?>
+            <p class="lede">This guide uses short sentences and pictures. For more detail, read the <a href="help">Help page</a>.</p>
+        <?php endif; ?>
+        <?php if ($page === 'help' && preg_match_all('/^##\s+(.+)$/m', policy_text($page), $headings)): ?>
+            <nav class="help-contents" aria-labelledby="help-contents-title">
+                <h2 id="help-contents-title">Contents</h2>
+                <ul>
+                    <?php foreach ($headings[1] as $heading): ?>
+                        <li><a href="#<?= e(policy_anchor($heading)) ?>"><?= e(trim($heading)) ?></a></li>
+                    <?php endforeach; ?>
+                </ul>
+            </nav>
+        <?php endif; ?>
         <?= render_policy(policy_text($page)) ?>
         <?php if ($updated): ?>
             <p class="meta">Last updated <?= e((new DateTimeImmutable($updated))->format('j F Y')) ?>.</p>
@@ -246,4 +298,264 @@ function show_policy_page(string $page): void
     </section>
     <?php
     render_footer();
+}
+
+/**
+ * The Help page's default wording. Admins can change it in admin → Pages. Help icons around the
+ * site link to its headings (help#sizes and so on), so keep those headings if you edit it.
+ */
+function default_help_text(): string
+{
+    return <<<'TXT'
+## Getting started
+
+{site_name} is for buying, selling, swapping and giving away things in person, and for swapping skills as time-swaps. Everything happens through the site: you don't need to share your phone number or address with anyone.
+
+- Join, then add your sizes and turn on alerts (the "Getting started" panel on Browse walks you through it).
+- Read the house rules and safety tips before you meet anyone.
+- Not sure about something? Look for the small ? next to a heading: it explains that section.
+
+![A help icon next to the “My sizes” heading, showing a short note with a More help link](images/help/help-help-icon.svg)
+
+## Listing an item
+
+Choose *+ New Listing*. Pick a category, give it a clear title and description, and say whether it's for sale, to swap, free or a time-swap.
+
+- Add up to 6 photos. The first is the cover. Hidden details such as where a photo was taken are removed before it's saved.
+- Add a short description to each photo if you can, for members who use screen readers.
+- Some things must be new or unopened (underwear, makeup, skincare). Binders and gaffs must be washed first.
+- Tick the events or places you'll bring it to, so people can meet you there.
+- Clearing out? On My Listings, *Make a bundle* groups 2 to 20 of your listings into one deal ("All 5 for £20"). Each item stays listed on its own too.
+- *List another like this* starts a new listing with the same details, without the title or photos.
+
+### Where to meet
+
+Organised events and places are the safest way to meet. If you're also happy to meet somewhere else, tick the box and say roughly where, as a town or neighbourhood, never your address.
+
+You choose how much of that area is shown on your listing:
+
+- Just the town or city (recommended): "Kingsholm, Gloucester" shows as "Gloucester", and a village as "near Stroud".
+- Exactly as you've written it.
+
+![The area box with “Kingsholm, Gloucester” typed in and “Just the town or city” chosen, so the listing shows “Meet around: Gloucester”](images/help/help-area-privacy.svg)
+
+What you type is kept private either way. If we can't tell which town a name is in (some names belong to several places), add your town after a comma, like "Clifton, Bristol".
+
+## Browsing and searching
+
+Browse by category, search by keyword, and use the filters for type, condition, price, area and more.
+
+- *Might fit me* shows listings in the sizes you've saved on Account → Sizes.
+- The heart saves a listing to your favourites.
+
+### Saved searches and alerts
+
+Choose *Save search* on Browse to keep a set of filters. Each saved search can tell you as soon as something new matches (a notification, and a push alert if push is on). All of them go in your weekly email if you've turned that on.
+
+On Account → Sizes, *Tell me when something in my sizes is listed* sets up an alert for a category in one step. It uses your sizes at the time, so changing them changes what you hear about.
+
+![Choosing “All Accessories” and pressing “Tell me”, then a notification saying a new listing matches “Accessories · In my sizes”](images/help/help-size-alert.svg)
+
+## Wanted posts
+
+If the site has wanted posts switched on, you can post what you're looking for, such as an item in your size or a lift to an appointment. Others can offer one of their listings, and you'll be told when something new matching your post is listed.
+
+## Messages and meet-ups
+
+Message a lister from their listing. Conversations are private between the two of you.
+
+- Quick replies fill in the message box so you can check them before sending.
+- *Add photos* sends up to 3 photos with a message, such as a label or a mark. Only the other person can see them.
+- Archive a conversation to tidy your inbox. A new message brings it back.
+- A gentle warning appears under messages that look like common scams (deposits, gift cards, moving to another app).
+
+### Meet-up plans
+
+Use *Set meet-up plans* in a conversation to propose a date, time and public place, or one of the site's events. Both of you confirm when the exchange is done.
+
+![A conversation with an accepted meet-up plan at the Winter Clothes Swap, with buttons to confirm the exchange is complete or cancel the plan](images/help/help-meetup-plans.svg)
+
+About an hour after a meet-up, we'll privately ask how it went. Your answer is never shown to the other person. If something went wrong, *Report a problem* goes straight to the site team.
+
+## Your account
+
+Open the menu under your profile picture. Each part of your account has its own page.
+
+![The account menu open under the profile picture, listing Profile, Sizes, Content Control, Notifications, Password and Security](images/help/help-account-menu.svg)
+
+### Profile
+
+Your display name, pronouns, general area, a short bio and a profile photo. Your email address is here too: it's never shown to other members. *View profile* shows what other members see.
+
+### Sizes
+
+Press every size that fits you. Press again to take one off. Your sizes are private: they're only used for *Might fit me* and size alerts.
+
+![Size buttons grouped by sizing system, with M and UK 14 pressed](images/help/help-size-buttons.svg)
+
+### Content Control
+
+Mute words and categories you'd rather not see: they're left out of browsing, search and your alerts. Blocked members are listed here too. Nobody is told what you've muted or blocked.
+
+### Notifications
+
+Choose which emails and push alerts you get. Push works per device: turn it on for each phone or computer you use. On Android, use Chrome, Firefox or Samsung Internet (phones without Google Play services need Firefox). On iPhone, add the site to your Home Screen first.
+
+*Discreet mode* makes emails and alerts plain and neutral, for if someone else might see your inbox or lock screen.
+
+### Password
+
+Change your password. Every other device you're signed in on is signed out.
+
+### Security
+
+- Two-factor sign-in adds a code from an authenticator app, or a passkey, after your password.
+- *Signed-in devices* shows where you're signed in. Sign out any you don't recognise, or *Sign out everywhere else*.
+
+## Accessibility
+
+*Accessibility* (the button on the right, or at the bottom of the page on phones, and the link in the footer) lets you choose bigger text, high contrast, an easier-to-read font, underlined links, more line spacing, less movement, bigger buttons, hiding photos until you tap them, always showing help text, and buttons that read listings and messages aloud. Your choices are kept on that device.
+
+If you're busy typing and the site would sign you out, it keeps you signed in; if you've been away for a while, it asks first. What you type in a message or listing is kept on your device until it's sent.
+
+## Taking a break
+
+On your Profile page or My Listings, *Pause all my listings* hides them from everyone and stops new conversations. Conversations you've already started carry on. You can add an away message ("Back on the 20th") for people you're already talking to.
+
+## Staying safe
+
+- Meet somewhere public, ideally at an organised event, and tell a friend where you're going.
+- Never pay a deposit, use gift cards, or move the conversation to another app.
+- Brand-new accounts can't share contact details, links or photos for their first few days.
+- Use *Report* on any listing, message or member that worries you, and *Block* to stop someone contacting you.
+- The red *Exit site* button (or pressing Esc twice) leaves the site straight away.
+
+## Discord verification
+
+If the site uses Discord verification, you can *Verify with Discord* while you're waiting for approval. If you're in our Discord server with the right role, you're approved straight away. We keep only your Discord username and ID, never your Discord login.
+
+## Your data
+
+*Download my data* (on your Profile page) gives you a copy of everything we hold about you. *Delete your account* removes your account, listings, photos and messages for good. See the privacy policy for more.
+
+## Still stuck?
+
+Contact the site team at {contact_email}.
+TXT;
+}
+
+/** The Easy Read guide's default wording: short sentences, one idea per line, with pictures. */
+function default_easy_read_text(): string
+{
+    return <<<'TXT'
+## What this website is for
+
+{site_name} helps people swap, sell and give away things.
+
+You meet the other person to hand things over.
+
+You can also swap skills, like help with a CV.
+
+## Joining
+
+You need to make an account.
+
+You choose a name for other people to see.
+
+You do not have to show your real name.
+
+You must agree to the house rules.
+
+## Finding things
+
+Choose *Browse* at the top of the page.
+
+Choose a type of thing, like clothes or shoes.
+
+You can tell us your sizes.
+
+Then *Might fit me* shows things in your size.
+
+![Size buttons with M and UK 14 pressed](images/help/help-size-buttons.svg)
+
+## Listing something
+
+Choose *+ New Listing*.
+
+Say what the thing is.
+
+Add photos if you can.
+
+Say if it is for sale, to swap, or free.
+
+We only show your town, not your street.
+
+![Choosing to show just the town on a listing](images/help/help-area-privacy.svg)
+
+## Things you cannot list
+
+- Medicines or hormones.
+- Needles or sharp things.
+- Used underwear or used makeup.
+
+Binders and gaffs must be washed first.
+
+## Talking to people
+
+Send a message from the listing.
+
+Only you and the other person can see your messages.
+
+Do not share your phone number or address.
+
+## Meeting up safely
+
+Meet in a busy public place.
+
+The safest places are the events on this website.
+
+Tell a friend where you are going.
+
+Never pay money before you meet.
+
+![A meet-up plan at a swap event](images/help/help-meetup-plans.svg)
+
+## If something goes wrong
+
+Press *Report* to tell the site team.
+
+Press *Block* to stop someone messaging you.
+
+The red *Exit site* button leaves the website fast.
+
+You can also press the Esc key two times.
+
+## Your account
+
+Press your picture at the top of the page.
+
+This opens your account pages.
+
+![The account menu open under the profile picture](images/help/help-account-menu.svg)
+
+You can change your name, sizes, and password there.
+
+## Making the website easier to use
+
+Choose *Accessibility* at the bottom of the page.
+
+You can make the words bigger.
+
+You can make buttons bigger.
+
+You can turn on buttons that read things out loud.
+
+## Getting help
+
+Look for the small ? next to a heading.
+
+It tells you about that part of the page.
+
+You can email the site team at {contact_email}.
+TXT;
 }

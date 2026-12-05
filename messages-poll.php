@@ -53,6 +53,7 @@ if ($listingId || $withId) {
     $stmt->execute([$listingId, $after, $me, $withId, $withId, $me]);
     $rows = $stmt->fetchAll();
     $refs = message_refs_for($rows, $me);
+    $photos = message_photos_for(array_column($rows, 'id'));
     $messages = array_map(static fn (array $message): array => [
         'id' => (int) $message['id'],
         'sender_id' => (int) $message['sender_id'],
@@ -60,6 +61,7 @@ if ($listingId || $withId) {
         'warning' => (int) $message['sender_id'] !== $me ? message_risk_warning((string) $message['risk_flags']) : '',
         'time' => nice_date($message['created_at']),
         'refs' => $refs[(int) $message['id']] ?? ['bundle' => null, 'listings' => []],
+        'photos' => message_photos_json($photos[(int) $message['id']] ?? []),
     ], $rows);
 
     $threadProposals = thread_meetup_proposals($listingId, $me, $withId);
@@ -100,7 +102,7 @@ $threads = array_map(static fn (array $thread): array => [
     'other_id' => (int) $thread['other_id'],
     'unread' => (int) $thread['unread'],
     'last_id' => (int) $thread['last_id'],
-    'preview' => ((int) $thread['sender_id'] === $me ? 'You: ' : '') . mb_strimwidth($thread['body'], 0, 90, '…'),
+    'preview' => ((int) $thread['sender_id'] === $me ? 'You: ' : '') . mb_strimwidth(message_preview_text((string) $thread['body']), 0, 90, '…'),
     'created_at' => nice_date($thread['created_at']),
     'sender_id' => (int) $thread['sender_id'],
     'title' => $thread['title'],

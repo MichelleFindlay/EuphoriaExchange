@@ -39,7 +39,7 @@ if ($id) {
             <p>It matches one of your muted words or categories, so we've hidden it.</p>
             <p><a class="button ghost" href="wanted">Back to the wanted board</a>
                 <a class="button ghost" href="wanted?id=<?= (int) $id ?>&amp;show=1">Show it anyway</a></p>
-            <p class="hint"><a href="account#muted">Change what you've muted</a></p>
+            <p class="hint"><a href="account?section=muted">Change what you've muted</a></p>
         </div>
         <?php
         render_footer();
@@ -211,7 +211,7 @@ render_header('Wanted');
 </form>
 
 <?php if ($muteSql !== ''): ?>
-    <p class="hint muted-note">Wanted posts with your muted words or categories are hidden. <a href="account#muted">Change what you've muted</a></p>
+    <p class="hint muted-note">Wanted posts with your muted words or categories are hidden. <a href="account?section=muted">Change what you've muted</a></p>
 <?php endif; ?>
 <?php if (!$posts): ?>
     <div class="empty"><p>No open wanted posts<?= $cat !== '' || $q !== '' ? ' match' : ' yet' ?>.</p>

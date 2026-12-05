@@ -58,7 +58,7 @@ if ($user && !$isOwner && ($_GET['show'] ?? '') !== '1' && listing_is_muted($l, 
         <p>It matches one of your muted words or categories, so we've hidden it.</p>
         <p><a class="button ghost" href="./">Back to browsing</a>
             <a class="button ghost" href="listing?id=<?= (int) $l['id'] ?>&amp;show=1">Show it anyway</a></p>
-        <p class="hint"><a href="account#muted">Change what you've muted</a></p>
+        <p class="hint"><a href="account?section=muted">Change what you've muted</a></p>
     </div>
     <?php
     render_footer();
@@ -169,8 +169,8 @@ render_header($l['title']);
                     </ul>
                 </dd>
             <?php endif; ?>
-            <?php if (!empty($l['show_area']) && $l['area'] !== ''): ?>
-                <dt><?= $meetups ? 'Or meet around' : 'Meet around' ?></dt><dd><?= e($l['area']) ?></dd>
+            <?php if (!empty($l['show_area']) && $l['area_shown'] !== ''): ?>
+                <dt><?= $meetups ? 'Or meet around' : 'Meet around' ?></dt><dd><?= e($l['area_shown']) ?></dd>
             <?php endif; ?>
             <dt>Listed</dt><dd><?= e(nice_date($l['created_at'])) ?></dd>
         </dl>

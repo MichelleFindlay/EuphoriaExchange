@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" width="600" height="800">
+<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ece8f2"/><stop offset="1" stop-color="#d3cbe0"/></linearGradient>
+<radialGradient id="glow" cx=".5" cy=".38" r=".6"><stop offset="0" stop-color="#fff" stop-opacity=".45"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient></defs>
+<rect width="600" height="800" fill="url(#bg)"/><rect width="600" height="800" fill="url(#glow)"/><ellipse cx="300" cy="520" rx="220" ry="24" fill="#000" opacity=".13"/>
+<g stroke-linejoin="round" stroke-linecap="round">
+<rect x="80" y="320" width="440" height="110" rx="12" fill="#53458a"/>
+<path d="M100 345 h400 M100 405 h400" stroke="#c9bff0" stroke-width="3" stroke-dasharray="10 8"/>
+<path d="M90 375 h420" stroke="#43386f" stroke-width="5"/>
+<g fill="#efe0cf"><path d="M40 330 q40 -10 50 20 v60 q-10 30 -50 20 q-20 -50 0 -100 Z"/><path d="M560 330 q-40 -10 -50 20 v60 q10 30 50 20 q20 -50 0 -100 Z"/></g>
+<path d="M150 270 l-50 0 m10 -12 l-12 12 l12 12 M450 270 l50 0 m-10 -12 l12 12 l-12 12" stroke="#6c5ba6" stroke-width="6" fill="none"/>
+</g></svg>
