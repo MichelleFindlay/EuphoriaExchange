@@ -124,5 +124,6 @@ function markdown_inline(string $text): string
     $text = (string) preg_replace('/__(?=\S)(.+?)(?<=\S)__/', '<strong>$1</strong>', $text);
     $text = (string) preg_replace('/(?<![*\w])\*(?=\S)(.+?)(?<=\S)\*(?![*\w])/', '<em>$1</em>', $text);
     $text = (string) preg_replace('/(?<![_\w])_(?=\S)(.+?)(?<=\S)_(?![_\w])/', '<em>$1</em>', $text);
-    return (string) preg_replace_callback("/\x00(\d+)\x00/", static fn (array $m): string => $codes[(int) $m[1]] ?? '', $text);
+    // Single quotes: PCRE reads \x00 itself. A literal null byte in a pattern fails before PHP 8.2.
+    return (string) preg_replace_callback('/\x00(\d+)\x00/', static fn (array $m): string => $codes[(int) $m[1]] ?? '', $text);
 }
