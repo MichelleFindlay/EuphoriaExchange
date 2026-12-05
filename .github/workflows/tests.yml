@@ -52,7 +52,7 @@ jobs:
       - name: Syntax check
         run: |
           failed=0
-          for f in *.php lib/*.php lib/*/*.php tests/*.php tools/*.php; do
+          for f in UPLOAD/*.php UPLOAD/lib/*.php UPLOAD/lib/*/*.php UPLOAD/tools/*.php tests/*.php; do
             php -l "$f" > /dev/null || failed=1
           done
           exit $failed
@@ -61,8 +61,8 @@ jobs:
       - name: JavaScript syntax check
         run: |
           node --version
-          node --check js/app.js
-          node --check js/service-worker.js
+          node --check UPLOAD/js/app.js
+          node --check UPLOAD/js/service-worker.js
 
       - name: Regression tests
         run: php tests/regression.php
@@ -74,4 +74,4 @@ jobs:
 
       - name: Show error.log
         if: failure()
-        run: test -f error.log && tail -n 200 error.log || echo "No error.log was written."
+        run: test -f UPLOAD/error.log && tail -n 200 UPLOAD/error.log || echo "No error.log was written."

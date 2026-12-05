@@ -17,7 +17,7 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli') {
     exit("Run from the command line.\n");
 }
-$root = dirname(__DIR__);
+$root = dirname(__DIR__) . '/UPLOAD';  // the site itself
 $configPath = (string) getenv('EUPHORIA_CONFIG');
 if ($configPath === '' || !is_file($configPath)) {
     fwrite(STDERR, "Set EUPHORIA_CONFIG to a test config (copy tests/test-config.example.php).\n");
@@ -154,7 +154,7 @@ $port = 18000 + random_int(0, 999);
 $base = "http://127.0.0.1:{$port}/";
 $errorLog = $root . '/error.log';
 $server = proc_open(
-    [PHP_BINARY, '-S', "127.0.0.1:{$port}", '-t', $root, $root . '/tests/router.php'],
+    [PHP_BINARY, '-S', "127.0.0.1:{$port}", '-t', $root, __DIR__ . '/router.php'],
     [0 => ['pipe', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
     $pipes, $root, ['EUPHORIA_CONFIG' => $configPath] + getenv()
 );

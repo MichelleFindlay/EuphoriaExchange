@@ -1,5 +1,5 @@
-/config.php
-/uploads/*
-!/uploads/.htaccess
-/error.log
+/UPLOAD/config.php
+/UPLOAD/uploads/*
+!/UPLOAD/uploads/.htaccess
+/UPLOAD/error.log
 /tests/test-config.php

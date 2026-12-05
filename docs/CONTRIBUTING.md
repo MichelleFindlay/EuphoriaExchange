@@ -21,7 +21,7 @@ You need PHP 8.1 or newer on the command line, with the `pdo_mysql`, `mbstring`,
 3. `cp tests/test-config.example.php tests/test-config.php` and fill in that database. Keep `'is_test_database' => true`.
 4. Run the site locally:
    ```
-   EUPHORIA_CONFIG=tests/test-config.php php -S 127.0.0.1:8080 -t . tests/router.php
+   EUPHORIA_CONFIG=tests/test-config.php php -S 127.0.0.1:8080 -t UPLOAD tests/router.php
    ```
    Open <http://127.0.0.1:8080>. The tables are created on the first visit. To make yourself an admin, visit `/setup` and enter the `setup_key` from your test config.
 
@@ -50,9 +50,11 @@ Both must pass before a pull request is merged.
 
 ## How the code is organised
 
+The site is the `UPLOAD/` folder; everything in this table is inside it apart from `tests/` and `docs/`, which sit beside it with the README and aren't uploaded. Run the commands above from the top folder.
+
 | Where | What |
 | --- | --- |
-| `*.php` in the root | One file per page or form handler. `listing.php` is served at `/listing`. These stay in the root because each file name is its web address. |
+| `UPLOAD/*.php` | One file per page or form handler. `listing.php` is served at `/listing`. These stay at the top of `UPLOAD/` because each file name is its web address. |
 | `lib/core/` | The database, shared helpers, page layout, background jobs, updates, site health, Markdown, QR codes and photo metadata. |
 | `lib/notify/` | Email, in-app notifications, push alerts and discreet mode. |
 | `lib/members/` | Sign-in security (two-factor, passkeys), blocking and visibility, muting, moderation tools, trust ("good swaps") and the getting-started checklist. |
@@ -66,7 +68,7 @@ Both must pass before a pull request is merged.
 | `tools/` | Command-line scripts: release signing, and the daily notifications job (normally run by `cron.php`). |
 | `docs/` | Accessibility, contributing, security and code of conduct. |
 
-**Moving files:** a site updates using the updater from the version it already has. Older updaters refuse a release that's missing `admin.php`, `bootstrap.php`, `database/schema.sql` or `lib/updates_lib.php` (a placeholder kept for v1.0.0 and v1.1.0 sites), so never move or delete those; `tests/regression.php` checks for them. Before moving anything else the updater might look for, check the required-file list in the last few releases' `lib/core/updates_lib.php` (or `lib/updates_lib.php` before v1.2.5).
+**Moving files:** a site updates using the updater from the version it already has. Since v1.3.0 the updater installs the `UPLOAD/` folder of a release (or the whole release, for older ones), and refuses one that's missing `admin.php`, `bootstrap.php`, `database/schema.sql` or `lib/core/updates_lib.php` there, so never move or delete those; `tests/regression.php` checks for them. Sites on v1.2.x or older expect the site at the top of the release, so they need one update by hand to reach v1.3.0 (see "Releasing" in the README). Before moving anything else the updater might look for, check the required-file list in the last few releases' `lib/core/updates_lib.php` (or `lib/updates_lib.php` before v1.2.5).
 
 Everything in `lib/` is loaded by `bootstrap.php` and never served directly. To add a shared file, put it in the folder that fits and add it to the list in `bootstrap.php`.
 

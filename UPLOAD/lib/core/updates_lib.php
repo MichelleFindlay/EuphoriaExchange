@@ -276,6 +276,16 @@ function app_update_stage_archive(string $archivePath, string $stageDirectory): 
         if ($zip->numFiles > APP_UPDATE_MAX_FILES) {
             throw new RuntimeException('The release archive contains too many files.');
         }
+        // Since v1.3.0 the repository keeps the site in an UPLOAD folder (README, tests and
+        // GitHub files sit beside it), so install only what's inside that folder. Older
+        // releases have the site at the top level of the archive.
+        $appPrefix = '';
+        for ($index = 0; $index < $zip->numFiles; $index++) {
+            if (preg_match('#^[^/]+/UPLOAD/bootstrap\.php$#', (string) $zip->getNameIndex($index))) {
+                $appPrefix = 'UPLOAD/';
+                break;
+            }
+        }
         $root = null;
         $entries = [];
         $totalBytes = 0;
@@ -296,6 +306,12 @@ function app_update_stage_archive(string $archivePath, string $stageDirectory): 
             }
             $root = $entryRoot;
             $relative = implode('/', $parts);
+            if ($appPrefix !== '') {
+                if (!str_starts_with($relative . '/', $appPrefix)) {
+                    continue;   // README, tests, GitHub files: not part of the site
+                }
+                $relative = substr($relative, strlen($appPrefix));
+            }
             if ($relative === '' || str_ends_with($entryName, '/') || app_update_preserves($relative)) {
                 continue;
             }

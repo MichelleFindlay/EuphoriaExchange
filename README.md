@@ -90,25 +90,30 @@ A small PHP community marketplace for selling, swapping and giving away items in
 - MySQL 5.7+ or MariaDB 10.3+
 - No Composer packages
 
+## Where things are
+
+The site itself is everything in the **`UPLOAD/`** folder: that's what goes on your web hosting. This README, the licence, `docs/`, `tests/` and the GitHub files sit beside it and aren't uploaded. File paths in this README (such as `config.php`, `database/` or `tools/`) are inside `UPLOAD/` unless they start with `tests/` or `docs/`.
+
 ## Running locally
 
-Create a MySQL/MariaDB database and user, copy `config.example.php` to `config.php`, fill in the database details, then:
+Create a MySQL/MariaDB database and user, copy `UPLOAD/config.example.php` to `UPLOAD/config.php`, fill in the database details, then:
 
 ```sh
+cd UPLOAD
 php -S localhost:8000
 ```
 
 Then open http://localhost:8000 and create an account.
 
-Run the database-free regression checks with `php tests/regression.php`.
+Run the database-free regression checks with `php tests/regression.php` (from the top folder).
 
 ## Uploading to web hosting
 
-Everything lives in one folder (plus `lib/` for shared code, `database/` for the schema, and `css/`, `js/` and `uploads/` subfolders), so it works on ordinary shared hosting (Apache or LiteSpeed with PHP).
+The whole site is the `UPLOAD/` folder (with `lib/` for shared code, `database/` for the schema, and `css/`, `js/` and `uploads/` subfolders inside it), so it works on ordinary shared hosting (Apache or LiteSpeed with PHP).
 
 1. In your hosting control panel, create a MySQL/MariaDB database and a database user with full access to it. Note the database name, username, password and host (usually `localhost`).
-2. Copy `config.example.php` to `config.php` and fill in those details.
-3. Upload every file in this folder, including `config.php` and **the hidden `.htaccess` files**, to your site's folder (often `public_html/`, or a subfolder of it). You don't need to upload `README.md`, the `docs/`, `tests/` and `.github/` folders, `LICENSE` or `.gitignore`.
+2. In `UPLOAD/`, copy `config.example.php` to `config.php` and fill in those details.
+3. Upload everything **inside** `UPLOAD/`, including `config.php` and **the hidden `.htaccess` files**, to your site's folder (often `public_html/`, or a subfolder of it). Upload the folder's contents, not the folder itself, unless you want the site at `/UPLOAD/`. Nothing outside `UPLOAD/` needs uploading.
 4. Make sure PHP can write to the site folder so it can create `uploads/` for photos. On most hosts it already can. If not, set the folder's permissions to 755 (or 775) in your control panel.
 5. In your hosting control panel, choose PHP 8.1 or newer.
 6. Visit the site. The tables are created automatically on the first visit from `database/schema.sql`. If your database user isn't allowed to create tables, import `database/schema.sql` with phpMyAdmin first.
@@ -140,6 +145,8 @@ Well-behaved crawlers follow these rules, but they can't stop a scraper that ign
 
 ## Files
 
+All of these are inside `UPLOAD/`, apart from `tests/`:
+
 ```
 index.php, register.php, login.php, logout.php, rules.php, help.php, easy-read.php, accessibility.php, session-ping.php, discord-verify.php, place-search.php,
 setup.php, admin.php, meetups.php, account.php, account-status.php, cron.php, login-verify.php, two-factor-setup.php, passkey.php, wanted.php, wanted-form.php, wanted-action.php, download-data.php, push-subscription.php, demo.php, terms.php, privacy.php, verify.php,
@@ -154,7 +161,7 @@ config.php       your settings and database password (not in git)
 bootstrap.php    root entry point for shared initialization
 lib/             shared PHP libraries and include-only code
 database/        database schema and upgrade source, places.tsv and towns.tsv (UK place names for area suggestions and area privacy)
-tests/           regression, routing and full smoke tests
+tests/           regression, routing and full smoke tests (beside UPLOAD/, not uploaded)
 tools/           release signing and building the place list (command line only)
 release-manifest.json, release-manifest.sig    file hashes and signature for the updater
 images/demo/     illustrations for the read-only demo
@@ -175,7 +182,7 @@ You need PHP 8.1+ (with pdo_mysql, mbstring, gd, exif and zip) on the command li
   2. `cp tests/test-config.example.php tests/test-config.php` and fill in that test database (keep `'is_test_database' => true`).
   3. `EUPHORIA_CONFIG=tests/test-config.php php tests/smoke.php`
 
-To try the site locally against the test database: `EUPHORIA_CONFIG=tests/test-config.php php -S 127.0.0.1:8080 -t . tests/router.php`
+Run these from the top folder (the one with this README). To try the site locally against the test database: `EUPHORIA_CONFIG=tests/test-config.php php -S 127.0.0.1:8080 -t UPLOAD tests/router.php`
 
 To contribute changes, see [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md).
 
@@ -188,12 +195,14 @@ One-time setup (needs PHP with the sodium extension):
 1. `php tools/release-manifest.php keygen ~/.config/euphoria-release.key`. Keep that file private and backed up, and never commit it. Losing it means sites can't take signed updates until they're updated by hand.
 2. Paste the printed public key into `APP_UPDATE_PUBLIC_KEY` and release that version as below. From then on, unsigned releases are refused.
 
-For each release:
+For each release (run the `php tools/…` commands from inside `UPLOAD/`, so the manifest covers just the site):
 
-1. Set `APP_VERSION` in `lib/core/updates_lib.php`, then commit everything.
+1. Set `APP_VERSION` in `UPLOAD/lib/core/updates_lib.php`, then commit everything.
 2. `php tools/release-manifest.php build v1.2.0 --key ~/.config/euphoria-release.key`
 3. `git add release-manifest.json release-manifest.sig`, commit, tag `v1.2.0` and push the tag, then publish the GitHub release.
 4. Optionally check with `php tools/release-manifest.php verify`.
+
+**Moving to the `UPLOAD/` layout (v1.3.0):** from v1.3.0 the site lives in `UPLOAD/` in the repository, and the updater installs just that folder. Sites on v1.2.x or older can't install it themselves: their updater expects the site at the top of the release and refuses it, without changing anything. Update those sites once by hand (upload the contents of `UPLOAD/` over the site, keeping `config.php` and `uploads/`), and they'll update themselves again after that.
 
 ## Credits
 

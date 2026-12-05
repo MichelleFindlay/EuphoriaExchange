@@ -6,34 +6,34 @@ if (PHP_SAPI !== 'cli') {
     exit("Run from the command line.\n");
 }
 
-require __DIR__ . '/../lib/core/helpers.php';
-require __DIR__ . '/../lib/listings/categories.php';
-require __DIR__ . '/../lib/members/safety_lib.php';
-require __DIR__ . '/../lib/members/mute_lib.php';
-require __DIR__ . '/../lib/community/announcement_lib.php';
-require __DIR__ . '/../lib/community/stats_lib.php';
-require __DIR__ . '/../lib/community/conversation_lib.php';
-require __DIR__ . '/../lib/community/checkin_lib.php';
-require __DIR__ . '/../lib/core/layout.php';
-require __DIR__ . '/../lib/members/moderation_lib.php';
-require __DIR__ . '/../lib/core/markdown_lib.php';
-require __DIR__ . '/../lib/listings/house_rules.php';
-require __DIR__ . '/../lib/core/health_lib.php';
-require __DIR__ . '/../lib/community/meetup_lib.php';
-require __DIR__ . '/../lib/listings/saved_search_lib.php';
-require __DIR__ . '/../lib/listings/size_lib.php';
-require __DIR__ . '/../lib/notify/push_lib.php';
-require __DIR__ . '/../lib/notify/notification_lib.php';
-require __DIR__ . '/../lib/core/image_meta_lib.php';
-require __DIR__ . '/../lib/members/twofa_lib.php';
-require __DIR__ . '/../lib/notify/mail_lib.php';
-require __DIR__ . '/../lib/members/webauthn_lib.php';
-require __DIR__ . '/../lib/core/updates_lib.php';
-require __DIR__ . '/../lib/members/device_lib.php';
-require __DIR__ . '/../lib/community/message_photo_lib.php';
-require __DIR__ . '/../lib/community/chat_lib.php';
-require __DIR__ . '/../lib/members/discord_lib.php';
-require __DIR__ . '/../lib/core/places_lib.php';
+require __DIR__ . '/../UPLOAD/lib/core/helpers.php';
+require __DIR__ . '/../UPLOAD/lib/listings/categories.php';
+require __DIR__ . '/../UPLOAD/lib/members/safety_lib.php';
+require __DIR__ . '/../UPLOAD/lib/members/mute_lib.php';
+require __DIR__ . '/../UPLOAD/lib/community/announcement_lib.php';
+require __DIR__ . '/../UPLOAD/lib/community/stats_lib.php';
+require __DIR__ . '/../UPLOAD/lib/community/conversation_lib.php';
+require __DIR__ . '/../UPLOAD/lib/community/checkin_lib.php';
+require __DIR__ . '/../UPLOAD/lib/core/layout.php';
+require __DIR__ . '/../UPLOAD/lib/members/moderation_lib.php';
+require __DIR__ . '/../UPLOAD/lib/core/markdown_lib.php';
+require __DIR__ . '/../UPLOAD/lib/listings/house_rules.php';
+require __DIR__ . '/../UPLOAD/lib/core/health_lib.php';
+require __DIR__ . '/../UPLOAD/lib/community/meetup_lib.php';
+require __DIR__ . '/../UPLOAD/lib/listings/saved_search_lib.php';
+require __DIR__ . '/../UPLOAD/lib/listings/size_lib.php';
+require __DIR__ . '/../UPLOAD/lib/notify/push_lib.php';
+require __DIR__ . '/../UPLOAD/lib/notify/notification_lib.php';
+require __DIR__ . '/../UPLOAD/lib/core/image_meta_lib.php';
+require __DIR__ . '/../UPLOAD/lib/members/twofa_lib.php';
+require __DIR__ . '/../UPLOAD/lib/notify/mail_lib.php';
+require __DIR__ . '/../UPLOAD/lib/members/webauthn_lib.php';
+require __DIR__ . '/../UPLOAD/lib/core/updates_lib.php';
+require __DIR__ . '/../UPLOAD/lib/members/device_lib.php';
+require __DIR__ . '/../UPLOAD/lib/community/message_photo_lib.php';
+require __DIR__ . '/../UPLOAD/lib/community/chat_lib.php';
+require __DIR__ . '/../UPLOAD/lib/members/discord_lib.php';
+require __DIR__ . '/../UPLOAD/lib/core/places_lib.php';
 
 $checks = 0;
 $assert = static function (bool $condition, string $message) use (&$checks): void {
@@ -349,7 +349,7 @@ $assert(photo_thumb_url($photoName) === 'photo?file=' . $photoName . '&size=smal
 $assert(photo_thumb_url('demo-boots.svg') === 'images/demo/demo-boots.svg' && photo_thumb_url(null) === null,
     'demo pictures and missing photos are unchanged');
 $assert(profile_photo_url(3, 'demo-avatar-alex.svg') === 'images/demo/demo-avatar-alex.svg'
-    && is_file(dirname(__DIR__) . '/images/demo/demo-avatar-alex.svg'), 'demo members use the built-in avatar illustrations');
+    && is_file(dirname(__DIR__) . '/UPLOAD' . '/images/demo/demo-avatar-alex.svg'), 'demo members use the built-in avatar illustrations');
 $assert(profile_photo_url(7, $photoName) === 'profile-photo?id=7&v=abababab&size=small'
     && profile_photo_url(7, 'cdcdcdcd' . substr($photoName, 8), false) === 'profile-photo?id=7&v=cdcdcdcd',
     'profile photo links change when the photo changes, so they can be cached');
@@ -396,18 +396,18 @@ $assert(ini_bytes('8M') === 8388608 && ini_bytes('2G') === 2147483648 && ini_byt
 /* Files older updaters require. A site updates using the updater from the version it
    already has, and v1.0.0 and v1.1.0 refuse any release missing one of these paths. */
 foreach (['admin.php', 'bootstrap.php', 'database/schema.sql', 'lib/updates_lib.php'] as $legacyRequired) {
-    $assert(is_file(dirname(__DIR__) . '/' . $legacyRequired), "older updaters need {$legacyRequired} in every release, so it must not be moved or deleted");
+    $assert(is_file(dirname(__DIR__) . '/UPLOAD' . '/' . $legacyRequired), "older updaters need {$legacyRequired} in every release, so it must not be moved or deleted");
 }
 foreach (['admin.php', 'bootstrap.php', 'database/schema.sql', 'lib/core/updates_lib.php'] as $currentRequired) {
-    $assert(is_file(dirname(__DIR__) . '/' . $currentRequired), "the current updater needs {$currentRequired} in every release");
+    $assert(is_file(dirname(__DIR__) . '/UPLOAD' . '/' . $currentRequired), "the current updater needs {$currentRequired} in every release");
 }
 
 /* Result names in SQL mustn't be table names: the demo renames every table name in a query
    (FROM messages -> FROM demo_messages), aliases included, so code reading the result breaks. */
-preg_match_all('/CREATE TABLE IF NOT EXISTS\s+(\w+)/', (string) file_get_contents(dirname(__DIR__) . '/database/schema.sql'), $schemaTables);
+preg_match_all('/CREATE TABLE IF NOT EXISTS\s+(\w+)/', (string) file_get_contents(dirname(__DIR__) . '/UPLOAD' . '/database/schema.sql'), $schemaTables);
 $tableAlternation = implode('|', $schemaTables[1]);
 $clashes = [];
-foreach (array_merge(glob(dirname(__DIR__) . '/*.php'), glob(dirname(__DIR__) . '/lib/*/*.php'), glob(dirname(__DIR__) . '/tools/*.php')) as $codeFile) {
+foreach (array_merge(glob(dirname(__DIR__) . '/UPLOAD' . '/*.php'), glob(dirname(__DIR__) . '/UPLOAD' . '/lib/*/*.php'), glob(dirname(__DIR__) . '/UPLOAD' . '/tools/*.php')) as $codeFile) {
     foreach (file($codeFile) as $lineNumber => $codeLine) {
         // "AS name" right after a closing bracket or a column, but not "FROM table AS t" / "JOIN table AS t".
         // SQL here is always written with a capital AS, so English like "as listings grow" doesn't count.
@@ -483,11 +483,11 @@ $assert(push_category_for_tag('search-3-9') === 'searches', 'instant saved-searc
 $assert(in_array('saved_search', MEMBER_NOTIFICATION_TYPES, true), 'instant saved-search alerts are a notification type');
 
 /* Help: every help icon's "More help" link goes to a heading on the default Help page. */
-require_once __DIR__ . '/../lib/core/pages_lib.php';
+require_once __DIR__ . '/../UPLOAD/lib/core/pages_lib.php';
 preg_match_all('/^#{2,3}\s+(.+)$/m', default_help_text(), $helpHeadings);
 $helpAnchors = array_map('policy_anchor', $helpHeadings[1]);
 $brokenTips = [];
-foreach (array_merge(glob(dirname(__DIR__) . '/*.php'), glob(dirname(__DIR__) . '/lib/*/*.php')) as $codeFile) {
+foreach (array_merge(glob(dirname(__DIR__) . '/UPLOAD' . '/*.php'), glob(dirname(__DIR__) . '/UPLOAD' . '/lib/*/*.php')) as $codeFile) {
     preg_match_all("/help_tip\((?:'(?:[^'\\\\]|\\\\.)*',\s*){2}'([a-z0-9-]+)'\)/", (string) file_get_contents($codeFile), $tipAnchors);
     foreach ($tipAnchors[1] as $anchor) {
         if (!in_array($anchor, $helpAnchors, true)) {
@@ -497,7 +497,7 @@ foreach (array_merge(glob(dirname(__DIR__) . '/*.php'), glob(dirname(__DIR__) . 
 }
 $assert($brokenTips === [], 'help icons link to headings on the Help page: ' . implode(', ', $brokenTips));
 preg_match_all('~^!\[[^\]]*\]\(([^)]+)\)$~m', default_help_text(), $helpPictures);
-$assert(count($helpPictures[1]) >= 6 && array_filter($helpPictures[1], static fn (string $f): bool => !is_file(dirname(__DIR__) . '/' . $f)) === [],
+$assert(count($helpPictures[1]) >= 6 && array_filter($helpPictures[1], static fn (string $f): bool => !is_file(dirname(__DIR__) . '/UPLOAD' . '/' . $f)) === [],
     'every screenshot on the Help page exists');
 $assert(str_contains((string) policy_picture_html('![A test](images/help/help-size-buttons.svg)'), '<img src="images/help/help-size-buttons.svg" alt="A test"')
     && policy_picture_html('![x](https://example.org/a.png)') === null
@@ -509,7 +509,7 @@ $assert(str_contains(policy_inline('Press *Save search* now'), '<em>Save search<
     'help text supports *italics* without touching other asterisks');
 
 /* Colour contrast (WCAG 1.4.3 and 1.4.11) for every theme: light, dark, and both high-contrast versions. */
-$css = (string) file_get_contents(dirname(__DIR__) . '/css/style.css');
+$css = (string) file_get_contents(dirname(__DIR__) . '/UPLOAD' . '/css/style.css');
 $tokens = static function (string $selector) use ($css): array {
     $start = strpos($css, $selector . ' {');
     if ($start === false) {
@@ -560,22 +560,50 @@ $assert($dupBlue === [], 'text uses --blue-text, not --blue (which is too light 
 
 /* Accessibility options: the panel, the Accessibility page and the server all use the same list. */
 $assert(array_diff(array_keys(A11Y_CHECKBOXES), A11Y_OPTIONS) === [], 'every Accessibility panel option is accepted by the server');
-$assert(str_contains((string) file_get_contents(dirname(__DIR__) . '/js/app.js'), "getAttribute('data-options')"),
+$assert(str_contains((string) file_get_contents(dirname(__DIR__) . '/UPLOAD' . '/js/app.js'), "getAttribute('data-options')"),
     'the panel script reads its options from the page rather than its own list');
 
 /* Demo: every built-in picture the example data names exists (extra listing photos, avatars). */
-preg_match_all("/'(demo-[a-z0-9-]+\\.svg)'/", (string) file_get_contents(dirname(__DIR__) . '/lib/demo/demo_seed.php'), $demoPictures);
-$missingDemo = array_filter(array_unique($demoPictures[1]), static fn (string $f): bool => !is_file(dirname(__DIR__) . '/images/demo/' . $f));
+preg_match_all("/'(demo-[a-z0-9-]+\\.svg)'/", (string) file_get_contents(dirname(__DIR__) . '/UPLOAD' . '/lib/demo/demo_seed.php'), $demoPictures);
+$missingDemo = array_filter(array_unique($demoPictures[1]), static fn (string $f): bool => !is_file(dirname(__DIR__) . '/UPLOAD' . '/images/demo/' . $f));
 $assert(count($demoPictures[1]) >= 10 && $missingDemo === [], 'demo pictures exist: ' . implode(', ', $missingDemo));
 /* Demo: every example listing has at least three photos (its main picture plus two more). */
-$demoSeed = (string) file_get_contents(dirname(__DIR__) . '/lib/demo/demo_seed.php');
+$demoSeed = (string) file_get_contents(dirname(__DIR__) . '/UPLOAD' . '/lib/demo/demo_seed.php');
 preg_match_all("/\\\$L\\['([a-z]+)'\\] = \\\$listing/", $demoSeed, $demoListings);
 $fewPhotos = array_filter($demoListings[1], static function (string $key) use ($demoSeed): bool {
     $name = $key === 'sold' ? 'breton' : $key;
     preg_match("/^\\s*'" . $key . "' => \\[(.*?)\\]\\],?\$/ms", $demoSeed, $m);
     $extra = preg_match_all("/'demo-" . $name . "-\\d\\.svg'/", $m[1] ?? '');
-    return !is_file(dirname(__DIR__) . '/images/demo/demo-' . $name . '.svg') || $extra < 2;
+    return !is_file(dirname(__DIR__) . '/UPLOAD' . '/images/demo/demo-' . $name . '.svg') || $extra < 2;
 });
 $assert(count($demoListings[1]) >= 20 && $fewPhotos === [], 'every demo listing has at least three photos: ' . implode(', ', $fewPhotos));
+
+/* Updates: releases with the site at the top level (up to v1.2) and in an UPLOAD folder (v1.3 on) both install, and only the site's files are taken. */
+if (class_exists(ZipArchive::class)) {
+    $stageLayout = static function (string $prefix): array {
+        $base = sys_get_temp_dir() . '/euphoria-stage-test-' . bin2hex(random_bytes(4));
+        mkdir($base . '/stage', 0700, true);
+        $zip = new ZipArchive();
+        $zip->open($base . '/release.zip', ZipArchive::CREATE);
+        foreach (['admin.php', 'bootstrap.php', 'database/schema.sql', 'lib/core/updates_lib.php', 'config.php'] as $file) {
+            $zip->addFromString('Owner-Repo-abc123/' . $prefix . $file, '<?php // ' . $file);
+        }
+        if ($prefix !== '') {
+            $zip->addFromString('Owner-Repo-abc123/README.md', '# readme');
+            $zip->addFromString('Owner-Repo-abc123/tests/smoke.php', '<?php');
+        }
+        $zip->close();
+        try {
+            $staged = array_keys(app_update_stage_archive($base . '/release.zip', $base . '/stage'));
+        } finally {
+            app_update_remove_tree($base);
+        }
+        sort($staged);
+        return $staged;
+    };
+    $expectedStaged = ['admin.php', 'bootstrap.php', 'database/schema.sql', 'lib/core/updates_lib.php'];
+    $assert($stageLayout('') === $expectedStaged, 'releases with the site at the top level still install (config.php is never replaced)');
+    $assert($stageLayout('UPLOAD/') === $expectedStaged, 'releases with the site in UPLOAD/ install just that folder, without the README or tests');
+}
 
 fwrite(STDOUT, "Passed {$checks} regression checks.\n");

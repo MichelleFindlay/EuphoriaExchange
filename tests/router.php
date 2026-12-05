@@ -6,9 +6,9 @@ declare(strict_types=1);
  * site locally): it maps clean addresses like /listing?id=3 to listing.php, as the
  * .htaccess rewrite rules do on the real server.
  *
- *   EUPHORIA_CONFIG=tests/test-config.php php -S 127.0.0.1:8080 -t . tests/router.php
+ *   EUPHORIA_CONFIG=tests/test-config.php php -S 127.0.0.1:8080 -t UPLOAD tests/router.php
  */
-$root = dirname(__DIR__);
+$root = dirname(__DIR__) . '/UPLOAD';  // the site itself
 $path = rawurldecode((string) parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH));
 
 // Shared code, the schema and raw uploads are closed, as on the real server
