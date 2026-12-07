@@ -4,7 +4,16 @@ require __DIR__ . '/bootstrap.php';
 
 $admin = require_moderator();
 $adminId = (int) $admin['id'];
-$isSiteAdmin = is_admin($admin);
+// Admins can switch to the moderator view to see (and use) exactly what moderators get, with the
+// permissions set in Settings, then switch back. Only the view changes, never their account.
+$realAdmin = is_admin($admin);
+if ($realAdmin && isset($_GET['view']) && in_array($_GET['view'], ['moderator', 'admin'], true)) {
+    $_SESSION['admin_view_as_moderator'] = $_GET['view'] === 'moderator';
+    redirect('admin');
+}
+$moderatorPreview = $realAdmin && !empty($_SESSION['admin_view_as_moderator']);
+$isSiteAdmin = $realAdmin && !$moderatorPreview;
+$permissionsOf = $moderatorPreview ? ['is_admin' => 0, 'is_moderator' => 1] + $admin : $admin;
 
 const ADMIN_TABS = [
     'review'   => 'Review',
@@ -23,7 +32,7 @@ const ADMIN_TABS = [
     'settings' => 'Settings',
 ];
 // Moderators see the tabs their permissions allow (Settings → What moderators can do).
-$can = static fn (string $permission): bool => moderator_can($admin, $permission);
+$can = static fn (string $permission): bool => moderator_can($permissionsOf, $permission);
 $moderatorTabs = array_filter([
     'review'   => $can('review') || $can('approve_members') ? ADMIN_TABS['review'] : null,
     'reports'  => $can('reports') ? ADMIN_TABS['reports'] : null,
@@ -1117,7 +1126,13 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
 ?>
 <div class="admin-page">
 <h1><?= $isSiteAdmin ? 'Admin' : 'Moderation' ?></h1>
-<?php if (!$isSiteAdmin): ?><p class="hint">You can use the parts of moderation an admin has given moderators.</p><?php endif; ?>
+<?php if ($moderatorPreview): ?>
+    <p class="flash flash-info view-switch"><strong>You're seeing the moderator view.</strong> This is exactly what moderators get with the permissions in Settings. <a class="button small" href="admin?view=admin">Back to the admin view</a></p>
+<?php elseif ($realAdmin): ?>
+    <p class="view-switch-link"><a href="admin?view=moderator">See what moderators see</a></p>
+<?php else: ?>
+    <p class="hint">You can use the parts of moderation an admin has given moderators.</p>
+<?php endif; ?>
 
 <div class="stats">
     <div><strong><?= (int) $stats['members'] ?></strong> members</div>

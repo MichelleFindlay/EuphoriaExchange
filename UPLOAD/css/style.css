@@ -2292,3 +2292,8 @@ html.a11y-targets .pbadge-icon { font-size: 22px; }
 
 /* Shown at the top of every page while an admin has paused the site. */
 .site-paused-banner { border-left: 4px solid var(--accent); }
+
+/* Admin: switching between the admin view and the moderator view. */
+.view-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.view-switch .button { margin: 0; }
+.view-switch-link { margin: -4px 0 12px; font-size: .9rem; }

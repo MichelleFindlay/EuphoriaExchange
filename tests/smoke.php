@@ -636,6 +636,16 @@ try {
     }
     $setOption('signup_mode', 'open');
 
+    // Admins can switch to the moderator view (Settings closed there) and back again.
+    $previewCookies = login($base, 'admin', $password);
+    [, , $previewCookies] = http('GET', $base . 'admin?view=moderator', $previewCookies);
+    [$status] = http('GET', $base . 'admin?tab=settings', $previewCookies);
+    [, , $previewCookies] = http('GET', $base . 'admin?view=admin', $previewCookies);
+    [$statusBack] = http('GET', $base . 'admin?tab=settings', $previewCookies);
+    if ($status !== 403 || $statusBack === 403) {
+        $problems[] = "[admin] the moderator view should close Settings, and switching back should open it (HTTP {$status}, then {$statusBack})";
+    }
+
     $hideTarget = (int) $db->query("SELECT MAX(id) FROM messages WHERE listing_id = {$listingId} AND sender_id = {$sellerId} AND recipient_id = {$memberId}")->fetchColumn();
     $adminCookies = login($base, 'admin', $password);
     [, $adminPage, $adminCookies] = http('GET', $base . 'admin?tab=reports', $adminCookies);
