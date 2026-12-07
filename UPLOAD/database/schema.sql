@@ -40,6 +40,10 @@ CREATE TABLE IF NOT EXISTS users (
     session_version INT UNSIGNED NOT NULL DEFAULT 0,
     listings_paused_at DATETIME NULL,
     browse_seen_at DATETIME NULL,
+    away_until    DATE NULL,
+    quick_replies_folded TINYINT(1) NOT NULL DEFAULT 0,
+    read_receipts TINYINT(1) NOT NULL DEFAULT 0,
+    hidden_badges VARCHAR(255) NOT NULL DEFAULT '',
     away_message  VARCHAR(200) NOT NULL DEFAULT '',
     muted_words   VARCHAR(2000) NOT NULL DEFAULT '',
     muted_categories VARCHAR(2000) NOT NULL DEFAULT '',
@@ -151,6 +155,8 @@ CREATE TABLE IF NOT EXISTS listings (
     availability_reminder_at DATETIME NULL,
     view_count     INT UNSIGNED NOT NULL DEFAULT 0,
     sold_to        INT UNSIGNED NULL,
+    removed_at     DATETIME     NULL,
+    removed_from   VARCHAR(20)  NULL,
     KEY listings_browse (status, category, subcategory, created_at),
     KEY listings_recent (status, created_at),
     KEY listings_photo (photo),
@@ -215,6 +221,9 @@ CREATE TABLE IF NOT EXISTS messages (
     bundle_id    INT UNSIGNED NULL,
     created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     read_at      DATETIME     NULL,
+    seen_at      DATETIME     NULL,
+    deleted_at   DATETIME     NULL,
+    reply_to_id  INT UNSIGNED NULL,
     KEY messages_recipient (recipient_id, read_at),
     KEY messages_thread (listing_id, sender_id, recipient_id),
     KEY messages_sent (sender_id, listing_id, recipient_id),
@@ -302,6 +311,7 @@ CREATE TABLE IF NOT EXISTS meetup_proposals (
     proposer_checkin VARCHAR(10) NULL,
     recipient_checkin VARCHAR(10) NULL,
     checkin_sent_at DATETIME NULL,
+    reminder_sent_at DATETIME NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     KEY meetup_proposals_thread (listing_id, proposer_id, recipient_id, status),
@@ -533,10 +543,35 @@ CREATE TABLE IF NOT EXISTS conversation_states (
     other_id   INT UNSIGNED NOT NULL,
     archived   TINYINT(1)   NOT NULL DEFAULT 1,
     updated_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    pinned_at  DATETIME     NULL,
+    muted      TINYINT(1)   NOT NULL DEFAULT 0,
     PRIMARY KEY (user_id, listing_id, other_id),
     CONSTRAINT conversation_states_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
     CONSTRAINT conversation_states_listing_fk FOREIGN KEY (listing_id) REFERENCES listings (id) ON DELETE CASCADE,
     CONSTRAINT conversation_states_other_fk FOREIGN KEY (other_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- "Kit is typing…": when a member last typed in a conversation (kept for seconds, tidied daily).
+CREATE TABLE IF NOT EXISTS typing_states (
+    user_id    INT UNSIGNED NOT NULL,
+    listing_id INT UNSIGNED NOT NULL,
+    other_id   INT UNSIGNED NOT NULL,
+    typed_at   DATETIME     NOT NULL,
+    PRIMARY KEY (user_id, listing_id, other_id),
+    CONSTRAINT typing_states_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT typing_states_listing_fk FOREIGN KEY (listing_id) REFERENCES listings (id) ON DELETE CASCADE,
+    CONSTRAINT typing_states_other_fk FOREIGN KEY (other_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Reactions on messages (a small fixed set: thumbs, heart, check), one per person per message.
+CREATE TABLE IF NOT EXISTS message_reactions (
+    message_id INT UNSIGNED NOT NULL,
+    user_id    INT UNSIGNED NOT NULL,
+    reaction   VARCHAR(10)  NOT NULL,
+    created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (message_id, user_id),
+    CONSTRAINT message_reactions_message_fk FOREIGN KEY (message_id) REFERENCES messages (id) ON DELETE CASCADE,
+    CONSTRAINT message_reactions_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Formal warnings from admins (a step before suspension), shown to the member and to admins.

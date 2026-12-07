@@ -10,6 +10,17 @@ verify_csrf();
 
 $id = (int) ($_POST['id'] ?? 0);
 $action = input($_POST, 'action', 24);
+purge_removed_listings(); // finish removals that can no longer be undone
+
+// "Undo" on the page after removing listings: brings them back as they were.
+if ($action === 'undo_remove') {
+    $ids = is_array($_POST['ids'] ?? null) ? array_slice($_POST['ids'], 0, BULK_LISTING_LIMIT) : [];
+    $restored = undo_listing_removal((int) $user['id'], $ids);
+    flash($restored ? 'success' : 'error', $restored
+        ? ($restored === 1 ? 'Listing restored.' : $restored . ' listings restored.')
+        : 'Too late to undo, sorry. It has been removed for good.');
+    redirect($restored === 1 && count($ids) === 1 ? 'listing?id=' . (int) $ids[0] : 'my-listings');
+}
 
 // Several listings at once, from the tick boxes on My Listings.
 if (str_starts_with($action, 'bulk_')) {
@@ -47,14 +58,15 @@ if (str_starts_with($action, 'bulk_')) {
             flash($n ? 'success' : 'error', $n ? 'Renewed ' . $plural($n, 'listing') . '. They show as still available.' : 'Only live listings and ones waiting for confirmation can be renewed.');
             break;
         case 'bulk_delete':
+            // Undoable for a few minutes (the "Undo" bar on the next page), then cleaned up for good.
             $stmt = db()->prepare("SELECT id FROM listings WHERE id IN ($placeholders) AND user_id = ? AND status <> 'removed'");
             $stmt->execute($owned);
-            $n = 0;
-            foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $listingId) {
-                delete_listing((int) $listingId);
-                $n++;
+            $removedIds = array_values(array_filter(array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN)), 'remove_listing_with_undo'));
+            if ($removedIds) {
+                offer_undo_removal($removedIds);
+            } else {
+                flash('error', 'Those listings could not be found.');
             }
-            flash($n ? 'success' : 'error', $n ? 'Removed ' . $plural($n, 'listing') . '. Existing message history is preserved.' : 'Those listings could not be found.');
             break;
         default:
             break;
@@ -152,8 +164,10 @@ switch ($action) {
             : 'Availability confirmed. Your listing remains visible.');
         redirect($returnTo);
     case 'delete':
-        delete_listing($id);
-        flash('success', 'Listing removed. Existing message history is preserved.');
+        // Undoable for a few minutes (the "Undo" bar on the next page), then cleaned up for good.
+        if (remove_listing_with_undo($id)) {
+            offer_undo_removal([$id]);
+        }
         redirect('my-listings');
     default:
         redirect($returnTo);

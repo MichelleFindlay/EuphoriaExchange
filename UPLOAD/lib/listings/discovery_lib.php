@@ -282,6 +282,10 @@ function announce_listing_sold(array $listing, array $seller, ?int $buyerId, boo
         try {
             send_message($listingId, $sellerId, $partner['id'],
                 'Sorry, “' . $title . '” has gone now. Thanks for asking about it. (Sent automatically when it was marked as sold.)');
+            if (conversation_is_muted($partner['id'], $listingId, $sellerId)) {
+                $told++;
+                continue; // they muted this conversation: the message arrives without a notification
+            }
             create_notification($partner['id'], 'new_message', 'New message', 'You have a new private message. Sign in to read it.',
                 'messages?listing=' . $listingId . '&with=' . $sellerId);
             $told++;
@@ -349,3 +353,6 @@ function browse_new_since(?array $viewer): ?string
     $since = $_SESSION['browse_since'] ?? null;
     return is_string($since) ? $since : null;
 }
+
+/** How far back "Show sold" on profiles goes, in days (a sale's date is when it was marked sold). */
+const SOLD_SHOWN_DAYS = 90;

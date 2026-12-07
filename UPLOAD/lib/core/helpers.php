@@ -997,6 +997,68 @@ function listing_photo_alt(array $photo, int $index, int $count, string $title):
     return $alt !== '' ? $alt : 'Photo ' . ($index + 1) . ' of ' . $count . ': ' . $title;
 }
 
+/** How long "Undo" can bring back a listing its owner removed; it's cleaned up for good after this. */
+const LISTING_UNDO_SECONDS = 600;
+
+/**
+ * Removes a member's listing so it can still be brought back with "Undo": it disappears at
+ * once (status 'removed'), but its photos, favourites and meet-ups are kept until
+ * purge_removed_listings() cleans it up for good, LISTING_UNDO_SECONDS later.
+ */
+function remove_listing_with_undo(int $listingId): bool
+{
+    $stmt = db()->prepare("UPDATE listings SET removed_from = status, status = 'removed', removed_at = UTC_TIMESTAMP()
+                           WHERE id = ? AND status <> 'removed'");
+    $stmt->execute([$listingId]);
+    return $stmt->rowCount() > 0;
+}
+
+/** "Undo": brings back this member's listings removed in the last LISTING_UNDO_SECONDS. Returns how many. */
+function undo_listing_removal(int $userId, array $listingIds): int
+{
+    $ids = array_values(array_filter(array_map('intval', $listingIds), static fn (int $i): bool => $i > 0));
+    if (!$ids) {
+        return 0;
+    }
+    $stmt = db()->prepare('UPDATE listings SET status = removed_from, removed_from = NULL, removed_at = NULL
+        WHERE id IN (' . implode(',', array_fill(0, count($ids), '?')) . ") AND user_id = ? AND status = 'removed'
+          AND removed_from IS NOT NULL AND removed_at > UTC_TIMESTAMP() - INTERVAL " . LISTING_UNDO_SECONDS . ' SECOND');
+    $stmt->execute([...$ids, $userId]);
+    return $stmt->rowCount();
+}
+
+/** Finishes removals that can no longer be undone (photos, favourites, meet-ups). Returns how many. */
+function purge_removed_listings(): int
+{
+    $stmt = db()->query("SELECT id FROM listings WHERE status = 'removed' AND removed_from IS NOT NULL
+        AND removed_at <= UTC_TIMESTAMP() - INTERVAL " . LISTING_UNDO_SECONDS . ' SECOND LIMIT 100');
+    $n = 0;
+    foreach (array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN)) as $listingId) {
+        try {
+            delete_listing($listingId);
+            $n++;
+        } catch (Throwable $ex) {
+            error_log('Euphoria Exchange: could not finish removing listing ' . $listingId . ': ' . $ex->getMessage());
+        }
+    }
+    return $n;
+}
+
+/** Offers "Undo" on the next page for listings just removed (shown once, by render_header()). */
+function offer_undo_removal(array $listingIds): void
+{
+    $_SESSION['undo_removal'] = ['ids' => array_values(array_map('intval', $listingIds)), 'at' => time()];
+}
+
+/** The listing ids to offer "Undo" for on this page, or [] (each offer is shown once, while it can still work). */
+function take_undo_removal(): array
+{
+    $offer = $_SESSION['undo_removal'] ?? null;
+    unset($_SESSION['undo_removal']);
+    return is_array($offer) && time() - (int) ($offer['at'] ?? 0) < LISTING_UNDO_SECONDS && is_array($offer['ids'] ?? null)
+        ? $offer['ids'] : [];
+}
+
 /** Most listings one tick-box action on My Listings changes at once. */
 const BULK_LISTING_LIMIT = 200;
 
@@ -1016,7 +1078,8 @@ function delete_listing(int $listingId): void
     $pdo = db();
     $pdo->beginTransaction();
     try {
-        $pdo->prepare("UPDATE listings SET status = 'removed', reserved = 0, photo = NULL, updated_at = UTC_TIMESTAMP() WHERE id = ?")
+        $pdo->prepare("UPDATE listings SET status = 'removed', reserved = 0, photo = NULL, updated_at = UTC_TIMESTAMP(),
+                removed_from = NULL, removed_at = COALESCE(removed_at, UTC_TIMESTAMP()) WHERE id = ?")
             ->execute([$listingId]);
         $pdo->prepare('DELETE FROM listing_photos WHERE listing_id = ?')->execute([$listingId]);
         $pdo->prepare('DELETE FROM listing_meetups WHERE listing_id = ?')->execute([$listingId]);

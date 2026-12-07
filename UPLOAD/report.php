@@ -35,14 +35,15 @@ $resolveTarget = static function (string $type, int $id, int $reporter): ?array 
             : null;
     }
     if ($type === 'message') {
-        $stmt = db()->prepare('SELECT id, listing_id, sender_id, recipient_id, body FROM messages WHERE id = ?');
+        $stmt = db()->prepare('SELECT id, listing_id, sender_id, recipient_id, body, deleted_at FROM messages WHERE id = ?');
         $stmt->execute([$id]);
         $message = $stmt->fetch();
         if (!$message || (int) $message['sender_id'] === $reporter || (int) $message['recipient_id'] !== $reporter) {
             return null;
         }
         return [
-            'label' => 'Message: ' . mb_strimwidth(message_preview_text((string) $message['body']), 0, 100, '…'),
+            // A deleted message can still be reported (moderators see what it said), but its text isn't shown here.
+            'label' => 'Message: ' . ($message['deleted_at'] !== null ? '(deleted by the sender)' : mb_strimwidth(message_preview_text((string) $message['body']), 0, 100, '…')),
             'message_id' => (int) $message['id'],
             'listing_id' => (int) $message['listing_id'],
             'user_id' => (int) $message['sender_id'],

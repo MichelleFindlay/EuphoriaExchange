@@ -40,12 +40,12 @@ if ($listingId || $withId) {
 
     $after = $integer('after');
     db()->prepare(
-        'UPDATE messages SET read_at = CURRENT_TIMESTAMP
+        'UPDATE messages SET read_at = CURRENT_TIMESTAMP, seen_at = COALESCE(seen_at, CURRENT_TIMESTAMP)
          WHERE listing_id = ? AND sender_id = ? AND recipient_id = ? AND id > ? AND read_at IS NULL'
     )->execute([$listingId, $withId, $me, $after]);
 
     $stmt = db()->prepare(
-        'SELECT id, sender_id, body, risk_flags, listing_refs, bundle_id, created_at FROM messages
+        'SELECT id, sender_id, body, risk_flags, listing_refs, bundle_id, created_at, deleted_at, reply_to_id FROM messages
          WHERE listing_id = ? AND id > ?
            AND ((sender_id = ? AND recipient_id = ?) OR (sender_id = ? AND recipient_id = ?))
          ORDER BY id LIMIT 100'
@@ -54,15 +54,42 @@ if ($listingId || $withId) {
     $rows = $stmt->fetchAll();
     $refs = message_refs_for($rows, $me);
     $photos = message_photos_for(array_column($rows, 'id'));
-    $messages = array_map(static fn (array $message): array => [
-        'id' => (int) $message['id'],
-        'sender_id' => (int) $message['sender_id'],
-        'body' => $message['body'],
-        'warning' => (int) $message['sender_id'] !== $me ? message_risk_warning((string) $message['risk_flags']) : '',
-        'time' => nice_date($message['created_at']),
-        'refs' => $refs[(int) $message['id']] ?? ['bundle' => null, 'listings' => []],
-        'photos' => message_photos_json($photos[(int) $message['id']] ?? []),
-    ], $rows);
+    $replyTargets = reply_targets_for($rows);
+    // A deleted message's text and photos never go to the two members (moderators still see them).
+    $messages = array_map(static function (array $message) use ($me, $refs, $photos, $replyTargets): array {
+        $deleted = !empty($message['deleted_at']);
+        $target = $replyTargets[(int) ($message['reply_to_id'] ?? 0)] ?? null;
+        return [
+            'id' => (int) $message['id'],
+            'sender_id' => (int) $message['sender_id'],
+            'body' => $deleted ? '' : $message['body'],
+            'deleted' => $deleted,
+            'warning' => !$deleted && (int) $message['sender_id'] !== $me ? message_risk_warning((string) $message['risk_flags']) : '',
+            'time' => nice_date($message['created_at']),
+            'refs' => $deleted ? ['bundle' => null, 'listings' => []] : ($refs[(int) $message['id']] ?? ['bundle' => null, 'listings' => []]),
+            'photos' => $deleted ? [] : message_photos_json($photos[(int) $message['id']] ?? []),
+            'reply' => $target && !$deleted ? ['id' => (int) $target['id'], 'mine' => (int) $target['sender_id'] === $me,
+                'text' => !empty($target['deleted_at']) ? 'Message deleted' : mb_strimwidth(message_preview_text((string) $target['body']), 0, 80, '…')] : null,
+            'can_delete' => can_delete_message($message, $me),
+        ];
+    }, $rows);
+
+    // Changes to messages already on the page: reactions, deletions and "Seen" (read receipts are
+    // only shown when both members have them switched on).
+    $recentStmt = db()->prepare(
+        'SELECT id, deleted_at FROM messages WHERE listing_id = ?
+           AND ((sender_id = ? AND recipient_id = ?) OR (sender_id = ? AND recipient_id = ?))
+         ORDER BY id DESC LIMIT 100'
+    );
+    $recentStmt->execute([$listingId, $me, $withId, $withId, $me]);
+    $recent = $recentStmt->fetchAll();
+    $otherStmt = db()->prepare('SELECT read_receipts FROM users WHERE id = ?');
+    $otherStmt->execute([$withId]);
+    $changes = [
+        'reactions' => message_reactions_json(message_reactions_for(array_column($recent, 'id')), $me),
+        'deleted' => array_values(array_map('intval', array_column(array_filter($recent, static fn (array $r): bool => $r['deleted_at'] !== null), 'id'))),
+        'seen_id' => read_receipts_shared($user, ['read_receipts' => (int) $otherStmt->fetchColumn()]) ? newest_seen_message($listingId, $me, $withId) : 0,
+    ];
 
     $threadProposals = thread_meetup_proposals($listingId, $me, $withId);
     $feedbackGiven = feedback_given_for($me, array_column($threadProposals, 'id'));
@@ -89,6 +116,7 @@ if ($listingId || $withId) {
             'reserved' => (bool) $listing['reserved'],
         ],
         'messages' => $messages,
+        'changes' => $changes,
         'proposals' => $proposals,
         'offers_snapshot' => offers_snapshot($listingId, (int) $listing['user_id'] === $me ? $withId : $me),
         'unread_count' => unread_count($me),
@@ -102,7 +130,7 @@ $threads = array_map(static fn (array $thread): array => [
     'other_id' => (int) $thread['other_id'],
     'unread' => (int) $thread['unread'],
     'last_id' => (int) $thread['last_id'],
-    'preview' => ((int) $thread['sender_id'] === $me ? 'You: ' : '') . mb_strimwidth(message_preview_text((string) $thread['body']), 0, 90, '…'),
+    'preview' => inbox_preview($thread, $me),
     'created_at' => nice_date($thread['created_at']),
     'sender_id' => (int) $thread['sender_id'],
     'title' => $thread['title'],
@@ -110,6 +138,8 @@ $threads = array_map(static fn (array $thread): array => [
     'reserved' => (bool) $thread['reserved'],
     'user_id' => (int) $thread['user_id'],
     'display_name' => $thread['display_name'],
+    'pinned' => !empty($thread['pinned_at']),
+    'photo' => (string) photo_thumb_url($thread['photo'] ?? null), // '' when it can't be shown to this member
 ], message_threads_for_user($me, $archivedView));
 
 json_response([

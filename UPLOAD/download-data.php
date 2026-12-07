@@ -33,7 +33,7 @@ $account = [];
 foreach (['username', 'email', 'display_name', 'pronouns', 'area', 'profile_text', 'profile_area_visible', 'show_last_seen',
     'size_clothing', 'size_shoes', 'size_gear',
     'last_seen_at', 'approval', 'approval_note', 'join_note', 'email_verified_at', 'discreet_mode', 'is_admin',
-    'listings_paused_at', 'away_message', 'checklist', 'discord_id', 'discord_username', 'discord_role_ok',
+    'listings_paused_at', 'away_message', 'away_until', 'quick_replies_folded', 'read_receipts', 'hidden_badges', 'checklist', 'discord_id', 'discord_username', 'discord_role_ok',
     'discord_checked_at', 'approved_by_discord', 'created_at'] as $k) {
     if (array_key_exists($k, $user)) {
         $account[$k] = $user[$k];
@@ -79,12 +79,13 @@ if (!empty($user['profile_photo']) && preg_match('/^[a-f0-9]{32}\.(jpg|png|webp|
 
 $messages = $rows(
     "SELECT m.created_at, m.read_at, IF(m.sender_id = ?, 'sent', 'received') AS direction,
-            other.display_name AS other_member, l.title AS about_listing, m.body, m.id AS message_ref
+            other.display_name AS other_member, l.title AS about_listing,
+            IF(m.deleted_at IS NOT NULL AND m.sender_id <> ?, '(message deleted by the sender)', m.body) AS body, m.id AS message_ref
      FROM messages m
      JOIN users other ON other.id = IF(m.sender_id = ?, m.recipient_id, m.sender_id)
      LEFT JOIN listings l ON l.id = m.listing_id
      WHERE m.sender_id = ? OR m.recipient_id = ? ORDER BY m.created_at",
-    [$uid, $uid, $uid, $uid]
+    [$uid, $uid, $uid, $uid, $uid]
 );
 // Photos sent in messages: the member's own are included as files; ones the other member sent
 // are only counted, since they're that member's photos.

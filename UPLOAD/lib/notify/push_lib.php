@@ -141,6 +141,7 @@ function push_user_has_subscriptions(int $userId): bool
 const PUSH_CATEGORIES = [
     'messages'      => 'New messages',
     'checkins'      => '“How did your meet-up go?” check-ins',
+    'reminders'     => 'Reminders a couple of hours before my meet-ups',
     'listings'      => 'Updates about my listings (submitted, approved, availability reminders)',
     'wanted'        => 'Offers and matches for my wanted posts',
     'searches'      => 'New matches for saved searches I asked to hear about straight away',
@@ -156,7 +157,7 @@ const PUSH_CATEGORIES = [
 function push_category_for_tag(string $tag): ?string
 {
     foreach ([
-        'message-' => 'messages', 'checkin-' => 'checkins', 'listing-' => 'listings', 'wanted-' => 'wanted',
+        'message-' => 'messages', 'checkin-' => 'checkins', 'reminder-' => 'reminders', 'listing-' => 'listings', 'wanted-' => 'wanted',
         'weekly-listing-digest' => 'digest', 'announcement-' => 'announcements', 'search-' => 'searches', 'favourite-' => 'favourites',
     ] as $prefix => $category) {
         if (str_starts_with($tag, $prefix)) {

@@ -32,6 +32,7 @@
       var openTip = document.querySelector('.help-tip.is-open, .help-tip:focus-within');
       if (openTip && !openTip.classList.contains('is-dismissed')) return; // ...and an open help note
       if (document.querySelector('dialog.lightbox[open]')) return; // ...and the photo viewer
+      if (document.querySelector('.tb-menu[open]')) return; // ...and a conversation toolbar menu
       var now = Date.now();
       if (now - lastEsc < 1000) {
         quickExit();
@@ -279,6 +280,13 @@
           note.textContent = item.note;
           card.appendChild(note);
         }
+        if (item.status === 'accepted') { // same link as messages.php
+          var calendarLink = document.createElement('a');
+          calendarLink.className = 'button small ghost';
+          calendarLink.href = 'meetup-plan-calendar?id=' + item.id;
+          calendarLink.textContent = 'Add to calendar';
+          card.appendChild(calendarLink);
+        }
         if (item.status === 'pending' || item.status === 'accepted') {
           var userId = Number(panel.dataset.userId);
           var ownCompletion = item.proposer_id === userId ? item.proposer_completed : item.recipient_completed;
@@ -353,7 +361,7 @@
     };
     var renderInbox = function (data) {
       var snapshot = data.threads.map(function (item) {
-        return [item.listing_id, item.other_id, item.last_id, item.unread, item.status, item.reserved ? 1 : 0].join(':');
+        return [item.listing_id, item.other_id, item.last_id, item.unread, item.status, item.reserved ? 1 : 0, item.pinned ? 1 : 0].join(':');
       }).join('|');
       if (messageInbox.dataset.snapshot === snapshot) return;
       while (messageInbox.firstChild) messageInbox.removeChild(messageInbox.firstChild);
@@ -361,19 +369,34 @@
         var row = document.createElement('li');
         var active = item.listing_id === Number(messageInbox.dataset.activeListingId)
           && item.other_id === Number(messageInbox.dataset.activeOtherId);
-        row.className = (item.unread ? 'unread ' : '') + (active ? 'active' : '');
+        row.className = (item.unread ? 'unread ' : '') + (active ? 'active ' : '') + (item.pinned ? 'pinned' : '');
         var link = document.createElement('a');
         link.href = 'messages?listing=' + item.listing_id + '&with=' + item.other_id;
         if (active) link.setAttribute('aria-current', 'page');
         var avatar = document.createElement('span');
-        avatar.className = 'message-avatar';
+        avatar.className = 'message-avatar' + (item.photo ? ' message-thumb' : '');
         avatar.setAttribute('aria-hidden', 'true');
-        avatar.textContent = item.display_name.trim().charAt(0).toLocaleUpperCase();
+        if (item.photo) { // the item it's about, as in messages.php
+          var thumb = document.createElement('img');
+          thumb.src = item.photo;
+          thumb.alt = '';
+          thumb.loading = 'lazy';
+          avatar.appendChild(thumb);
+        } else {
+          avatar.textContent = item.display_name.trim().charAt(0).toLocaleUpperCase();
+        }
         var details = document.createElement('span');
         details.className = 'message-details';
         var who = document.createElement('span');
         who.className = 'who';
-        who.textContent = item.display_name;
+        if (item.pinned) { // same as pin_svg() in lib/core/layout.php
+          var pin = document.createElement('span');
+          pin.className = 'pin-mark';
+          pin.title = 'Pinned';
+          pin.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" focusable="false" width="14" height="14"><path d="M9 3h6l-1 6 4 4H6l4-4-1-6zM12 13v8"/></svg><span class="sr-only">Pinned: </span>';
+          who.appendChild(pin);
+        }
+        who.appendChild(document.createTextNode(item.display_name));
         if (item.unread) {
           var badge = document.createElement('span');
           badge.className = 'badge';
@@ -459,8 +482,217 @@
       });
       return box;
     };
+    // ---- Message tools: reactions, replying, deleting, "Seen" (see message_tools_lib.php) ----
+    // The same fixed set as MESSAGE_REACTIONS in PHP.
+    var REACTIONS = [['thumbs', '👍', 'Thumbs up'], ['heart', '❤️', 'Heart'], ['check', '✅', 'Done']];
+    var threadUrl = messageThread ? 'messages?listing=' + messageThread.dataset.listingId + '&with=' + messageThread.dataset.withId : '';
+    var renderReactionChips = function (box, data) { // data: {key: [count, reacted by me]}
+      if (!box) return;
+      box.textContent = '';
+      REACTIONS.forEach(function (r) {
+        var entry = data && data[r[0]];
+        if (!entry || !entry[0]) return;
+        var chip = document.createElement('span');
+        chip.className = 'reaction-chip' + (entry[1] ? ' is-mine' : '');
+        chip.title = r[2];
+        var face = document.createElement('span');
+        face.setAttribute('aria-hidden', 'true');
+        face.textContent = r[1];
+        chip.appendChild(face);
+        if (entry[0] > 1) chip.appendChild(document.createTextNode(' ' + entry[0]));
+        var name = document.createElement('span');
+        name.className = 'sr-only';
+        name.textContent = r[2] + (entry[1] ? ' (including you)' : '');
+        chip.appendChild(name);
+        box.appendChild(chip);
+      });
+      var row = box.closest('.bubble');
+      if (row) {
+        row.querySelectorAll('.react-option').forEach(function (b) {
+          var entry = data && data[b.value];
+          b.setAttribute('aria-pressed', entry && entry[1] ? 'true' : 'false');
+        });
+      }
+    };
+    var markDeleted = function (row) {
+      if (!row || row.classList.contains('is-deleted')) return;
+      row.classList.add('is-deleted');
+      var mine = row.classList.contains('mine');
+      row.querySelectorAll('.bubble-body, .message-photos, .message-refs, .bubble-quote, .message-warning, .bubble-reactions, .react-menu, [data-reply-to], [data-delete-message]')
+        .forEach(function (el) { el.remove(); });
+      var note = document.createElement('div');
+      note.className = 'bubble-body bubble-deleted';
+      note.textContent = mine ? 'You deleted this message' : 'Message deleted';
+      var anchor = row.querySelector('.message-anchor');
+      row.insertBefore(note, anchor ? anchor.nextSibling : row.firstChild);
+    };
+    var showSeen = function (id) {
+      messageThread.querySelectorAll('[data-seen]').forEach(function (el) { if (Number(el.closest('.bubble').dataset.messageId) !== id) el.remove(); });
+      if (!id) return;
+      var row = messageThread.querySelector('.bubble[data-message-id="' + id + '"]');
+      if (!row || row.querySelector('[data-seen]')) return;
+      var seen = document.createElement('div');
+      seen.className = 'bubble-seen';
+      seen.setAttribute('data-seen', '');
+      seen.textContent = 'Seen';
+      row.appendChild(seen);
+    };
+    var applyChanges = function (changes) {
+      if (!changes) return;
+      (changes.deleted || []).forEach(function (id) { markDeleted(messageThread.querySelector('.bubble[data-message-id="' + id + '"]')); });
+      messageThread.querySelectorAll('[data-reactions-for]').forEach(function (box) {
+        renderReactionChips(box, (changes.reactions || {})[box.getAttribute('data-reactions-for')] || null);
+      });
+      showSeen(Number(changes.seen_id) || 0);
+    };
+    // Tools beside a message that arrived while the page was open (the same icons messages.php draws).
+    var TOOL_ICONS = { // MESSAGE_TOOL_ICONS in message_tools_lib.php
+      reply: 'M9 14 4 9l5-5M4 9h10a6 6 0 0 1 6 6v4',
+      react: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01',
+      'delete': 'M4 7h16M10 11v6M14 11v6M5 7l1 13h12l1-13M9 7V4h6v3',
+      report: 'M5 21V4h11l-1 4h5l-2 6H5'
+    };
+    var toolContent = function (el, icon, name) { // the icon, plus its name for screen readers
+      el.title = name;
+      el.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" focusable="false" width="16" height="16"><path d="' + TOOL_ICONS[icon] + '"/></svg>';
+      var label = document.createElement('span');
+      label.className = 'sr-only';
+      label.textContent = name;
+      el.appendChild(label);
+    };
+    var hiddenFields = function (form, fields) {
+      fields.forEach(function (f) {
+        var input = document.createElement('input');
+        input.type = 'hidden';
+        input.name = f[0];
+        input.value = f[1];
+        form.appendChild(input);
+      });
+    };
+    var buildMessageTools = function (row, message, mine, foot) {
+      var reactions = document.createElement('div');
+      reactions.className = 'bubble-reactions';
+      reactions.setAttribute('data-reactions-for', String(message.id));
+      row.insertBefore(reactions, foot); // reactions sit just under the message, above the name line
+      var tools = document.createElement('div');
+      tools.className = 'bubble-tools';
+      var reply = document.createElement('a');
+      reply.className = 'bubble-tool';
+      reply.href = threadUrl + '&reply=' + message.id + '#reply-box';
+      reply.setAttribute('data-reply-to', String(message.id));
+      reply.setAttribute('data-reply-who', mine ? 'You' : messageThread.dataset.otherName);
+      reply.setAttribute('data-reply-text', message.body ? (message.body.length > 80 ? message.body.slice(0, 79) + '…' : message.body) : '📷 Photo');
+      toolContent(reply, 'reply', 'Reply');
+      tools.appendChild(reply);
+      var menu = document.createElement('details');
+      menu.className = 'react-menu';
+      var summary = document.createElement('summary');
+      summary.className = 'bubble-tool';
+      toolContent(summary, 'react', 'React');
+      menu.appendChild(summary);
+      var form = document.createElement('form');
+      form.method = 'post';
+      form.action = 'message-action';
+      form.className = 'react-options';
+      hiddenFields(form, [['csrf', csrf], ['action', 'react'], ['message_id', String(message.id)], ['return', threadUrl + '#message-' + message.id]]);
+      REACTIONS.forEach(function (r) {
+        var b = document.createElement('button');
+        b.type = 'submit';
+        b.className = 'react-option';
+        b.name = 'reaction';
+        b.value = r[0];
+        b.title = r[2];
+        b.setAttribute('aria-pressed', 'false');
+        b.innerHTML = '<span aria-hidden="true">' + r[1] + '</span><span class="sr-only">' + r[2] + '</span>';
+        form.appendChild(b);
+      });
+      menu.appendChild(form);
+      tools.appendChild(menu);
+      if (message.can_delete) {
+        var del = document.createElement('form');
+        del.method = 'post';
+        del.action = 'message-action';
+        del.className = 'inline';
+        del.setAttribute('data-delete-message', '');
+        hiddenFields(del, [['csrf', csrf], ['action', 'delete'], ['message_id', String(message.id)]]);
+        var delButton = document.createElement('button');
+        delButton.type = 'submit';
+        delButton.className = 'bubble-tool';
+        toolContent(delButton, 'delete', 'Delete this message');
+        del.appendChild(delButton);
+        tools.appendChild(del);
+      }
+      if (!mine) {
+        var report = document.createElement('a');
+        report.className = 'bubble-tool message-report-link';
+        report.href = 'report?type=message&id=' + message.id;
+        toolContent(report, 'report', 'Report this message');
+        tools.appendChild(report);
+      }
+      foot.appendChild(tools);
+    };
+    // Reply: quote a message above the box. Cancel takes it away again.
+    var replyBar = document.getElementById('reply-box');
+    var replyInput = document.getElementById('reply-to-input');
+    document.addEventListener('click', function (ev) {
+      var start = ev.target.closest && ev.target.closest('[data-reply-to]');
+      if (start && replyBar && replyInput) {
+        ev.preventDefault();
+        replyInput.value = start.getAttribute('data-reply-to');
+        document.getElementById('reply-to-who').textContent = start.getAttribute('data-reply-who');
+        document.getElementById('reply-to-snippet').textContent = start.getAttribute('data-reply-text');
+        replyBar.hidden = false;
+        var box = document.querySelector('form.reply textarea[name="body"]');
+        if (box) box.focus();
+        return;
+      }
+      if (ev.target.closest && ev.target.closest('#reply-to-cancel') && replyBar && replyInput) {
+        ev.preventDefault();
+        replyInput.value = '';
+        replyBar.hidden = true;
+      }
+    });
+    // Delete and react without leaving the page.
+    var messageAction = function (form, extra) {
+      var data = new FormData(form);
+      Object.keys(extra || {}).forEach(function (k) { data.set(k, extra[k]); });
+      return fetch('message-action', { method: 'POST', body: data, credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
+        .then(function (r) { return r.json().then(function (json) { if (!r.ok) throw new Error(json.error || 'That didn’t work.'); return json; }); });
+    };
+    document.addEventListener('submit', function (ev) {
+      var form = ev.target;
+      if (!messageThread || !messageThread.contains(form)) return;
+      var row = form.closest('.bubble');
+      if (form.hasAttribute('data-delete-message')) {
+        ev.preventDefault();
+        messageAction(form).then(function () { markDeleted(row); }).catch(function (err) { window.alert(err.message); });
+      } else if (form.classList.contains('react-options')) {
+        ev.preventDefault();
+        var choice = ev.submitter ? ev.submitter.value : '';
+        messageAction(form, { reaction: choice }).then(function (json) {
+          renderReactionChips(row.querySelector('[data-reactions-for]'), json.reactions || {});
+          var menu = form.closest('details');
+          if (menu) menu.open = false;
+        }).catch(function () { /* left as it was */ });
+      }
+    });
+    // Opening a conversation: jump to where the new messages start, or to the newest.
+    if (messageThread) {
+      var divider = document.getElementById('new-messages');
+      if (divider) {
+        messageThread.scrollTop += divider.getBoundingClientRect().top - messageThread.getBoundingClientRect().top - 8;
+      } else if (!window.location.hash) {
+        messageThread.scrollTop = messageThread.scrollHeight;
+      }
+    }
+
     var renderMessages = function (data) {
+      if (messageThread) applyChanges(data.changes);
       if (!data.messages.length) return;
+      // Their message arrived, so they've finished typing.
+      var fromThem = data.messages.some(function (m) { return m.sender_id !== Number(messageThread.dataset.userId); });
+      var indicator = document.getElementById('typing-indicator');
+      if (fromThem && indicator) indicator.hidden = true;
       var nearBottom = messageThread.scrollHeight - messageThread.scrollTop - messageThread.clientHeight < 120;
       var placeholder = messageThread.querySelector('.empty');
       if (placeholder) placeholder.remove();
@@ -475,6 +707,31 @@
         var meta = document.createElement('div');
         meta.className = 'bubble-meta';
         meta.textContent = (mine ? 'You' : messageThread.dataset.otherName) + ' · ' + message.time;
+        var anchor = document.createElement('span');
+        anchor.className = 'message-anchor';
+        anchor.id = 'message-' + message.id;
+        row.appendChild(anchor);
+        if (message.deleted) {
+          row.classList.add('is-deleted');
+          var gone = document.createElement('div');
+          gone.className = 'bubble-body bubble-deleted';
+          gone.textContent = mine ? 'You deleted this message' : 'Message deleted';
+          row.appendChild(gone);
+          row.appendChild(meta);
+          messageThread.appendChild(row);
+          messageThread.dataset.lastId = String(message.id);
+          return;
+        }
+        if (message.reply) {
+          var quote = document.createElement('a');
+          quote.className = 'bubble-quote';
+          quote.href = '#message-' + message.reply.id;
+          var who = document.createElement('strong');
+          who.textContent = (message.reply.mine ? 'You' : messageThread.dataset.otherName) + ':';
+          quote.appendChild(who);
+          quote.appendChild(document.createTextNode(' ' + message.reply.text));
+          row.appendChild(quote);
+        }
         if (message.body !== '') {
           var body = document.createElement('div');
           body.className = 'bubble-body';
@@ -485,7 +742,12 @@
         if (photos) row.appendChild(photos);
         var refs = renderMessageRefs(message.refs);
         if (refs) row.appendChild(refs);
-        row.appendChild(meta);
+        // One line under the message: who sent it and when, then the icons (as messages.php draws it).
+        var foot = document.createElement('div');
+        foot.className = 'bubble-foot';
+        foot.appendChild(meta);
+        row.appendChild(foot);
+        if (messageThread.dataset.blocked !== '1') buildMessageTools(row, message, mine, foot);
         if (message.warning) {
           var warn = document.createElement('p');
           warn.className = 'message-warning';
@@ -550,6 +812,45 @@
       });
     };
     window.setInterval(pollMessages, 30000);
+
+    // "Kit is typing…": while typing here, say so every few seconds (typing.php); while the
+    // conversation is open and on screen, check whether they're typing. When they stop, their
+    // message has probably arrived, so look for it straight away instead of waiting 30 seconds.
+    var typingIndicator = document.getElementById('typing-indicator');
+    var replyBox = document.querySelector('form.reply textarea[name="body"]');
+    if (messageThread && typingIndicator) {
+      var typingPost = function (action) {
+        return fetch('typing', {
+          method: 'POST',
+          headers: { 'Accept': 'application/json' },
+          body: new URLSearchParams({ action: action, csrf: csrf, listing: messageThread.dataset.listingId, with: messageThread.dataset.withId }),
+          cache: 'no-store',
+          credentials: 'same-origin'
+        }).then(function (r) { return r.ok ? r.json() : null; });
+      };
+      var lastTypingSent = 0;
+      if (replyBox) {
+        replyBox.addEventListener('input', function () {
+          var now = Date.now();
+          if (replyBox.value.trim() === '' || now - lastTypingSent < 4000) return;
+          lastTypingSent = now;
+          typingPost('start').catch(function () { /* offline */ });
+        });
+      }
+      var showTyping = function (on) {
+        var was = !typingIndicator.hidden;
+        typingIndicator.hidden = !on;
+        if (was && !on) pollMessages(); // they've stopped: their message is probably there
+      };
+      var checking = false;
+      window.setInterval(function () {
+        if (document.hidden || checking) return;
+        checking = true;
+        typingPost('check').then(function (data) {
+          if (data) showTyping(!!data.typing);
+        }).catch(function () { /* offline: try again shortly */ }).then(function () { checking = false; });
+      }, 4000);
+    }
   }
 
   // ---------- Passkeys (WebAuthn) ----------
@@ -1714,6 +2015,21 @@
     });
   }
 
+  // Things a member can fold away and have remembered on their account (data-preference = the
+  // setting's name in preference.php), such as the quick replies: same on every device.
+  document.querySelectorAll('details[data-preference]').forEach(function (box) {
+    box.addEventListener('toggle', function () {
+      var tokenInput = document.querySelector('input[name="csrf"]');
+      if (!tokenInput || !window.fetch) return;
+      fetch('preference', {
+        method: 'POST',
+        headers: { 'Accept': 'application/json' },
+        body: new URLSearchParams({ csrf: tokenInput.value, name: box.getAttribute('data-preference'), value: box.open ? '0' : '1' }),
+        credentials: 'same-origin'
+      }).catch(function () { /* offline: it just isn't remembered this time */ });
+    });
+  });
+
   // Quick replies: with JavaScript, a tap puts the text in the message box to check (and
   // edit, e.g. the day) before sending. Without it, the button sends the text straight away.
   document.addEventListener('click', function (ev) {
@@ -2380,6 +2696,50 @@
       d.restore = true;
       write(d);
     }
+  });
+})();
+
+/* "Listing removed. Undo": the bar fades after half a minute (Undo still works for a few minutes
+   on the server). It waits while the pointer is over it or it has keyboard focus. */
+(function () {
+  var bar = document.querySelector('[data-undo-bar]');
+  if (!bar) return;
+  var left = 30;
+  var held = false;
+  var hold = function () { held = true; };
+  var release = function () { held = bar.matches(':hover') || bar.contains(document.activeElement); };
+  ['mouseenter', 'focusin'].forEach(function (t) { bar.addEventListener(t, hold); });
+  ['mouseleave', 'focusout'].forEach(function (t) { bar.addEventListener(t, function () { setTimeout(release, 0); }); });
+  var timer = setInterval(function () {
+    if (held || document.hidden) return;
+    left -= 1;
+    if (left <= 0) {
+      clearInterval(timer);
+      bar.hidden = true;
+    }
+  }, 1000);
+})();
+
+/* Conversation toolbar menus ("Sold to…", "More"): <details>, so they open without JavaScript;
+   this closes one on Esc (back to its button), on a click outside, or when the other one opens. */
+(function () {
+  var menus = Array.prototype.slice.call(document.querySelectorAll('.tb-menu'));
+  if (!menus.length) return;
+  menus.forEach(function (menu) {
+    menu.addEventListener('toggle', function () {
+      if (menu.open) menus.forEach(function (other) { if (other !== menu) other.open = false; });
+    });
+  });
+  document.addEventListener('click', function (ev) {
+    menus.forEach(function (menu) { if (menu.open && !menu.contains(ev.target)) menu.open = false; });
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Escape') return;
+    menus.forEach(function (menu) {
+      if (!menu.open) return;
+      menu.open = false;
+      menu.querySelector('summary').focus();
+    });
   });
 })();
 

@@ -105,12 +105,17 @@ render_header('My Listings');
     <input type="hidden" name="return" value="my-listings">
     <?php if ($paused): ?>
         <input type="hidden" name="action" value="unpause">
-        <p><strong>You're taking a break.</strong> Your listings are hidden from everyone else and nobody can start a new conversation about them.
+        <p><strong>You're taking a break.</strong><?php if (($backLabel = away_until_label($user)) !== ''): ?> <?= e($backLabel) ?>: your listings come back by themselves that morning.<?php endif; ?> Your listings are hidden from everyone else and nobody can start a new conversation about them.
             <?php if (($away = away_message($user)) !== ''): ?>Your away message: “<?= e($away) ?>” (<a href="account#away-message-form">change it</a>)<?php else: ?><a href="account#away-message-form">Add an away message</a> for people you're already talking to.<?php endif; ?></p>
         <button type="submit" class="button">Bring my listings back</button>
     <?php else: ?>
         <input type="hidden" name="action" value="pause">
         <p><strong>Need a break?</strong> Hide all your listings at once and stop new conversations. Everything stays as it is for when you're back.</p>
+        <p class="pause-until">
+            <label for="pause-away-until">Back on <span class="hint">optional; they come back by themselves that morning</span></label>
+            <input id="pause-away-until" name="away_until" type="date"
+                   min="<?= e((new DateTimeImmutable(site_today()))->modify('+1 day')->format('Y-m-d')) ?>" max="<?= e((new DateTimeImmutable(site_today()))->modify('+' . AWAY_UNTIL_MAX_DAYS . ' days')->format('Y-m-d')) ?>">
+        </p>
         <button type="submit" class="button ghost">Pause all my listings</button>
     <?php endif; ?>
 </form>
@@ -169,8 +174,7 @@ render_header('My Listings');
             <button type="submit" class="button small ghost" name="action" value="bulk_done">Mark sold</button>
             <button type="submit" class="button small ghost" name="action" value="bulk_renew"
                     title="Confirms they're still available, and brings back any hidden until you confirmed">Renew</button>
-            <button type="submit" class="button small danger" name="action" value="bulk_delete"
-                    data-confirm="Remove the selected listings from the site? Existing conversations and messages will be kept.">Delete</button>
+            <button type="submit" class="button small danger" name="action" value="bulk_delete">Delete</button>
         </div>
     </form>
     <div class="grid my-listings-grid">

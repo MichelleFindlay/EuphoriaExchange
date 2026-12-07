@@ -917,7 +917,7 @@ if ($tab === 'review') {
     $reports = db()->query(
         'SELECT r.*, reporter.username AS reporter_username, reporter.display_name AS reporter_name,
                 target.username AS target_username, target.display_name AS target_name,
-                l.title AS listing_title, m.body AS message_body, b.title AS bundle_title,
+                l.title AS listing_title, m.body AS message_body, m.deleted_at AS message_deleted_at, b.title AS bundle_title,
                 (SELECT COUNT(*) FROM member_warnings w WHERE w.user_id = r.target_user_id) AS target_warnings
          FROM member_reports r
          LEFT JOIN users reporter ON reporter.id = r.reporter_id
@@ -1277,7 +1277,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                 <?php endif; ?>
                 <?php if ($report['listing_title']): ?><p>Listing: <a href="listing?id=<?= (int) $report['listing_id'] ?>"><?= e($report['listing_title']) ?></a></p><?php endif; ?>
                 <?php if ($report['bundle_title']): ?><p>Bundle: <a href="bundle?id=<?= (int) $report['bundle_id'] ?>"><?= e($report['bundle_title']) ?></a></p><?php endif; ?>
-                <?php if ($report['message_body'] !== null): ?><div class="description"><?= nl2br(e(message_preview_text((string) $report['message_body']))) ?></div>
+                <?php if ($report['message_body'] !== null): ?><?php if (!empty($report['message_deleted_at'])): ?><p class="meta"><strong>The sender deleted this message</strong> <?= e(nice_date((string) $report['message_deleted_at'])) ?>. Members no longer see it; this is what it said.</p><?php endif; ?><div class="description"><?= nl2br(e(message_preview_text((string) $report['message_body']))) ?></div>
                     <?= render_message_photos($reportPhotos[(int) $report['message_id']] ?? [], (string) ($report['target_name'] ?? 'the member')) ?><?php endif; ?>
                 <?php if ($report['status'] === 'open'): ?>
                     <form method="post" class="report-review-form">

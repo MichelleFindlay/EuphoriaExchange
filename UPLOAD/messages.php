@@ -14,7 +14,7 @@ if ($listingId && $withId) {
     $stmt->execute([$listingId]);
     $listing = $stmt->fetch();
 
-    $stmt = db()->prepare('SELECT id, email, display_name, pronouns, email_notify_new_message, is_banned, approval, email_verified_at, listings_paused_at, away_message FROM users WHERE id = ?');
+    $stmt = db()->prepare('SELECT id, email, display_name, pronouns, email_notify_new_message, is_banned, approval, email_verified_at, listings_paused_at, away_message, away_until FROM users WHERE id = ?');
     $stmt->execute([$withId]);
     $other = $stmt->fetch();
 
@@ -75,11 +75,13 @@ if ($listingId && $withId) {
             // A buyer can ask about other items from the same seller, or a whole bundle, in this one conversation.
             $listingRefs = $ownerId !== $me ? valid_listing_refs($_POST['also'] ?? null, $ownerId, $listingId) : [];
             $bundleRef = $ownerId !== $me ? valid_message_bundle($_POST['bundle_id'] ?? null, $ownerId, $listingId) : null;
+            // Replying to a particular message in this conversation ("Re: …").
+            $replyTo = reply_target($listingId, $me, $withId, (int) ($_POST['reply_to'] ?? 0));
             $pdo = db();
             $pdo->beginTransaction();
             try {
-                $pdo->prepare('INSERT INTO messages (listing_id, sender_id, recipient_id, body, risk_flags, listing_refs, bundle_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
-                    ->execute([$listingId, $me, $withId, $body, $riskFlags, implode(',', $listingRefs), $bundleRef]);
+                $pdo->prepare('INSERT INTO messages (listing_id, sender_id, recipient_id, body, risk_flags, listing_refs, bundle_id, reply_to_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+                    ->execute([$listingId, $me, $withId, $body, $riskFlags, implode(',', $listingRefs), $bundleRef, $replyTo ? (int) $replyTo['id'] : null]);
                 save_message_photos((int) $pdo->lastInsertId(), array_map(
                     static fn (string $file, int $i): array => ['file' => $file, 'alt' => $photoUploads[$i]['alt'] ?? ''],
                     $photoFiles, array_keys($photoFiles)
@@ -97,13 +99,19 @@ if ($listingId && $withId) {
             foreach ($photoFiles as $file) {
                 photo_thumbnail_path($file, 'small', true); // the small copy shown in the conversation
             }
+            clear_typing($me, $listingId, $withId); // sent: no longer "typing…" for them
             send_message_notification($other, $user, $listing);
             $_SESSION['clear_drafts'][] = $draftKey; // sent, so the browser can forget its copy
             redirect("messages?listing=$listingId&with=$withId#latest");
         }
     }
 
-    db()->prepare('UPDATE messages SET read_at = CURRENT_TIMESTAMP
+    // Where the unread messages start, for the "New messages" line (found before they're marked read).
+    $unreadStmt = db()->prepare('SELECT MIN(id) FROM messages WHERE listing_id = ? AND sender_id = ? AND recipient_id = ? AND read_at IS NULL');
+    $unreadStmt->execute([$listingId, $withId, $me]);
+    $firstUnreadId = (int) $unreadStmt->fetchColumn();
+    // seen_at is set once and never cleared (read receipts), unlike read_at ("Mark as unread").
+    db()->prepare('UPDATE messages SET read_at = CURRENT_TIMESTAMP, seen_at = COALESCE(seen_at, CURRENT_TIMESTAMP)
                    WHERE listing_id = ? AND sender_id = ? AND recipient_id = ? AND read_at IS NULL')
         ->execute([$listingId, $withId, $me]);
 
@@ -118,8 +126,17 @@ if ($listingId && $withId) {
     $hasEarlier = count($thread) > $showCount;
     $thread = array_reverse(array_slice($thread, 0, $showCount));
     $isArchived = $thread && thread_is_archived($me, $listingId, $withId, (string) $thread[count($thread) - 1]['created_at'], (string) $listing['status']);
+    $isPinned = $thread && !$isArchived && thread_is_pinned($me, $listingId, $withId);
     $messageRefs = message_refs_for($thread, $me);
     $messagePhotos = message_photos_for(array_column($thread, 'id'));
+    $reactions = message_reactions_for(array_column($thread, 'id'));
+    $replyTargets = reply_targets_for($thread);
+    $isMuted = $thread && conversation_is_muted($me, $listingId, $withId);
+    $receiptsShared = read_receipts_shared($user, $other);
+    $seenId = $receiptsShared ? newest_seen_message($listingId, $me, $withId) : 0;
+    $threadReturn = "messages?listing={$listingId}&with={$withId}";
+    // "Reply" without JavaScript: ?reply=<message id> opens the box with that message quoted.
+    $replyingTo = reply_target($listingId, $me, $withId, (int) ($_GET['reply'] ?? 0));
     $threadHasBundle = (bool) array_filter(array_column($thread, 'bundle_id'));
     $meetupProposals = thread_meetup_proposals($listingId, $me, $withId);
     $feedbackGiven = feedback_given_for($me, array_column($meetupProposals, 'id'));
@@ -178,33 +195,96 @@ if ($listingId && $withId) {
                 }) ?>
             </span>
         </p>
-        <div class="member-safety-actions">
-            <form method="post" action="conversation-action" class="inline">
-                <?= csrf_field() ?>
-                <input type="hidden" name="listing_id" value="<?= (int) $listingId ?>">
-                <input type="hidden" name="with_id" value="<?= (int) $withId ?>">
+        <?php
+        // One toolbar across the top, like an email app: the conversation, then the item (for the
+        // seller), then a "More" menu. The buttons belong to the forms below it (form="…"), and the
+        // menus are <details>, so everything works without JavaScript.
+        $tbIcon = static fn (string $d): string => '<svg aria-hidden="true" viewBox="0 0 24 24" focusable="false" width="18" height="18"><path d="' . $d . '"/></svg>';
+        $sellerTools = $ownerId === $me && in_array($listing['status'], ['active', 'stale'], true);
+        ?>
+        <div class="thread-toolbar" role="group" aria-label="Conversation actions">
+            <?php if ($isArchived || $thread): // nothing to pin or archive until there's a message ?>
+            <div class="tb-group">
                 <?php if ($isArchived): ?>
-                    <button class="button small ghost" name="action" value="unarchive">Move back to inbox</button>
+                    <button type="submit" class="tb-button" form="conversation-form" name="action" value="unarchive">
+                        <?= $tbIcon('M4 7h16v13H4zM2 3h20v4H2zM12 11v6M9 14l3-3 3 3') ?><span class="tb-label">Move to inbox</span></button>
                 <?php elseif ($thread): ?>
-                    <button class="button small ghost" name="action" value="archive">Archive conversation</button>
+                    <button type="submit" class="tb-button<?= $isPinned ? ' is-on' : '' ?>" form="conversation-form" name="action" value="<?= $isPinned ? 'unpin' : 'pin' ?>"
+                            aria-pressed="<?= $isPinned ? 'true' : 'false' ?>" title="<?= $isPinned ? 'Stop keeping this at the top of your inbox' : 'Keep this at the top of your inbox' ?>">
+                        <?= $tbIcon('M9 3h6l-1 6 4 4H6l4-4-1-6zM12 13v8') ?><span class="tb-label"><?= $isPinned ? 'Unpin' : 'Pin' ?></span></button>
+                    <button type="submit" class="tb-button" form="conversation-form" name="action" value="unread" title="Keep it in your inbox as unread, to come back to later">
+                        <?= $tbIcon('M3 6h18v12H3zM3 6l9 7 9-7') ?><span class="tb-label">Mark unread</span></button>
+                    <button type="submit" class="tb-button<?= $isMuted ? ' is-on' : '' ?>" form="conversation-form" name="action" value="<?= $isMuted ? 'unmute' : 'mute' ?>"
+                            aria-pressed="<?= $isMuted ? 'true' : 'false' ?>" title="<?= $isMuted ? 'Get notifications for this conversation again' : 'No notifications for this conversation; messages still arrive' ?>">
+                        <?= $tbIcon($isMuted ? 'M11 5 6 9H2v6h4l5 4zM23 9l-6 6M17 9l6 6' : 'M11 5 6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14') ?><span class="tb-label"><?= $isMuted ? 'Muted' : 'Mute' ?></span></button>
+                    <button type="submit" class="tb-button" form="conversation-form" name="action" value="archive" title="Hide it from your inbox (a new message brings it back)">
+                        <?= $tbIcon('M4 7h16v13H4zM2 3h20v4H2zM10 12h4') ?><span class="tb-label">Archive</span></button>
                 <?php endif; ?>
-            </form>
-            <a class="button small ghost" href="report?type=member&amp;id=<?= (int) $withId ?>">Report member</a>
-            <form method="post" action="member-action" class="inline">
-                <?= csrf_field() ?>
-                <input type="hidden" name="user_id" value="<?= (int) $withId ?>">
-                <input type="hidden" name="return" value="messages?listing=<?= (int) $listingId ?>&amp;with=<?= (int) $withId ?>">
-                <?php if ($blockingOther): ?>
-                    <button class="button small ghost" name="action" value="unblock">Unblock member</button>
-                <?php else: ?>
-                    <button class="button small danger" name="action" value="block">Block member</button>
-                <?php endif; ?>
-            </form>
+            </div>
+            <?php endif; ?>
+            <?php if ($sellerTools): ?>
+                <div class="tb-group">
+                    <?php if ($listing['status'] === 'stale'): ?>
+                        <button type="submit" class="tb-button" form="item-form" name="action" value="confirm_available">
+                            <?= $tbIcon('M20 6 9 17l-5-5') ?><span class="tb-label">Still available</span></button>
+                    <?php elseif ($listing['reserved']): ?>
+                        <button type="submit" class="tb-button is-on" form="item-form" name="action" value="unreserve" aria-pressed="true" title="It's reserved. Press to make it available again">
+                            <?= $tbIcon('M6 3h12v18l-6-4-6 4z') ?><span class="tb-label">Reserved</span></button>
+                    <?php else: ?>
+                        <button type="submit" class="tb-button" form="item-form" name="action" value="reserve" aria-pressed="false" title="Hold it for someone: it stays listed, marked reserved">
+                            <?= $tbIcon('M6 3h12v18l-6-4-6 4z') ?><span class="tb-label">Reserve</span></button>
+                    <?php endif; ?>
+                    <?php if ($listing['status'] === 'active'): ?>
+                        <details class="tb-menu tb-sold">
+                            <summary class="tb-button tb-primary">
+                                <?= $tbIcon('M20 6 9 17l-5-5') ?><span class="tb-label">Sold to <?= e($other['display_name']) ?></span></summary>
+                            <div class="tb-panel">
+                                <p><strong>Mark “<?= e($listing['title']) ?>” as sold to <?= e($other['display_name']) ?>?</strong></p>
+                                <label class="check"><input type="checkbox" name="tell_others" value="1" form="item-form" checked> Send the others who asked a short “Sorry, it's gone” message</label>
+                                <button type="submit" class="button small" form="item-form" name="action" value="done">Mark as sold</button>
+                            </div>
+                        </details>
+                    <?php endif; ?>
+                </div>
+            <?php endif; ?>
+            <div class="tb-group tb-end">
+                <details class="tb-menu tb-more">
+                    <summary class="tb-button" title="More actions">
+                        <?= $tbIcon('M5 12h.01M12 12h.01M19 12h.01') ?><span class="tb-label">More</span></summary>
+                    <div class="tb-panel tb-list">
+                        <a href="report?type=member&amp;id=<?= (int) $withId ?>"><?= $tbIcon('M5 21V4h11l-1 4 4 0-2 6H5') ?>Report <?= e($other['display_name']) ?></a>
+                        <?php if ($blockingOther): ?>
+                            <button type="submit" form="block-form" name="action" value="unblock"><?= $tbIcon('M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z') ?>Unblock <?= e($other['display_name']) ?></button>
+                        <?php else: ?>
+                            <button type="submit" form="block-form" name="action" value="block" class="tb-danger"><?= $tbIcon('M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM5.6 5.6l12.8 12.8') ?>Block <?= e($other['display_name']) ?></button>
+                        <?php endif; ?>
+                    </div>
+                </details>
+            </div>
         </div>
+        <form method="post" action="conversation-action" id="conversation-form" hidden>
+            <?= csrf_field() ?>
+            <input type="hidden" name="listing_id" value="<?= (int) $listingId ?>">
+            <input type="hidden" name="with_id" value="<?= (int) $withId ?>">
+        </form>
+        <form method="post" action="member-action" id="block-form" hidden>
+            <?= csrf_field() ?>
+            <input type="hidden" name="user_id" value="<?= (int) $withId ?>">
+            <input type="hidden" name="return" value="messages?listing=<?= (int) $listingId ?>&amp;with=<?= (int) $withId ?>">
+        </form>
+        <?php if ($sellerTools): ?>
+            <form method="post" action="listing-action" id="item-form" hidden>
+                <?= csrf_field() ?>
+                <input type="hidden" name="id" value="<?= (int) $listing['id'] ?>">
+                <input type="hidden" name="with" value="<?= (int) $withId ?>">
+                <input type="hidden" name="sold_to" value="<?= (int) $withId ?>">
+            </form>
+        <?php endif; ?>
     </div>
     <p class="flash flash-info thread-item-status" id="thread-item-status" role="status" <?= $itemStatusNotice === '' ? 'hidden' : '' ?>><?= e($itemStatusNotice) ?></p>
-    <?php if (listings_paused($other)): $otherAway = away_message($other); ?>
-        <p class="flash flash-info away-notice"><?= e($other['display_name']) ?> is taking a break, so they may be slow to reply.<?php if ($otherAway !== ''): ?>
+    <?php if (listings_paused($other)): $otherAway = away_message($other); $otherBack = away_until_label($other); ?>
+        <p class="flash flash-info away-notice"><?= e($other['display_name']) ?> is taking a break, so they may be slow to reply.<?php if ($otherBack !== ''): ?>
+            <strong class="away-until"><?= e($otherBack) ?>.</strong><?php endif; ?><?php if ($otherAway !== ''): ?>
             <span class="away-message">Their away message: “<?= e($otherAway) ?>”</span><?php endif; ?></p>
     <?php endif; ?>
     <?php if ($isArchived): ?>
@@ -243,23 +323,6 @@ if ($listingId && $withId) {
             </form>
         </section>
     <?php endforeach; ?>
-    <?php if ($ownerId === $me && in_array($listing['status'], ['active', 'stale'], true)): ?>
-        <form method="post" action="listing-action" class="owner-actions thread-listing-actions">
-            <?= csrf_field() ?>
-            <input type="hidden" name="id" value="<?= (int) $listing['id'] ?>">
-            <input type="hidden" name="with" value="<?= (int) $withId ?>">
-            <?php if ($listing['status'] === 'stale'): ?>
-                <button class="button" name="action" value="confirm_available">Confirm still available</button>
-            <?php elseif ($listing['reserved']): ?>
-                <button class="button ghost" name="action" value="unreserve">Mark as available</button>
-            <?php else: ?>
-                <button class="button ghost" name="action" value="reserve">Mark as reserved</button>
-            <?php endif; ?>
-            <input type="hidden" name="sold_to" value="<?= (int) $withId ?>">
-            <button class="button" name="action" value="done">Mark as sold to <?= e($other['display_name']) ?></button>
-            <label class="check thread-tell-others"><input type="checkbox" name="tell_others" value="1" checked> If I mark it sold, send the others who asked a short “Sorry, it's gone” message</label>
-        </form>
-    <?php endif; ?>
 
     <p class="hint message-poll-status" id="message-poll-status" role="status" hidden></p>
     <?php if ($hasEarlier): ?>
@@ -268,23 +331,63 @@ if ($listingId && $withId) {
     <ol class="thread" id="message-thread" aria-live="polite" aria-relevant="additions"
         data-listing-id="<?= (int) $listingId ?>" data-with-id="<?= (int) $withId ?>"
         data-csrf="<?= e(csrf_token()) ?>" data-last-id="<?= $thread ? (int) $thread[count($thread) - 1]['id'] : 0 ?>"
-        data-user-id="<?= $me ?>" data-other-name="<?= e($other['display_name']) ?>">
-        <?php foreach ($thread as $i => $m): $mine = (int) $m['sender_id'] === $me; ?>
-            <li class="bubble <?= $mine ? 'mine' : 'theirs' ?>" data-message-id="<?= (int) $m['id'] ?>" <?= $i === count($thread) - 1 ? 'id="latest"' : '' ?>>
-                <?php if ($m['body'] !== ''): ?><div class="bubble-body"><?= e($m['body']) ?></div><?php endif; ?>
-                <?= render_message_photos($messagePhotos[(int) $m['id']] ?? [], $mine ? 'you' : (string) $other['display_name']) ?>
-                <?= render_message_refs($messageRefs[(int) $m['id']] ?? null) ?>
+        data-user-id="<?= $me ?>" data-other-name="<?= e($other['display_name']) ?>" data-blocked="<?= $blocked ? '1' : '0' ?>">
+        <?php foreach ($thread as $i => $m):
+            $mine = (int) $m['sender_id'] === $me;
+            $mid = (int) $m['id'];
+            $deleted = !empty($m['deleted_at']);
+            $target = $replyTargets[(int) ($m['reply_to_id'] ?? 0)] ?? null; ?>
+            <?php if ($mid === $firstUnreadId): ?>
+                <li class="unread-divider" id="new-messages"><span>New messages</span></li>
+            <?php endif; ?>
+            <li class="bubble <?= $mine ? 'mine' : 'theirs' ?><?= $deleted ? ' is-deleted' : '' ?>" data-message-id="<?= $mid ?>" <?= $i === count($thread) - 1 ? 'id="latest"' : '' ?>>
+                <span class="message-anchor" id="message-<?= $mid ?>"></span>
+                <?php if ($deleted): // the text is kept for moderators if the conversation is reported ?>
+                    <div class="bubble-body bubble-deleted"><?= $mine ? 'You deleted this message' : 'Message deleted' ?></div>
+                <?php else: ?>
+                    <?= $target ? render_reply_quote(reply_quote($target, $me, (string) $other['display_name'])) : '' ?>
+                    <?php if ($m['body'] !== ''): ?><div class="bubble-body"><?= e($m['body']) ?></div><?php endif; ?>
+                    <?= render_message_photos($messagePhotos[$mid] ?? [], $mine ? 'you' : (string) $other['display_name']) ?>
+                    <?= render_message_refs($messageRefs[$mid] ?? null) ?>
+                <?php endif; ?>
+                <?php if (!$deleted): ?>
+                    <?= render_message_reactions($mid, $reactions[$mid] ?? [], $me) ?>
+                <?php endif; ?>
+                <?php // One line under the message: who sent it and when, then the icons (names for screen readers). ?>
+                <div class="bubble-foot">
                 <div class="bubble-meta"><?= $mine ? 'You' : e($other['display_name']) ?> · <?= e(nice_date($m['created_at'])) ?></div>
-                <?php if (!$mine && ($warning = message_risk_warning((string) ($m['risk_flags'] ?? ''))) !== ''): ?>
+                <div class="bubble-tools">
+                    <?php if (!$deleted && !$blocked): ?>
+                        <a class="bubble-tool" href="<?= e($threadReturn) ?>&amp;reply=<?= $mid ?>#reply-box" data-reply-to="<?= $mid ?>" title="Reply"
+                           data-reply-who="<?= $mine ? 'You' : e($other['display_name']) ?>" data-reply-text="<?= e(mb_strimwidth(message_preview_text((string) $m['body']), 0, 80, '…')) ?>"><?= message_tool_icon('reply') ?><span class="sr-only">Reply</span></a>
+                        <?= render_react_menu($mid, $reactions[$mid] ?? [], $me, $threadReturn . '#message-' . $mid) ?>
+                    <?php endif; ?>
+                    <?php if (can_delete_message($m, $me)): ?>
+                        <form method="post" action="message-action" class="inline" data-delete-message>
+                            <?= csrf_field() ?>
+                            <input type="hidden" name="action" value="delete">
+                            <input type="hidden" name="message_id" value="<?= $mid ?>">
+                            <button type="submit" class="bubble-tool" title="Delete (for <?= MESSAGE_DELETE_MINUTES ?> minutes after sending)"><?= message_tool_icon('delete') ?><span class="sr-only">Delete this message</span></button>
+                        </form>
+                    <?php endif; ?>
+                    <?php if (!$mine): ?><a class="bubble-tool message-report-link" href="report?type=message&amp;id=<?= $mid ?>" title="Report"><?= message_tool_icon('report') ?><span class="sr-only">Report this message</span></a><?php endif; ?>
+                </div>
+                </div>
+                <?php if (!$deleted && !$mine && ($warning = message_risk_warning((string) ($m['risk_flags'] ?? ''))) !== ''): ?>
                     <p class="message-warning" role="note"><span aria-hidden="true">&#9888;</span> <?= e($warning) ?></p>
                 <?php endif; ?>
-                <?php if (!$mine): ?><a class="message-report-link" href="report?type=message&amp;id=<?= (int) $m['id'] ?>">Report message</a><?php endif; ?>
+                <?php if ($mine && $mid === $seenId): ?><div class="bubble-seen" data-seen>Seen</div><?php endif; ?>
             </li>
         <?php endforeach; ?>
         <?php if (!$thread): ?>
             <li class="empty">No messages yet. Say hello!</li>
         <?php endif; ?>
     </ol>
+    <?php // Shown by app.js while the other person is typing (only if they share it; see typing.php). ?>
+    <p class="typing-indicator" id="typing-indicator" aria-live="polite" hidden>
+        <span class="typing-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+        <?= e($other['display_name']) ?> is typing…
+    </p>
 
     <?php if ($blocked): ?>
         <p class="flash flash-info">Messaging is unavailable because one of you has blocked the other.</p>
@@ -292,6 +395,13 @@ if ($listingId && $withId) {
         <form class="reply" method="post" enctype="multipart/form-data" data-draft="<?= e($draftKey) ?>" <?= is_post() ? '' : 'data-draft-restore' ?>>
             <?= csrf_field() ?>
             <?php if ($error): ?><p class="field-error"><?= e($error) ?></p><?php endif; ?>
+            <?php // "Replying to …": filled from ?reply= without JavaScript, or by app.js when Reply is pressed. ?>
+            <div class="reply-to-bar" id="reply-box" <?= $replyingTo ? '' : 'hidden' ?>>
+                <input type="hidden" name="reply_to" id="reply-to-input" value="<?= $replyingTo ? (int) $replyingTo['id'] : '' ?>">
+                <?php $replyQuote = $replyingTo ? reply_quote($replyingTo, $me, (string) $other['display_name']) : null; ?>
+                <span class="reply-to-text">Replying to <strong id="reply-to-who"><?= e($replyQuote['who'] ?? '') ?></strong>: <span id="reply-to-snippet"><?= e($replyQuote['text'] ?? '') ?></span></span>
+                <a class="bubble-tool" id="reply-to-cancel" href="<?= e($threadReturn) ?>#reply-box">Cancel<span class="sr-only"> reply</span></a>
+            </div>
             <?= render_quick_replies($ownerId === $me) ?>
             <label for="body" class="sr-only">Reply</label>
             <textarea id="body" name="body" rows="3" maxlength="2000" placeholder="Write a message…"><?= e($body) ?></textarea>
@@ -353,6 +463,7 @@ if ($listingId && $withId) {
                             <button class="button small ghost" name="action" value="cancel">Cancel plan</button>
                         </form>
                     <?php elseif ($proposal['status'] === 'accepted'): ?>
+                        <a class="button small ghost" href="meetup-plan-calendar?id=<?= (int) $proposal['id'] ?>">Add to calendar</a>
                         <?php $myCompletionColumn = (int) $proposal['proposer_id'] === $me ? 'proposer_completed_at' : 'recipient_completed_at'; ?>
                         <?php if (!$blocked && $proposal[$myCompletionColumn] === null): ?>
                             <form method="post" action="meetup-proposal" class="inline">
@@ -532,6 +643,15 @@ if ($listingId && $withId) {
 
 /* ---------- Inbox (or the archive) ---------- */
 $showArchived = ($_GET['view'] ?? '') === 'archived';
+// Searching your messages is sent as a POST, so what people search for (sizes, places) never ends
+// up in the address bar, browser history or the server's access logs.
+$searchQuery = '';
+$searchResults = null;
+if (is_post() && isset($_POST['search'])) {
+    verify_csrf();
+    $searchQuery = input($_POST, 'search', MESSAGE_SEARCH_MAX);
+    $searchResults = search_member_messages($me, $searchQuery);
+}
 $threads = message_threads_for_user($me, $showArchived);
 $threadSnapshot = message_threads_snapshot($threads);
 $archivedCount = $showArchived ? count($threads) : archived_thread_count($me);
@@ -542,6 +662,43 @@ render_header($showArchived ? 'Archived messages' : 'Messages');
     <a href="messages" <?= $showArchived ? '' : 'aria-current="page"' ?>>Inbox</a>
     <a href="messages?view=archived" <?= $showArchived ? 'aria-current="page"' : '' ?>>Archived <span class="count"><?= $archivedCount ?></span></a>
 </nav>
+<form method="post" action="messages" class="message-search" role="search">
+    <?= csrf_field() ?>
+    <label class="sr-only" for="message-search">Search your messages</label>
+    <input id="message-search" name="search" type="search" maxlength="<?= MESSAGE_SEARCH_MAX ?>" value="<?= e($searchQuery) ?>"
+           placeholder="Search your messages, e.g. size 12 or library" autocomplete="off" enterkeyhint="search">
+    <button type="submit" class="button small">Search</button>
+</form>
+<?php if ($searchResults !== null): ?>
+    <section class="message-search-results" aria-labelledby="message-search-heading">
+        <h2 id="message-search-heading">
+            <?php if (mb_strlen(trim($searchQuery)) < MESSAGE_SEARCH_MIN): ?>
+                Type at least <?= MESSAGE_SEARCH_MIN ?> characters to search
+            <?php elseif (!$searchResults): ?>
+                No messages mention “<?= e($searchQuery) ?>”
+            <?php else: ?>
+                <?= count($searchResults) ?> conversation<?= count($searchResults) === 1 ? '' : 's' ?> mention “<?= e($searchQuery) ?>”
+            <?php endif; ?>
+        </h2>
+        <?php if ($searchResults): ?>
+            <ul class="search-result-list">
+                <?php foreach ($searchResults as $r): ?>
+                    <li>
+                        <a href="messages?listing=<?= (int) $r['listing_id'] ?>&amp;with=<?= (int) $r['other_id'] ?>">
+                            <span class="who"><?= e($r['display_name']) ?> <span class="meta">· <?= e($r['title']) ?></span></span>
+                            <span class="preview"><?= (int) $r['sender_id'] === $me ? 'You: ' : '' ?><?= message_search_snippet((string) $r['body'], trim($searchQuery)) ?></span>
+                            <span class="meta"><?= e(nice_date($r['created_at'])) ?><?= (int) $r['matches'] > 1 ? ' · ' . (int) $r['matches'] . ' matching messages' : '' ?></span>
+                        </a>
+                    </li>
+                <?php endforeach; ?>
+            </ul>
+            <?php if (count($searchResults) === MESSAGE_SEARCH_LIMIT): ?><p class="hint">Showing the <?= MESSAGE_SEARCH_LIMIT ?> most recent conversations that match.</p><?php endif; ?>
+        <?php endif; ?>
+        <p><a href="messages">&larr; Back to your inbox</a></p>
+    </section>
+    <?php render_footer();
+    exit; ?>
+<?php endif; ?>
 <?php if ($showArchived): ?>
     <p class="hint">Archived conversations are hidden from your inbox but nothing is deleted, and the other member isn't told. A new message from either of you brings a conversation back.<?php if (auto_archive_days()): ?> Conversations about sold or removed items are archived automatically after <?= auto_archive_days() ?> days without new messages.<?php endif; ?></p>
 <?php endif; ?>
@@ -574,7 +731,7 @@ function message_threads_snapshot(array $threads): string
     return implode('|', array_map(
         static fn (array $thread): string => implode(':', [
             (int) $thread['listing_id'], (int) $thread['other_id'], (int) $thread['last_id'],
-            (int) $thread['unread'], $thread['status'], (int) $thread['reserved'],
+            (int) $thread['unread'], $thread['status'], (int) $thread['reserved'], empty($thread['pinned_at']) ? 0 : 1,
         ]),
         $threads
     ));
@@ -594,11 +751,15 @@ function render_message_inbox(
         data-snapshot="<?= e($snapshot) ?>" <?= !$threads ? 'hidden' : '' ?>>
         <?php foreach ($threads as $t):
             $active = (int) $t['listing_id'] === $activeListing && (int) $t['other_id'] === $activeOther; ?>
-            <li class="<?= $t['unread'] ? 'unread ' : '' ?><?= $active ? 'active' : '' ?>">
+            <li class="<?= $t['unread'] ? 'unread ' : '' ?><?= $active ? 'active ' : '' ?><?= !empty($t['pinned_at']) ? 'pinned' : '' ?>">
                 <a href="messages?listing=<?= (int) $t['listing_id'] ?>&amp;with=<?= (int) $t['other_id'] ?>"<?= $active ? ' aria-current="page"' : '' ?>>
-                    <span class="message-avatar" aria-hidden="true"><?= e(mb_strtoupper(mb_substr($t['display_name'], 0, 1))) ?></span>
+                    <?php if (($thumb = (string) photo_thumb_url($t['photo'] ?? null)) !== ''): // the item it's about, at a glance ?>
+                        <span class="message-avatar message-thumb" aria-hidden="true"><img src="<?= e($thumb) ?>" alt="" loading="lazy"></span>
+                    <?php else: ?>
+                        <span class="message-avatar" aria-hidden="true"><?= e(mb_strtoupper(mb_substr($t['display_name'], 0, 1))) ?></span>
+                    <?php endif; ?>
                     <span class="message-details">
-                        <span class="who"><?= e($t['display_name']) ?>
+                        <span class="who"><?php if (!empty($t['pinned_at'])): ?><span class="pin-mark" title="Pinned"><?= pin_svg() ?><span class="sr-only">Pinned: </span></span><?php endif; ?><?= e($t['display_name']) ?>
                             <?php if ($t['unread']): ?><span class="badge"><?= (int) $t['unread'] ?></span><?php endif; ?>
                         </span>
                         <span class="about"><?= e($t['title']) ?><?= match ($t['status']) {
@@ -608,7 +769,7 @@ function render_message_inbox(
                             'pending', 'rejected' => ' (unavailable)',
                             default => $t['reserved'] ? ' (reserved)' : '',
                         } ?></span>
-                        <span class="preview"><?= (int) $t['sender_id'] === $me ? 'You: ' : '' ?><?= e(mb_strimwidth(message_preview_text((string) $t['body']), 0, 90, '…')) ?></span>
+                        <span class="preview"><?= e(inbox_preview($t, $me)) ?></span>
                     </span>
                     <span class="when"><?= e(nice_date($t['created_at'])) ?></span>
                 </a>

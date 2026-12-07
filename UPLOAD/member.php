@@ -28,7 +28,8 @@ $listingVisibilitySql = $listingVisibilityParts ? '(' . implode(' OR ', $listing
 $stmt = db()->prepare(
     "SELECT u.id, u.username, u.display_name, u.pronouns, u.area, u.profile_area_visible,
             u.profile_text, u.profile_photo, u.show_last_seen, u.last_seen_at, u.created_at,
-            u.approval, u.email_verified_at, u.is_banned, u.listings_paused_at,
+            u.approval, u.email_verified_at, u.is_banned, u.listings_paused_at, u.away_until,
+            u.is_admin, u.is_moderator, u.discord_role_ok, u.hidden_badges,
             (SELECT COUNT(*) FROM member_follows f JOIN users follower ON follower.id = f.follower_id
              WHERE f.followed_id = u.id AND follower.approval = 'approved' AND follower.is_banned = 0{$verifiedFollower}) AS follower_count,
             (SELECT COUNT(*) FROM member_follows f JOIN users followed ON followed.id = f.followed_id
@@ -80,7 +81,19 @@ if ($tab === 'listings' && !$hideListings) {
     );
     $stmt->execute([$memberId, ...$listingVisibilityParams]);
     $listings = $stmt->fetchAll();
-    favourite_counts(array_column($listings, 'id')); // one query for every card's heart
+    // "Show sold": what they've sold recently, under their live listings. Off by default.
+    $soldWhere = "l.user_id = ? AND l.status = 'done' AND l.updated_at > UTC_TIMESTAMP() - INTERVAL " . SOLD_SHOWN_DAYS . " DAY AND {$listingVisibilitySql}";
+    $soldCountStmt = db()->prepare("SELECT COUNT(*) FROM listings l WHERE {$soldWhere}");
+    $soldCountStmt->execute([$memberId, ...$listingVisibilityParams]);
+    $soldCount = (int) $soldCountStmt->fetchColumn();
+    $showSold = ($_GET['sold'] ?? '') === '1' && $soldCount > 0;
+    $soldListings = [];
+    if ($showSold) {
+        $stmt = db()->prepare("SELECT * FROM listings l WHERE {$soldWhere} ORDER BY updated_at DESC, id DESC LIMIT 100");
+        $stmt->execute([$memberId, ...$listingVisibilityParams]);
+        $soldListings = $stmt->fetchAll();
+    }
+    favourite_counts(array_column([...$listings, ...$soldListings], 'id')); // one query for every card's heart
     $bundles = member_bundles($memberId, $viewer);
 } elseif ($tab !== 'listings') {
     $relation = $tab === 'followers' ? 'f.followed_id' : 'f.follower_id';
@@ -113,14 +126,22 @@ render_header($member['display_name']);
     </div>
     <div class="member-profile-details">
         <p class="my-profile-kicker">Member profile</p>
-        <h1><?= e($member['display_name']) ?><?php if ($member['pronouns'] !== ''): ?> <span class="pronouns">(<?= e($member['pronouns']) ?>)</span><?php endif; ?></h1>
-        <?php if ($badge = good_swaps_badge($memberId)): ?><p class="trust-line"><?= $badge ?></p><?php endif; ?>
+        <div class="profile-name-row">
+            <h1><?= e($member['display_name']) ?><?php if ($member['pronouns'] !== ''): ?> <span class="pronouns">(<?= e($member['pronouns']) ?>)</span><?php endif; ?></h1>
+            <?= render_profile_badges(visible_badges($member)) ?>
+        </div>
+        <?php // Good swaps under 5 aren't a badge yet, but still count for something. ?>
+        <?php if (good_swap_count($memberId) < 5 && ($badge = good_swaps_badge($memberId))): ?><p class="trust-line"><?= $badge ?></p><?php endif; ?>
         <p class="meta">@<?= e($member['username']) ?> · Member since <?= e(date('M Y', strtotime($member['created_at'] . ' UTC'))) ?></p>
         <?php if ($member['profile_area_visible'] && $member['area'] !== ''): ?>
             <p class="member-profile-location"><?= e($member['area']) ?></p>
         <?php endif; ?>
         <?php if ($member['show_last_seen'] && $member['last_seen_at']): ?>
             <p class="meta">Last seen <?= e(nice_date($member['last_seen_at'])) ?></p>
+        <?php endif; ?>
+        <?php // Only for members who let people see when they're around (the same "last seen" choice). ?>
+        <?php if ($member['show_last_seen'] && ($replyTime = reply_time_label($memberId)) !== ''): ?>
+            <p class="meta reply-time"><?= e($replyTime) ?></p>
         <?php endif; ?>
     </div>
     <div class="member-profile-actions">
@@ -170,7 +191,8 @@ render_header($member['display_name']);
     <?php if ($memberPaused): ?>
         <p class="flash flash-info"><?= $isOwnProfile
             ? 'Your listings are paused, so other members can\'t see them. <a href="my-listings#pause">Bring them back</a> when you\'re ready.'
-            : e($member['display_name']) . ' is taking a break, so their listings are hidden for now.' ?></p>
+            : e($member['display_name']) . ' is taking a break, so their listings are hidden for now.'
+                . (($backLabel = away_until_label($member)) !== '' ? ' <strong>' . e($backLabel) . '.</strong>' : '') ?></p>
     <?php endif; ?>
     <?php if ($bundles): ?>
         <section class="bundle-strip" aria-labelledby="bundles-title">
@@ -192,6 +214,25 @@ render_header($member['display_name']);
             <?php endforeach; ?>
         </div>
         <?php if (count($listings) === 100): ?><p class="hint">Showing the 100 most recent listings.</p><?php endif; ?>
+    <?php endif; ?>
+    <?php if (!$hideListings && ($soldCount ?? 0) > 0): ?>
+        <p class="sold-toggle">
+            <?php if ($showSold): ?>
+                <a href="member?id=<?= $memberId ?>">Hide sold items</a>
+            <?php else: ?>
+                <a href="member?id=<?= $memberId ?>&amp;sold=1#sold-heading">Show sold items (<?= $soldCount ?> in the last <?= SOLD_SHOWN_DAYS ?> days)</a>
+            <?php endif; ?>
+        </p>
+        <?php if ($showSold): ?>
+            <section class="sold-listings" aria-labelledby="sold-heading">
+                <h2 id="sold-heading">Sold recently</h2>
+                <div class="grid">
+                    <?php foreach ($soldListings as $listing): ?>
+                        <?= listing_card($listing) ?>
+                    <?php endforeach; ?>
+                </div>
+            </section>
+        <?php endif; ?>
     <?php endif; ?>
 <?php else: ?>
     <?php if (!$socialMembers): ?>

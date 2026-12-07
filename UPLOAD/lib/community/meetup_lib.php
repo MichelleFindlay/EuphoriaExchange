@@ -140,6 +140,45 @@ function meetup_proposal_when(string $utcDate): string
         ->format('D j M Y, H:i');
 }
 
+/**
+ * A calendar file (.ics) with one event, for "Add to calendar". Times are written in UTC;
+ * all-day events use dates. Text is escaped and long lines folded as the format requires.
+ */
+function ics_calendar(string $uid, string $summary, string $location, string $description,
+                      DateTimeImmutable $start, DateTimeImmutable $end, bool $allDay = false, string $product = 'Swap Events'): string
+{
+    $escape = static function (string $text): string {
+        $text = str_replace(["\r\n", "\r"], "\n", $text);
+        return str_replace(['\\', ';', ',', "\n"], ['\\\\', '\;', '\,', '\\n'], $text);
+    };
+    $fold = static function (string $line): string {
+        $result = '';
+        $continuation = false;
+        while (strlen($line) > ($continuation ? 74 : 75)) {
+            $chunk = mb_strcut($line, 0, $continuation ? 74 : 75, 'UTF-8');
+            $result .= ($continuation ? "\r\n " : '') . $chunk;
+            $line = substr($line, strlen($chunk));
+            $continuation = true;
+        }
+        return $result . ($continuation ? "\r\n " : '') . $line . "\r\n";
+    };
+    $utc = static fn (DateTimeImmutable $value): string => $value->setTimezone(new DateTimeZone('UTC'))->format('Ymd\THis\Z');
+    $lines = [
+        'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Euphoria Exchange//' . $product . '//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
+        'BEGIN:VEVENT',
+        'UID:' . $uid,
+        'DTSTAMP:' . gmdate('Ymd\THis\Z'),
+        'SUMMARY:' . $escape($summary),
+        'LOCATION:' . $escape($location),
+        'DESCRIPTION:' . $escape($description),
+        ...($allDay
+            ? ['DTSTART;VALUE=DATE:' . $start->format('Ymd'), 'DTEND;VALUE=DATE:' . $end->format('Ymd')]
+            : ['DTSTART:' . $utc($start), 'DTEND:' . $utc($end)]),
+        'END:VEVENT', 'END:VCALENDAR',
+    ];
+    return implode('', array_map($fold, $lines));
+}
+
 /** Replaces a listing's meetups. Ids that aren't current meetups are ignored. */
 function set_listing_meetups(int $listingId, array $ids): void
 {

@@ -131,6 +131,7 @@ function cron_cleanup(): int
         "DELETE FROM outbox WHERE status = 'failed' AND created_at < UTC_TIMESTAMP() - INTERVAL 90 DAY",
         'DELETE FROM email_tokens WHERE expires_at < UTC_TIMESTAMP() - INTERVAL 1 DAY',
         'DELETE FROM login_attempts WHERE attempted_at < UTC_TIMESTAMP() - INTERVAL 1 DAY',
+        'DELETE FROM typing_states WHERE typed_at < UTC_TIMESTAMP() - INTERVAL 1 DAY',
         // Signed-in devices whose session has long since ended on its own.
         'DELETE FROM user_sessions WHERE last_seen_at < UTC_TIMESTAMP() - INTERVAL ' . (function_exists('device_idle_seconds') ? device_idle_seconds() : 90000) . ' SECOND',
     ];
@@ -211,6 +212,27 @@ function run_cron(bool $forceDaily = false): string
             }
         } catch (Throwable $ex) {
             error_log('Euphoria Exchange: Discord role re-check failed: ' . $ex->getMessage());
+        }
+        try {
+            if ($reminders = meetup_reminder_scan()) {
+                $report .= " Meet-up reminders: {$reminders} sent.";
+            }
+        } catch (Throwable $ex) {
+            error_log('Euphoria Exchange: meet-up reminders failed: ' . $ex->getMessage());
+        }
+        try {
+            if ($purged = purge_removed_listings()) {
+                $report .= " Removed listings: {$purged} cleaned up.";
+            }
+        } catch (Throwable $ex) {
+            error_log('Euphoria Exchange: cleaning up removed listings failed: ' . $ex->getMessage());
+        }
+        try {
+            if ($breaksEnded = end_finished_breaks()) {
+                $report .= " Take a break: {$breaksEnded} ended on their return date.";
+            }
+        } catch (Throwable $ex) {
+            error_log('Euphoria Exchange: ending breaks failed: ' . $ex->getMessage());
         }
         try {
             if ($expiredOffers = expire_old_offers()) {

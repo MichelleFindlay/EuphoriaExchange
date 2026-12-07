@@ -1,0 +1,241 @@
+<?php
+declare(strict_types=1);
+
+/*
+ * Things members can do with messages in a conversation: mute it, delete a message they sent
+ * (within a few minutes), react, reply to a particular message, and opt-in read receipts.
+ *
+ * Deleting only hides a message from the two members. Its text and photos are kept, so if the
+ * conversation is reported, moderators still see what was sent (deleting can't hide harassment).
+ * Read receipts are off unless BOTH members switch them on; they use seen_at, which is never
+ * cleared, so "Mark as unread" can't make a "Seen" disappear for the sender.
+ */
+
+/** How long after sending a message it can still be deleted. */
+const MESSAGE_DELETE_MINUTES = 10;
+
+/** The reactions on offer: key => [emoji, name read out by screen readers]. A fixed set on purpose. */
+const MESSAGE_REACTIONS = [
+    'thumbs' => ['👍', 'Thumbs up'],
+    'heart'  => ['❤️', 'Heart'],
+    'check'  => ['✅', 'Done'],
+];
+
+/* ---------- Muting ---------- */
+
+/** Whether this member has muted the conversation (no notifications, push or email for it). */
+function conversation_is_muted(int $me, int $listingId, int $otherId): bool
+{
+    $stmt = db()->prepare('SELECT muted FROM conversation_states WHERE user_id = ? AND listing_id = ? AND other_id = ?');
+    $stmt->execute([$me, $listingId, $otherId]);
+    return (bool) $stmt->fetchColumn();
+}
+
+/**
+ * Mutes or unmutes a conversation for this member. A new row gets an old updated_at, so it says
+ * nothing about whether the conversation is archived (see conversation_is_archived()).
+ */
+function set_conversation_muted(int $me, int $listingId, int $otherId, bool $muted): void
+{
+    db()->prepare(
+        "INSERT INTO conversation_states (user_id, listing_id, other_id, archived, updated_at, muted)
+         VALUES (?, ?, ?, 0, '2000-01-01 00:00:00', ?)
+         ON DUPLICATE KEY UPDATE muted = VALUES(muted)"
+    )->execute([$me, $listingId, $otherId, $muted ? 1 : 0]);
+}
+
+/* ---------- Deleting a message you sent ---------- */
+
+/** Whether this member can still delete this message (they sent it, a few minutes ago at most). */
+function can_delete_message(array $message, int $me, ?int $now = null): bool
+{
+    return (int) $message['sender_id'] === $me && empty($message['deleted_at'])
+        && strtotime($message['created_at'] . ' UTC') > ($now ?? time()) - MESSAGE_DELETE_MINUTES * 60;
+}
+
+/** Deletes a message this member sent, if it's recent enough. The text is kept for moderators. */
+function delete_own_message(int $me, int $messageId): bool
+{
+    $stmt = db()->prepare('UPDATE messages SET deleted_at = UTC_TIMESTAMP()
+        WHERE id = ? AND sender_id = ? AND deleted_at IS NULL AND created_at > UTC_TIMESTAMP() - INTERVAL ' . MESSAGE_DELETE_MINUTES . ' MINUTE');
+    $stmt->execute([$messageId, $me]);
+    return $stmt->rowCount() > 0;
+}
+
+/* ---------- Reactions ---------- */
+
+/** A message this member is part of (sender or recipient), or null. */
+function message_for_member(int $me, int $messageId): ?array
+{
+    $stmt = db()->prepare('SELECT * FROM messages WHERE id = ? AND (sender_id = ? OR recipient_id = ?)');
+    $stmt->execute([$messageId, $me, $me]);
+    return $stmt->fetch() ?: null;
+}
+
+/** Reactions for some messages: [message id => [reaction key => [user ids]]]. */
+function message_reactions_for(array $messageIds): array
+{
+    $ids = array_values(array_filter(array_map('intval', $messageIds)));
+    if (!$ids) {
+        return [];
+    }
+    $stmt = db()->prepare('SELECT message_id, user_id, reaction FROM message_reactions WHERE message_id IN ('
+        . implode(',', array_fill(0, count($ids), '?')) . ') ORDER BY created_at');
+    $stmt->execute($ids);
+    $out = [];
+    foreach ($stmt->fetchAll() as $row) {
+        if (isset(MESSAGE_REACTIONS[$row['reaction']])) {
+            $out[(int) $row['message_id']][$row['reaction']][] = (int) $row['user_id'];
+        }
+    }
+    return $out;
+}
+
+/**
+ * Adds a reaction to a message, swaps it for another, or takes it away when it's the same one
+ * again (one reaction per person per message). Returns false if it can't be reacted to.
+ */
+function toggle_message_reaction(int $me, int $messageId, string $reaction): bool
+{
+    $message = message_for_member($me, $messageId);
+    if (!$message || !empty($message['deleted_at']) || !isset(MESSAGE_REACTIONS[$reaction])
+        || member_blocked_between((int) $message['sender_id'], (int) $message['recipient_id'])) {
+        return false;
+    }
+    $stmt = db()->prepare('SELECT reaction FROM message_reactions WHERE message_id = ? AND user_id = ?');
+    $stmt->execute([$messageId, $me]);
+    if ($stmt->fetchColumn() === $reaction) {
+        db()->prepare('DELETE FROM message_reactions WHERE message_id = ? AND user_id = ?')->execute([$messageId, $me]);
+    } else {
+        db()->prepare('INSERT INTO message_reactions (message_id, user_id, reaction) VALUES (?, ?, ?)
+                       ON DUPLICATE KEY UPDATE reaction = VALUES(reaction), created_at = UTC_TIMESTAMP()')
+            ->execute([$messageId, $me, $reaction]);
+    }
+    return true;
+}
+
+/** The small icons used for the tools beside each message (app.js has the same paths). */
+const MESSAGE_TOOL_ICONS = [
+    'reply'  => 'M9 14 4 9l5-5M4 9h10a6 6 0 0 1 6 6v4',
+    'react'  => 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01',
+    'delete' => 'M4 7h16M10 11v6M14 11v6M5 7l1 13h12l1-13M9 7V4h6v3',
+    'report' => 'M5 21V4h11l-1 4h5l-2 6H5',
+];
+
+/** One tool icon (decorative: the button or link it's in carries the name). */
+function message_tool_icon(string $name): string
+{
+    return '<svg aria-hidden="true" viewBox="0 0 24 24" focusable="false" width="16" height="16"><path d="' . MESSAGE_TOOL_ICONS[$name] . '"/></svg>';
+}
+
+/** The reactions under a message (chips with counts), as HTML. */
+function render_message_reactions(int $messageId, array $reactions, int $me): string
+{
+    $chips = '';
+    foreach (MESSAGE_REACTIONS as $key => [$emoji, $name]) {
+        $people = $reactions[$key] ?? [];
+        if (!$people) {
+            continue;
+        }
+        $mineToo = in_array($me, $people, true);
+        $chips .= '<span class="reaction-chip' . ($mineToo ? ' is-mine' : '') . '" title="' . e($name) . '">'
+            . '<span aria-hidden="true">' . $emoji . '</span>' . (count($people) > 1 ? ' ' . count($people) : '')
+            . '<span class="sr-only">' . e($name) . ($mineToo ? ' (including you)' : '') . '</span></span>';
+    }
+    return '<div class="bubble-reactions" data-reactions-for="' . $messageId . '">' . $chips . '</div>';
+}
+
+/** The React icon and its little menu of reactions (a form, so it works without JavaScript). */
+function render_react_menu(int $messageId, array $reactions, int $me, string $return): string
+{
+    $buttons = '';
+    foreach (MESSAGE_REACTIONS as $key => [$emoji, $name]) {
+        $mine = in_array($me, $reactions[$key] ?? [], true);
+        $buttons .= '<button type="submit" class="react-option" name="reaction" value="' . e($key) . '" aria-pressed="' . ($mine ? 'true' : 'false') . '"'
+            . ' title="' . e($name) . '"><span aria-hidden="true">' . $emoji . '</span><span class="sr-only">' . e($name) . '</span></button>';
+    }
+    return '<details class="react-menu"><summary class="bubble-tool" title="React">' . message_tool_icon('react') . '<span class="sr-only">React</span></summary>'
+        . '<form method="post" action="message-action" class="react-options">' . csrf_field()
+        . '<input type="hidden" name="action" value="react"><input type="hidden" name="message_id" value="' . $messageId . '">'
+        . '<input type="hidden" name="return" value="' . e($return) . '">' . $buttons . '</form></details>';
+}
+
+/** Reactions as plain data for app.js: [message id => [reaction key => [count, reacted by me]]]. */
+function message_reactions_json(array $reactions, int $me): array
+{
+    $out = [];
+    foreach ($reactions as $messageId => $byKey) {
+        foreach ($byKey as $key => $people) {
+            $out[$messageId][$key] = [count($people), in_array($me, $people, true)];
+        }
+    }
+    return $out;
+}
+
+/* ---------- Replying to a message ---------- */
+
+/** A message in this conversation that can be replied to, or null. */
+function reply_target(int $listingId, int $me, int $otherId, int $messageId): ?array
+{
+    if ($messageId < 1) {
+        return null;
+    }
+    $stmt = db()->prepare('SELECT * FROM messages WHERE id = ? AND listing_id = ? AND deleted_at IS NULL
+        AND ((sender_id = ? AND recipient_id = ?) OR (sender_id = ? AND recipient_id = ?))');
+    $stmt->execute([$messageId, $listingId, $me, $otherId, $otherId, $me]);
+    return $stmt->fetch() ?: null;
+}
+
+/** The messages some replies point to: [id => row]. */
+function reply_targets_for(array $messages): array
+{
+    $ids = array_values(array_unique(array_filter(array_map(static fn (array $m): int => (int) ($m['reply_to_id'] ?? 0), $messages))));
+    if (!$ids) {
+        return [];
+    }
+    $stmt = db()->prepare('SELECT id, sender_id, body, deleted_at FROM messages WHERE id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')');
+    $stmt->execute($ids);
+    $out = [];
+    foreach ($stmt->fetchAll() as $row) {
+        $out[(int) $row['id']] = $row;
+    }
+    return $out;
+}
+
+/** What a reply shows of the message it answers: ['id', 'who', 'text'] (text is plain, not escaped). */
+function reply_quote(array $target, int $me, string $otherName): array
+{
+    return [
+        'id' => (int) $target['id'],
+        'who' => (int) $target['sender_id'] === $me ? 'You' : $otherName,
+        'text' => !empty($target['deleted_at']) ? 'Message deleted' : mb_strimwidth(message_preview_text((string) $target['body']), 0, 80, '…'),
+    ];
+}
+
+/** The "Re: …" line at the top of a reply, as HTML (a link up to the message it answers). */
+function render_reply_quote(?array $quote): string
+{
+    if (!$quote) {
+        return '';
+    }
+    return '<a class="bubble-quote" href="#message-' . (int) $quote['id'] . '"><span class="sr-only">In reply to </span>'
+        . '<strong>' . e($quote['who']) . ':</strong> ' . e($quote['text']) . '</a>';
+}
+
+/* ---------- Read receipts ---------- */
+
+/** "Seen" is only shown when both members have switched read receipts on. */
+function read_receipts_shared(?array $a, ?array $b): bool
+{
+    return !empty($a['read_receipts']) && !empty($b['read_receipts']);
+}
+
+/** The newest message this member sent in the conversation, if the other person has seen it: its id, or 0. */
+function newest_seen_message(int $listingId, int $me, int $otherId): int
+{
+    $stmt = db()->prepare('SELECT id, seen_at FROM messages WHERE listing_id = ? AND sender_id = ? AND recipient_id = ? AND deleted_at IS NULL
+        ORDER BY id DESC LIMIT 1');
+    $stmt->execute([$listingId, $me, $otherId]);
+    $row = $stmt->fetch();
+    return $row && $row['seen_at'] !== null ? (int) $row['id'] : 0;
+}

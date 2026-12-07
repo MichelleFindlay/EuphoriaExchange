@@ -47,6 +47,7 @@ $profile = [
     'profile_text' => $user['profile_text'],
     'profile_area_visible' => (int) $user['profile_area_visible'],
     'show_last_seen' => (int) $user['show_last_seen'],
+    'read_receipts' => (int) ($user['read_receipts'] ?? 0),
     'size_clothing' => $user['size_clothing'] ?? '',
     'size_shoes' => $user['size_shoes'] ?? '',
     'size_gear' => $user['size_gear'] ?? '',
@@ -74,7 +75,16 @@ if (is_post()) {
                 'profile_text' => input($_POST, 'profile_text', 500),
                 'profile_area_visible' => !empty($_POST['profile_area_visible']) ? 1 : 0,
                 'show_last_seen' => !empty($_POST['show_last_seen']) ? 1 : 0,
-            ] + $profile; // sizes are saved on their own page
+                'read_receipts' => !empty($_POST['read_receipts']) ? 1 : 0,
+            ] + $profile;
+            // Badges: the ones on the form that aren't ticked are hidden; ones not on the form keep
+            // their setting (they weren't earned then). "Hide all" hides every badge, now and later.
+            $onForm = array_intersect(explode(',', input($_POST, 'badge_keys', 255)), array_keys(PROFILE_BADGES));
+            $shown = is_array($_POST['show_badges'] ?? null) ? array_intersect($_POST['show_badges'], $onForm) : [];
+            $keepHidden = array_diff(hidden_badges($user), $onForm, ['all']);
+            $hiddenBadges = !empty($_POST['hide_all_badges'])
+                ? 'all'
+                : implode(',', array_values(array_unique([...$keepHidden, ...array_diff($onForm, $shown)]))); // sizes are saved on their own page
             $removeProfilePhoto = !empty($_POST['remove_profile_photo']);
             if ($profile['display_name'] === '') {
                 $errors['profile']['display_name'] = 'Tell people what to call you.';
@@ -93,11 +103,11 @@ if (is_post()) {
                 try {
                     db()->prepare(
                         'UPDATE users SET display_name = ?, pronouns = ?, area = ?, profile_text = ?, profile_photo = ?,
-                            profile_area_visible = ?, show_last_seen = ?,
+                            profile_area_visible = ?, show_last_seen = ?, read_receipts = ?, hidden_badges = ?,
                             last_seen_at = CASE WHEN ? = 1 THEN UTC_TIMESTAMP() ELSE NULL END WHERE id = ?'
                     )->execute([
                         $profile['display_name'], $profile['pronouns'], $profile['area'], $profile['profile_text'],
-                        $profilePhoto, $profile['profile_area_visible'], $profile['show_last_seen'],
+                        $profilePhoto, $profile['profile_area_visible'], $profile['show_last_seen'], $profile['read_receipts'], mb_substr($hiddenBadges, 0, 255),
                         $profile['show_last_seen'], $uid,
                     ]);
                 } catch (PDOException $ex) {
@@ -177,8 +187,13 @@ if (is_post()) {
             if ($action === 'pause' && array_key_exists('away_message', $_POST)) {
                 set_away_message($uid, input($_POST, 'away_message', AWAY_MESSAGE_MAX));
             }
+            $backOn = $action === 'pause' ? parse_away_until(input($_POST, 'away_until', 10), site_today()) : null;
+            if ($action === 'pause') {
+                set_away_until($uid, $backOn);
+            }
             flash('success', $action === 'pause'
-                ? 'Your listings are paused. Other members can\'t see them or start new conversations about them. Take all the time you need.'
+                ? 'Your listings are paused. Other members can\'t see them or start new conversations about them. '
+                    . ($backOn ? 'They\'ll come back by themselves on ' . date('l j F', strtotime($backOn)) . '.' : 'Take all the time you need.')
                 : 'Welcome back. Your listings are visible again.');
             $return = input($_POST, 'return', 200);
             redirect($return !== '' ? safe_next($return) : 'account#pause');
@@ -186,9 +201,16 @@ if (is_post()) {
         case 'away_message':
             $away = input($_POST, 'away_message', AWAY_MESSAGE_MAX);
             set_away_message($uid, $away);
-            flash('success', $away !== ''
-                ? 'Away message saved. People you\'re already talking to will see it in your conversations.'
-                : 'Away message removed.');
+            $typedDate = input($_POST, 'away_until', 10);
+            $backOn = parse_away_until($typedDate, site_today());
+            if (array_key_exists('away_until', $_POST) && listings_paused($user)) {
+                set_away_until($uid, $backOn);
+            }
+            flash($typedDate !== '' && !$backOn ? 'error' : 'success', $typedDate !== '' && !$backOn
+                ? 'Away message saved, but the return date needs to be between tomorrow and a year from now.'
+                : ($away !== '' || $backOn
+                    ? 'Saved. People you\'re already talking to will see it in your conversations.'
+                    : 'Away message removed.'));
             redirect('account#pause');
 
         case 'signout_device':
@@ -367,7 +389,7 @@ render_header($section === 'profile' ? 'Your account' : ACCOUNT_SECTIONS[$sectio
         <label for="pronouns">Pronouns <span class="hint">optional</span></label>
         <input id="pronouns" name="pronouns" maxlength="30" value="<?= e($profile['pronouns']) ?>" placeholder="e.g. she/her, they/them" list="pronoun-suggestions" autocomplete="off"><?= pronoun_datalist() ?>
 
-        <label for="area">Your general area <span class="hint">optional, e.g. a town or neighbourhood, never your address</span></label>
+        <div class="label-row"><label for="area">Your general area <span class="hint">optional, e.g. a town or neighbourhood, never your address</span></label><?= places_info_tip() ?></div>
         <input id="area" name="area" maxlength="100" value="<?= e($profile['area']) ?>" list="area-suggestions" autocomplete="off"><?= area_datalist() ?>
 
         <label for="profile_text">About you <span class="hint">optional, up to 500 characters; don't add private contact details or an exact address</span></label>
@@ -394,6 +416,30 @@ render_header($section === 'profile' ? 'Your account' : ACCOUNT_SECTIONS[$sectio
             <input type="checkbox" name="show_last_seen" value="1" <?= $profile['show_last_seen'] ? 'checked' : '' ?>>
             Show my last seen time to signed-in members
         </label>
+        <p class="hint">This also shows roughly how quickly you usually reply, such as “Usually replies within a few hours”, once you've replied to a few messages (no exact times are shown), and lets people you're talking to see when you're typing.</p>
+        <label class="check">
+            <input type="checkbox" name="read_receipts" value="1" <?= $profile['read_receipts'] ? 'checked' : '' ?>>
+            Show “Seen” on messages
+        </label>
+        <p class="hint">Off unless you switch it on. When both you and the person you're talking to have it on, you each see “Seen” under your latest message once the other has read it. If either of you has it off, neither sees it.</p>
+
+        <?php $earnedBadges = badge_rules(badge_facts($user)); $hiddenNow = hidden_badges($user); ?>
+        <fieldset class="badge-settings">
+            <legend>Badges on your profile <?= help_tip('Badges', 'Small icons by your name, earned from things like good swaps, keeping meet-ups and giving things away. They\'re never taken away publicly, and you can hide any of them.') ?></legend>
+            <?php if (!$earnedBadges): ?>
+                <p class="hint">You haven't earned any yet. They come from things like good swaps, keeping your meet-ups, giving things away and describing your photos.</p>
+            <?php else: ?>
+                <input type="hidden" name="badge_keys" value="<?= e(implode(',', array_keys($earnedBadges))) ?>">
+                <?php foreach ($earnedBadges as $key => [$name, $text]): ?>
+                    <label class="check badge-choice">
+                        <input type="checkbox" name="show_badges[]" value="<?= e($key) ?>" <?= in_array($key, $hiddenNow, true) ? '' : 'checked' ?>>
+                        <span class="pbadge pbadge-<?= e(PROFILE_BADGES[$key][1]) ?>" aria-hidden="true"><span class="pbadge-icon"><?= PROFILE_BADGES[$key][0] ?></span></span>
+                        <span><strong><?= e($name) ?></strong> <span class="hint"><?= e($text) ?></span></span>
+                    </label>
+                <?php endforeach; ?>
+            <?php endif; ?>
+            <label class="check"><input type="checkbox" name="hide_all_badges" value="1" <?= in_array('all', $hiddenNow, true) ? 'checked' : '' ?>> Hide all my badges, including ones I earn later</label>
+        </fieldset>
 
         <div class="form-actions">
             <button type="submit" class="button">Save profile</button>
@@ -430,7 +476,7 @@ render_header($section === 'profile' ? 'Your account' : ACCOUNT_SECTIONS[$sectio
         <?php if (listings_paused($user)): ?>
             <input type="hidden" name="action" value="unpause">
             <h2>Take a break <span class="tag">Paused</span> <?= help_tip('Take a break', 'Hides all your listings and stops new conversations until you come back. Conversations you\'ve already started carry on.', 'taking-a-break') ?></h2>
-            <p>Your listings have been paused since <?= e(date('j F Y', strtotime($user['listings_paused_at'] . ' UTC'))) ?>. Other members can't see them or start new conversations about them, and you won't get “still available?” reminders.</p>
+            <p>Your listings have been paused since <?= e(date('j F Y', strtotime($user['listings_paused_at'] . ' UTC'))) ?>. Other members can't see them or start new conversations about them, and you won't get “still available?” reminders.<?php if (($backLabel = away_until_label($user)) !== ''): ?> <strong><?= e($backLabel) ?></strong>: they'll come back by themselves that morning.<?php endif; ?></p>
             <button type="submit" class="button">Bring my listings back</button>
         <?php else: ?>
             <input type="hidden" name="action" value="pause">
@@ -440,6 +486,9 @@ render_header($section === 'profile' ? 'Your account' : ACCOUNT_SECTIONS[$sectio
             <label for="away_message">Away message <span class="hint">optional, e.g. “Back on the 20th”; up to <?= AWAY_MESSAGE_MAX ?> characters</span></label>
             <input id="away_message" name="away_message" maxlength="<?= AWAY_MESSAGE_MAX ?>" value="<?= e($user['away_message'] ?? '') ?>" aria-describedby="away-message-help">
             <p class="hint" id="away-message-help">Shown to people you're already talking to, at the top of your conversations, while you're taking a break.</p>
+            <label for="away_until">Back on <span class="hint">optional; your listings come back by themselves that morning</span></label>
+            <input id="away_until" name="away_until" type="date" value="<?= e((string) ($user['away_until'] ?? '')) ?>"
+                   min="<?= e((new DateTimeImmutable(site_today()))->modify('+1 day')->format('Y-m-d')) ?>" max="<?= e((new DateTimeImmutable(site_today()))->modify('+' . AWAY_UNTIL_MAX_DAYS . ' days')->format('Y-m-d')) ?>">
             <button type="submit" class="button ghost">Pause all my listings</button>
         <?php endif; ?>
     </form>
@@ -450,7 +499,10 @@ render_header($section === 'profile' ? 'Your account' : ACCOUNT_SECTIONS[$sectio
             <label for="away_message">Away message <span class="hint">optional, e.g. “Back on the 20th”; up to <?= AWAY_MESSAGE_MAX ?> characters</span></label>
             <input id="away_message" name="away_message" maxlength="<?= AWAY_MESSAGE_MAX ?>" value="<?= e($user['away_message'] ?? '') ?>" aria-describedby="away-message-help">
             <p class="hint" id="away-message-help">Shown to people you're already talking to, at the top of your conversations, while you're taking a break. Leave it empty to show none.</p>
-            <button type="submit" class="button small">Save away message</button>
+            <label for="away_until">Back on <span class="hint">optional; your listings come back by themselves that morning</span></label>
+            <input id="away_until" name="away_until" type="date" value="<?= e((string) ($user['away_until'] ?? '')) ?>"
+                   min="<?= e((new DateTimeImmutable(site_today()))->modify('+1 day')->format('Y-m-d')) ?>" max="<?= e((new DateTimeImmutable(site_today()))->modify('+' . AWAY_UNTIL_MAX_DAYS . ' days')->format('Y-m-d')) ?>">
+            <button type="submit" class="button small">Save</button>
         </form>
     <?php endif; ?>
 

@@ -13,6 +13,7 @@ require __DIR__ . '/../UPLOAD/lib/members/mute_lib.php';
 require __DIR__ . '/../UPLOAD/lib/community/announcement_lib.php';
 require __DIR__ . '/../UPLOAD/lib/community/stats_lib.php';
 require __DIR__ . '/../UPLOAD/lib/community/conversation_lib.php';
+require __DIR__ . '/../UPLOAD/lib/community/message_tools_lib.php';
 require __DIR__ . '/../UPLOAD/lib/community/checkin_lib.php';
 require __DIR__ . '/../UPLOAD/lib/core/layout.php';
 require __DIR__ . '/../UPLOAD/lib/members/moderation_lib.php';
@@ -35,6 +36,8 @@ require __DIR__ . '/../UPLOAD/lib/community/message_photo_lib.php';
 require __DIR__ . '/../UPLOAD/lib/community/chat_lib.php';
 require __DIR__ . '/../UPLOAD/lib/members/discord_lib.php';
 require __DIR__ . '/../UPLOAD/lib/core/places_lib.php';
+require __DIR__ . '/../UPLOAD/lib/members/trust_lib.php';
+require __DIR__ . '/../UPLOAD/lib/members/badges_lib.php';
 
 $checks = 0;
 $assert = static function (bool $condition, string $message) use (&$checks): void {
@@ -541,6 +544,77 @@ $_SERVER['SCRIPT_NAME'] = '/swap/listing.php';
 $assert(browse_return_url('https://swap.example/swap/?q=boots') === './?q=boots' && browse_return_url('https://swap.example/?q=boots') === '',
     '"Back to results" works when the site is in a folder');
 $_SERVER = $savedServer;
+$assert(parse_away_until('2026-12-20', '2026-12-07') === '2026-12-20' && parse_away_until('', '2026-12-07') === null
+    && parse_away_until('2026-12-07', '2026-12-07') === null && parse_away_until('2026-12-01', '2026-12-07') === null
+    && parse_away_until('2028-01-01', '2026-12-07') === null && parse_away_until('2026-02-30', '2026-01-07') === null
+    && parse_away_until('20/12/2026', '2026-12-07') === null,
+    'a Take a break return date must be a real date from tomorrow to a year away');
+$assert(away_until_label(['listings_paused_at' => '2026-12-01 10:00:00', 'away_until' => '2026-12-20']) === 'Back on Sunday 20 December'
+    && away_until_label(['listings_paused_at' => null, 'away_until' => '2026-12-20']) === ''
+    && away_until_label(['listings_paused_at' => '2026-12-01 10:00:00', 'away_until' => null]) === '',
+    '"Back on …" shows only while a member is on a break with a return date');
+$ics = ics_calendar('plan-1@test', 'Meet Sam: boots, size 7; black', 'Library steps', str_repeat('A long safety note. ', 10),
+    new DateTimeImmutable('2026-12-20 15:00:00', new DateTimeZone('Europe/London')), new DateTimeImmutable('2026-12-20 16:00:00', new DateTimeZone('Europe/London')));
+$icsLines = explode("\r\n", rtrim($ics, "\r\n"));
+$assert(str_starts_with($ics, "BEGIN:VCALENDAR\r\n") && str_contains($ics, 'SUMMARY:Meet Sam: boots\\, size 7\\; black')
+    && str_contains($ics, 'DTSTART:20261220T150000Z') && max(array_map('strlen', $icsLines)) <= 75,
+    'calendar files escape text, fold long lines and give times in UTC');
+$replyRows = [ // member 1's messages, by conversation then time
+    ['listing_id' => 7, 'sender_id' => 2, 'recipient_id' => 1, 'created_at' => '2026-12-01 10:00:00'],
+    ['listing_id' => 7, 'sender_id' => 2, 'recipient_id' => 1, 'created_at' => '2026-12-01 10:30:00'], // a second one in a row
+    ['listing_id' => 7, 'sender_id' => 1, 'recipient_id' => 2, 'created_at' => '2026-12-01 12:00:00'], // 2 hours after the first
+    ['listing_id' => 7, 'sender_id' => 2, 'recipient_id' => 1, 'created_at' => '2026-12-01 13:00:00'],
+    ['listing_id' => 7, 'sender_id' => 1, 'recipient_id' => 2, 'created_at' => '2026-12-01 13:20:00'], // 20 minutes
+    ['listing_id' => 8, 'sender_id' => 1, 'recipient_id' => 3, 'created_at' => '2026-12-02 09:00:00'], // they started this one
+    ['listing_id' => 8, 'sender_id' => 3, 'recipient_id' => 1, 'created_at' => '2026-12-02 09:05:00'],
+    ['listing_id' => 9, 'sender_id' => 4, 'recipient_id' => 1, 'created_at' => '2026-12-03 09:00:00'],
+    ['listing_id' => 9, 'sender_id' => 1, 'recipient_id' => 4, 'created_at' => '2026-12-03 14:00:00'], // 5 hours
+];
+$assert(reply_delays($replyRows, 1) === [7200, 1200, 18000], 'reply times count from the first unanswered message in each conversation');
+$assert(reply_time_band([7200, 1200, 18000]) === 'Usually replies within a few hours' && reply_time_band([600, 900]) === ''
+    && reply_time_band([60, 120, 300]) === 'Usually replies within an hour' && reply_time_band([400000, 500000, 600000]) === '',
+    '"Usually replies within…" uses the middle reply time, needs a few replies, and says nothing for very slow repliers');
+$assert(message_search_snippet('Could we meet at the library on Saturday? I can bring the size 12 jeans too.', 'size 12', 20)
+        === '…ay? I can bring the <mark>size 12</mark> jeans too.'
+    && message_search_snippet('<b>Hi</b>', 'hi') === '&lt;b&gt;<mark>Hi</mark>&lt;/b&gt;',
+    'message search shows the matching part, highlighted and escaped');
+$now = strtotime('2026-12-07 12:00:00 UTC');
+$assert(can_delete_message(['sender_id' => 1, 'deleted_at' => null, 'created_at' => '2026-12-07 11:55:00'], 1, $now)
+    && !can_delete_message(['sender_id' => 1, 'deleted_at' => null, 'created_at' => '2026-12-07 11:45:00'], 1, $now)
+    && !can_delete_message(['sender_id' => 2, 'deleted_at' => null, 'created_at' => '2026-12-07 11:59:00'], 1, $now)
+    && !can_delete_message(['sender_id' => 1, 'deleted_at' => '2026-12-07 11:58:00', 'created_at' => '2026-12-07 11:57:00'], 1, $now),
+    'you can delete only your own messages, once, within ' . MESSAGE_DELETE_MINUTES . ' minutes');
+$assert(read_receipts_shared(['read_receipts' => 1], ['read_receipts' => 1]) && !read_receipts_shared(['read_receipts' => 1], ['read_receipts' => 0])
+    && !read_receipts_shared(['read_receipts' => 0], ['read_receipts' => 1]), '"Seen" shows only when both members switch read receipts on');
+$assert(reply_quote(['id' => 4, 'sender_id' => 2, 'body' => 'Could we do Saturday?', 'deleted_at' => null], 1, 'Kit') === ['id' => 4, 'who' => 'Kit', 'text' => 'Could we do Saturday?']
+    && reply_quote(['id' => 4, 'sender_id' => 1, 'body' => 'x', 'deleted_at' => '2026-12-07 11:00:00'], 1, 'Kit')['text'] === 'Message deleted'
+    && str_contains(render_reply_quote(['id' => 4, 'who' => 'Kit', 'text' => '<b>hi</b>']), '&lt;b&gt;hi&lt;/b&gt;'),
+    'a reply quotes the message it answers (escaped), or says it was deleted');
+$assert(message_reactions_json([9 => ['heart' => [1, 2], 'check' => [3]]], 2) === [9 => ['heart' => [2, true], 'check' => [1, false]]],
+    'reactions are counted, with whether you reacted');
+$assert(inbox_preview(['sender_id' => 2, 'body' => '', 'deleted_at' => '2026-12-07 11:00:00'], 1) === 'Message deleted'
+    && inbox_preview(['sender_id' => 1, 'body' => 'See you then', 'deleted_at' => null], 1) === 'You: See you then',
+    'the inbox never shows a deleted message\'s text');
+$noBadges = badge_rules([]);
+$someBadges = badge_rules(['good_swaps' => 30, 'meetups_kept' => 4, 'meetups_missed' => 0, 'free_given' => 5, 'years' => 3,
+    'listings_total' => 10, 'listings_complete' => 7, 'photos_total' => 10, 'photos_described' => 9, 'team' => true]);
+$assert($noBadges === [] && array_keys($someBadges) === ['team', 'swaps', 'shows_up', 'gifter', 'describes', 'years']
+    && $someBadges['swaps'][0] === 'Super swapper' && $someBadges['years'][0] === '2 years+',
+    'badges are earned from what happened, in a fixed order, with tiers (and 7 of 10 listings isn\'t "Great lister")');
+$assert(!isset(badge_rules(['meetups_kept' => 5, 'meetups_missed' => 1])['shows_up']) && isset(badge_rules(['good_swaps' => 100])['swaps'])
+    && badge_rules(['good_swaps' => 100])['swaps'][0] === 'Swap legend' && !isset(badge_rules(['good_swaps' => 4])['swaps']),
+    'a missed meet-up stops "Shows up"; good swaps start at 5');
+$assert(array_keys(visible_badges(['hidden_badges' => 'gifter,years'], $someBadges)) === ['team', 'swaps', 'shows_up', 'describes']
+    && visible_badges(['hidden_badges' => 'all'], $someBadges) === [],
+    'members can hide any badge, or all of them');
+$assert(str_contains(render_profile_badges(['gifter' => ['Gifter', 'Has given away <5> items.']]), 'Has given away &lt;5&gt; items.')
+    && render_profile_badges([]) === '', 'badge text is escaped, and no badges means no row');
+$_SESSION = [];
+offer_undo_removal([5, 6]);
+$firstUndo = take_undo_removal();
+$assert($firstUndo === [5, 6] && take_undo_removal() === [], '"Undo" is offered once, on the next page');
+$_SESSION['undo_removal'] = ['ids' => [5], 'at' => time() - LISTING_UNDO_SECONDS - 1];
+$assert(take_undo_removal() === [], '"Undo" isn\'t offered once it can no longer work');
 
 /* QR codes (event flyers, authenticator setup): the right size for their version, the three
    finder squares, the timing pattern and the fixed dark module, and quick to make. */

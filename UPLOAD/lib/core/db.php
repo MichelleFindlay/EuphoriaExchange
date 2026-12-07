@@ -40,7 +40,7 @@ function db(): PDO
 }
 
 /** Bump this whenever schema.sql changes, so existing sites upgrade themselves. */
-const SCHEMA_VERSION = 38;
+const SCHEMA_VERSION = 44; // 42: typing_states; 43: message_reactions (both created from schema.sql); 44: hidden_badges
 
 /**
  * Creates the tables from schema.sql the first time the site runs, and
@@ -413,6 +413,42 @@ function run_schema_upgrade(PDO $pdo): void
     // Upgrade: when a member last looked at Browse, for "new since your last visit".
     if ($pdo->query("SHOW COLUMNS FROM users LIKE 'browse_seen_at'")->fetchColumn() === false) {
         $pdo->exec('ALTER TABLE users ADD COLUMN browse_seen_at DATETIME NULL AFTER listings_paused_at');
+    }
+
+    // Upgrade: a return date for Take a break ("Back on the 20th"), when listings come back by themselves.
+    if ($pdo->query("SHOW COLUMNS FROM users LIKE 'away_until'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE users ADD COLUMN away_until DATE NULL AFTER browse_seen_at');
+    }
+
+    // Upgrade: "Undo" after removing a listing (it's only cleaned up for good a few minutes later).
+    if ($pdo->query("SHOW COLUMNS FROM listings LIKE 'removed_at'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE listings ADD COLUMN removed_at DATETIME NULL AFTER sold_to, ADD COLUMN removed_from VARCHAR(20) NULL AFTER removed_at');
+    }
+    // Upgrade: pinned conversations, and reminders before agreed meet-ups.
+    if ($pdo->query("SHOW COLUMNS FROM conversation_states LIKE 'pinned_at'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE conversation_states ADD COLUMN pinned_at DATETIME NULL AFTER updated_at');
+    }
+    if ($pdo->query("SHOW COLUMNS FROM meetup_proposals LIKE 'reminder_sent_at'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE meetup_proposals ADD COLUMN reminder_sent_at DATETIME NULL AFTER checkin_sent_at');
+    }
+    // Upgrade: whether a member keeps the quick replies folded away (remembered on their account).
+    if ($pdo->query("SHOW COLUMNS FROM users LIKE 'quick_replies_folded'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE users ADD COLUMN quick_replies_folded TINYINT(1) NOT NULL DEFAULT 0 AFTER away_until');
+    }
+    // Upgrade: muting a conversation, deleting a message you sent, replying to one, and opt-in read receipts.
+    if ($pdo->query("SHOW COLUMNS FROM conversation_states LIKE 'muted'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE conversation_states ADD COLUMN muted TINYINT(1) NOT NULL DEFAULT 0 AFTER pinned_at');
+    }
+    if ($pdo->query("SHOW COLUMNS FROM messages LIKE 'seen_at'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE messages ADD COLUMN seen_at DATETIME NULL AFTER read_at,
+            ADD COLUMN deleted_at DATETIME NULL AFTER seen_at, ADD COLUMN reply_to_id INT UNSIGNED NULL AFTER deleted_at');
+    }
+    if ($pdo->query("SHOW COLUMNS FROM users LIKE 'read_receipts'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE users ADD COLUMN read_receipts TINYINT(1) NOT NULL DEFAULT 0 AFTER quick_replies_folded');
+    }
+    // Upgrade: profile badges a member has chosen to hide.
+    if ($pdo->query("SHOW COLUMNS FROM users LIKE 'hidden_badges'")->fetchColumn() === false) {
+        $pdo->exec("ALTER TABLE users ADD COLUMN hidden_badges VARCHAR(255) NOT NULL DEFAULT '' AFTER read_receipts");
     }
 
     // Upgrade: a full-text index for search. If the database can't make one, search keeps

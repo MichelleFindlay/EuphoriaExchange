@@ -137,7 +137,7 @@ function default_policy_text(string $page): string
 - Your following relationships and, while you have it enabled, the time you last used the site while signed in.
 - Anything you post: listings, descriptions, photos, prices, donation pledges and seller-confirmed donation amounts.
 - The sizes you save privately to filter listings, and the specific swap-event dates you RSVP to.
-- Messages you send to other members through the site, including any photos you add to them (only you, the member you're talking to and, if a message is reported, admins and moderators can see these), and the away message you show while taking a break.
+- Messages you send to other members through the site, including any photos you add to them (only you, the member you're talking to and, if a message is reported, admins and moderators can see these), reactions you add, and the away message you show while taking a break. A message you delete is hidden from the other member but kept, so moderators can still see it if the conversation is reported; it goes when your account does.
 - Wanted posts you make, and whether you said a meet-up went well. Only a count of good swaps is shown on profiles, never who said so.
 - Whether you've turned on discreet mode for emails and alerts.
 - If you enable browser or mobile push notifications: a device subscription endpoint and encryption keys used to deliver notifications to that device.
@@ -242,7 +242,7 @@ The full house rules and safety tips are on the House rules page.
 
 ## Messages
 
-Use messages to arrange swaps and meet-ups. Harassment, hate speech, spam or pressuring anyone will lead to removal from the site.
+Use messages to arrange swaps and meet-ups. Harassment, hate speech, spam or pressuring anyone will lead to removal from the site. Deleting a message you sent hides it from the other member, but moderators can still see it if the conversation is reported.
 
 ## Moderation
 
@@ -367,6 +367,10 @@ Message a lister from their listing. Conversations are private between the two o
 - Quick replies fill in the message box so you can check them before sending.
 - *Add photos* sends up to 3 photos with a message, such as a label or a mark. Only the other person can see them.
 - Archive a conversation to tidy your inbox. A new message brings it back.
+- *Pin* keeps a conversation at the top of your inbox, *Mark unread* leaves it to come back to, and *Mute* stops notifications for it (messages still arrive and show as unread).
+- *Reply* under a message quotes it in yours, and *React* adds a 👍, ❤️ or ✅.
+- You can delete a message you sent for 10 minutes afterwards. The other person then sees “Message deleted”. **Deleting doesn't remove it from our records:** if the conversation is reported, moderators can still see what was sent, so deleting can't be used to hide harassment.
+- “Seen” under your latest message only shows if both of you have switched it on (Account → Profile). It's off unless you choose it.
 - A gentle warning appears under messages that look like common scams (deposits, gift cards, moving to another app).
 
 ### Meet-up plans

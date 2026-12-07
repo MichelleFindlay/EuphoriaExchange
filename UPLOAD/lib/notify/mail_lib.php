@@ -573,6 +573,10 @@ function send_approved_email(array $user): bool
 /** Notifies a member that a new private message is waiting, without copying its contents. */
 function send_message_notification(array $recipient, array $sender, array $listing): bool
 {
+    // Muted by the recipient: the message still arrives and shows as unread, but nothing else.
+    if (function_exists('conversation_is_muted') && conversation_is_muted((int) $recipient['id'], (int) $listing['id'], (int) $sender['id'])) {
+        return false;
+    }
     $link = 'messages?listing=' . (int) $listing['id'] . '&with=' . (int) $sender['id'];
     create_notification((int) $recipient['id'], 'new_message', 'New message',
         'You have a new private message. Sign in to read it.', $link);

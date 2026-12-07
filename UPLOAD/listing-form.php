@@ -511,7 +511,7 @@ render_header($isDraft ? 'Draft listing' : ($existing ? 'Edit listing' : 'New li
             <span class="hint">Off by default. If you leave it off, buyers can only suggest meeting at one of the site's organised events or places. If you tick it, they can also suggest their own public place and time, and your general area is shown on the listing.</span></span>
         </label>
         <div id="area-field">
-            <label for="area">Roughly where can you meet? <span class="hint">a town or neighbourhood, never your address</span></label>
+            <div class="label-row"><label for="area">Roughly where can you meet? <span class="hint">a town or neighbourhood, never your address</span></label><?= places_info_tip() ?></div>
             <input id="area" name="area" maxlength="100" value="<?= e($v['area']) ?>" list="area-suggestions" autocomplete="off"><?= area_datalist() ?>
             <?= field_error($errors, 'area') ?>
             <fieldset class="area-precision">

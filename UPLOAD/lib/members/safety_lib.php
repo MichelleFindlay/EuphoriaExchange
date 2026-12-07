@@ -69,12 +69,72 @@ function set_listings_paused(int $userId, bool $paused): void
             ->execute([$userId]);
         return;
     }
-    // The away message goes with the break.
-    db()->prepare("UPDATE users SET listings_paused_at = NULL, away_message = '' WHERE id = ?")->execute([$userId]);
+    // The away message and return date go with the break.
+    db()->prepare("UPDATE users SET listings_paused_at = NULL, away_message = '', away_until = NULL WHERE id = ?")->execute([$userId]);
     // Time away doesn't count against them: live listings start a fresh 30 days before the
     // "still available?" reminder.
     db()->prepare("UPDATE listings SET availability_confirmed_at = UTC_TIMESTAMP(), availability_reminder_at = NULL
                    WHERE user_id = ? AND status = 'active'")->execute([$userId]);
+}
+
+/** Furthest ahead a Take a break return date can be set. */
+const AWAY_UNTIL_MAX_DAYS = 365;
+
+/**
+ * A return date typed into the Take a break form (YYYY-MM-DD, as date boxes send it), or null
+ * when it's empty, not a real date, not after $today, or more than a year away.
+ */
+function parse_away_until(string $value, string $today): ?string
+{
+    $date = DateTimeImmutable::createFromFormat('!Y-m-d', trim($value));
+    $start = DateTimeImmutable::createFromFormat('!Y-m-d', $today);
+    if (!$date || !$start || $date->format('Y-m-d') !== trim($value)) {
+        return null;
+    }
+    $days = (int) $start->diff($date)->format('%r%a');
+    return $days >= 1 && $days <= AWAY_UNTIL_MAX_DAYS ? $date->format('Y-m-d') : null;
+}
+
+/** Today's date where the site is (return dates are whole days there). */
+function site_today(): string
+{
+    return (new DateTimeImmutable('now', site_tz()))->format('Y-m-d');
+}
+
+function set_away_until(int $userId, ?string $date): void
+{
+    db()->prepare('UPDATE users SET away_until = ? WHERE id = ?')->execute([$date, $userId]);
+}
+
+/** "Back on Saturday 20 December" for a member on a break with a return date, or ''. */
+function away_until_label(?array $user): string
+{
+    $date = listings_paused($user) ? (string) ($user['away_until'] ?? '') : '';
+    $when = $date !== '' ? DateTimeImmutable::createFromFormat('!Y-m-d', $date) : false;
+    return $when ? 'Back on ' . $when->format('l j F') : '';
+}
+
+/**
+ * Ends breaks whose return date has come (run by cron): the listings come back, as if the
+ * member had pressed "Bring my listings back", and they're told. Returns how many ended.
+ */
+function end_finished_breaks(): int
+{
+    $stmt = db()->prepare('SELECT id FROM users WHERE listings_paused_at IS NOT NULL AND away_until IS NOT NULL AND away_until <= ? LIMIT 200');
+    $stmt->execute([site_today()]);
+    $ended = 0;
+    foreach (array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN)) as $userId) {
+        set_listings_paused($userId, false);
+        $ended++;
+        try {
+            create_notification($userId, 'break_over', 'Welcome back',
+                'Your break has ended, so your listings are visible again and people can message you about them.', 'my-listings');
+            send_push_to_user($userId, 'Welcome back', 'Your break has ended, so your listings are visible again.', site_url('my-listings'), 'break-over');
+        } catch (Throwable $ex) {
+            error_log('Euphoria Exchange: could not tell a member their break ended: ' . $ex->getMessage());
+        }
+    }
+    return $ended;
 }
 
 /** Longest away message, in characters. */

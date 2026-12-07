@@ -105,6 +105,25 @@ function help_tip(string $label, string $text, string $anchor = ''): string
         . '</span></span>';
 }
 
+/**
+ * The "i" beside area boxes: where the place suggestions come from. GeoNames' licence
+ * (CC BY 4.0) asks for credit wherever the data is used, and the README isn't uploaded to the
+ * site, so it's credited here. Same toggletip as help_tip(), but with links.
+ */
+function places_info_tip(): string
+{
+    static $count = 0;
+    $id = 'places-tip-' . (++$count);
+    $link = static fn (string $url, string $text): string => '<a href="' . e($url) . '" target="_blank" rel="noopener noreferrer">' . e($text) . '</a>';
+    return '<span class="help-tip info-tip">'
+        . '<button type="button" class="help-tip-button" aria-expanded="false" aria-controls="' . $id . '" aria-describedby="' . $id . '">'
+        . '<span aria-hidden="true">i</span><span class="sr-only">About the place suggestions</span></button>'
+        . '<span class="help-tip-bubble" id="' . $id . '" role="note">Place suggestions come from '
+        . $link('https://www.geonames.org/', 'GeoNames') . ', licensed under '
+        . $link('https://creativecommons.org/licenses/by/4.0/', 'CC BY 4.0')
+        . '. The list is kept on this site, so what you type isn\'t sent anywhere else.</span></span>';
+}
+
 /** Accessibility options a visitor can switch on (kept in the "a11y" cookie). */
 const A11Y_OPTIONS = ['text-lg', 'text-xl', 'contrast', 'readable', 'links', 'spacing', 'motion',
     'targets', 'hidephotos', 'helptext', 'readaloud'];
@@ -388,6 +407,15 @@ function render_header(string $title): void
     <?php foreach (take_flashes() as $f): ?>
         <div class="flash flash-<?= e($f['type']) ?>" role="status"><?= e($f['message']) ?></div>
     <?php endforeach; ?>
+    <?php // "Listing removed. Undo", once, on the page after removing (see listing-action.php). ?>
+    <?php if ($undo = take_undo_removal()): ?>
+        <form method="post" action="listing-action" class="flash flash-success undo-bar" role="status" data-undo-bar>
+            <?= csrf_field() ?>
+            <?php foreach ($undo as $undoId): ?><input type="hidden" name="ids[]" value="<?= (int) $undoId ?>"><?php endforeach; ?>
+            <span><?= count($undo) === 1 ? 'Listing removed.' : count($undo) . ' listings removed.' ?> Existing messages are kept.</span>
+            <button type="submit" class="button small" name="action" value="undo_remove">Undo</button>
+        </form>
+    <?php endif; ?>
     <!--ee-error-summary-->
 <?php
 }
@@ -574,7 +602,7 @@ function account_fields(array $v, array $errors): void
     <input id="email" name="email" type="email" value="<?= e($v['email']) ?>" autocomplete="email" required>
     <?= field_error($errors, 'email') ?>
 
-    <label for="area">Your general area <span class="hint">optional, e.g. a town or neighbourhood, never your address</span></label>
+    <div class="label-row"><label for="area">Your general area <span class="hint">optional, e.g. a town or neighbourhood, never your address</span></label><?= places_info_tip() ?></div>
     <input id="area" name="area" value="<?= e($v['area']) ?>" list="area-suggestions" autocomplete="off"><?= area_datalist() ?>
 
     <label for="password">Password <span class="hint">at least 10 characters</span></label>
@@ -696,6 +724,12 @@ function favourite_ids(): array
     return $ids;
 }
 
+function pin_svg(): string
+{
+    return '<svg aria-hidden="true" viewBox="0 0 24 24" focusable="false" width="14" height="14">'
+        . '<path d="M9 3h6l-1 6 4 4H6l4-4-1-6zM12 13v8"/></svg>';
+}
+
 function heart_svg(): string
 {
     return '<svg aria-hidden="true" viewBox="0 0 24 24" focusable="false" width="22" height="22">'
@@ -799,7 +833,7 @@ function listing_card(array $l, string $href = 'listing?id='): string
                     <span><?= e(mb_substr(category_name($l['category']), 0, 1)) ?></span>
                 <?php endif; ?>
             </a>
-            <?php if (!empty($l['reserved'])): ?><span class="card-flag">Reserved</span><?php elseif (!empty($l['is_new'])): ?><span class="card-flag card-flag-new">New<span class="sr-only"> since your last visit</span></span><?php endif; ?>
+            <?php if (($l['status'] ?? '') === 'done'): ?><span class="card-flag card-flag-sold">Sold</span><?php elseif (!empty($l['reserved'])): ?><span class="card-flag">Reserved</span><?php elseif (!empty($l['is_new'])): ?><span class="card-flag card-flag-new">New<span class="sr-only"> since your last visit</span></span><?php endif; ?>
             <?php if ($isDemo): ?>
                 <?php if (!empty($l['demo_favourites'])): ?><span class="heart heart-static"><?= heart_svg() ?><span class="heart-count"><?= (int) $l['demo_favourites'] ?></span></span><?php endif; ?>
             <?php else: ?>

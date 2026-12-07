@@ -399,7 +399,7 @@ $facetList = function (string $param, string $current, string $anyLabel, string 
             echo $pill('area', 'Area', $area !== '',
                 $facetList('area', $area, 'Anywhere', $facetInput('area', $area, 'Area', 'Or type an area', 'e.g. Gloucester',
                     $facets['area'] ? '' : ' list="area-suggestions"') . ($facets['area'] ? '' : area_datalist()))
-                . '<p class="hint">Only listings that show an area can match.</p>', true);
+                . '<p class="hint">Only listings that show an area can match. ' . places_info_tip() . '</p>', true);
             if ($moreFields) {
                 $morePanel = '';
                 foreach ($moreFields as $key => $field) {

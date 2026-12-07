@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const APP_VERSION = 'v1.3.0';
+const APP_VERSION = 'v1.3.5';
 const APP_UPDATE_REPOSITORY = 'MichelleFindlay/EuphoriaExchange';
 const APP_UPDATE_CHECK_INTERVAL = 21600;
 const APP_UPDATE_MAX_ARCHIVE_BYTES = 52428800;

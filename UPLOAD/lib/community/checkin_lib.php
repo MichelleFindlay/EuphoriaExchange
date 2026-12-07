@@ -94,6 +94,47 @@ function meetup_checkin_scan(): int
     return $sent;
 }
 
+/** How long before an agreed meet-up both people get a reminder. */
+const MEETUP_REMINDER_MINUTES = 120;
+
+/**
+ * Reminds both people about an agreed (accepted) meet-up coming up in the next couple of hours,
+ * with the time, the place and a safety tip. Each plan is reminded about once. Returns how many plans.
+ */
+function meetup_reminder_scan(): int
+{
+    $rows = db()->query(
+        "SELECT p.id, p.listing_id, p.proposer_id, p.recipient_id, p.starts_at, p.location, l.title
+         FROM meetup_proposals p JOIN listings l ON l.id = p.listing_id
+         WHERE p.status = 'accepted' AND p.reminder_sent_at IS NULL
+           AND p.starts_at > UTC_TIMESTAMP() AND p.starts_at <= UTC_TIMESTAMP() + INTERVAL " . MEETUP_REMINDER_MINUTES . " MINUTE
+         ORDER BY p.starts_at LIMIT 100"
+    )->fetchAll();
+    $mark = db()->prepare('UPDATE meetup_proposals SET reminder_sent_at = UTC_TIMESTAMP() WHERE id = ? AND reminder_sent_at IS NULL');
+    $sent = 0;
+    foreach ($rows as $p) {
+        $mark->execute([(int) $p['id']]);
+        if (!$mark->rowCount() || member_blocked_between((int) $p['proposer_id'], (int) $p['recipient_id'])) {
+            continue; // another run got there first, or one of them has since blocked the other
+        }
+        $sent++;
+        $when = meetup_proposal_when((string) $p['starts_at']);
+        $people = [(int) $p['proposer_id'] => (int) $p['recipient_id'], (int) $p['recipient_id'] => (int) $p['proposer_id']];
+        foreach ($people as $userId => $otherId) {
+            $url = 'messages?listing=' . (int) $p['listing_id'] . '&with=' . $otherId . '#meetup-proposals';
+            $body = "Your meet-up about “{$p['title']}” is on {$when} at {$p['location']}. "
+                . 'Meet somewhere public, tell a friend where you\'re going, and trust your instincts: it\'s fine to leave.';
+            try {
+                create_notification($userId, 'meetup_reminder', 'Meet-up coming up', $body, $url);
+                send_push_to_user($userId, 'Meet-up coming up', "{$when} at {$p['location']}. Meet somewhere public and tell a friend.", $url, 'reminder-' . (int) $p['id']);
+            } catch (Throwable $ex) {
+                error_log('Euphoria Exchange: meet-up reminder could not be sent for plan ' . (int) $p['id'] . ': ' . $ex->getMessage());
+            }
+        }
+    }
+    return $sent;
+}
+
 /** When cron isn't running, check every few minutes during normal browsing instead. */
 function maybe_run_checkin_scan(): void
 {
@@ -107,6 +148,8 @@ function maybe_run_checkin_scan(): void
     try {
         set_setting('checkin_scan_last', gmdate('Y-m-d H:i:s')); // first, so parallel page views don't all scan
         meetup_checkin_scan();
+        meetup_reminder_scan();
+        purge_removed_listings(); // removals that can no longer be undone
     } catch (Throwable $ex) {
         error_log('Euphoria Exchange: meet-up check-in scan failed: ' . $ex->getMessage());
     }

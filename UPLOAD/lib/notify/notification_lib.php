@@ -16,6 +16,8 @@ const MEMBER_NOTIFICATION_TYPES = [
     'saved_search',
     'price_drop',
     'listing_sold',
+    'break_over',
+    'meetup_reminder',
 ];
 
 /** How many notifications the header dropdown shows (the page shows the rest). */

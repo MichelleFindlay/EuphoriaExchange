@@ -121,6 +121,11 @@ $db->prepare("INSERT INTO meetup_proposals (listing_id, proposer_id, recipient_i
               VALUES (?, ?, ?, ?, 'Community hall', 'accepted')")
     ->execute([$listingId, $sellerId, $memberId, gmdate('Y-m-d H:i:s', time() - 7200)]);
 $checkinProposalId = (int) $db->lastInsertId();
+// A meet-up in an hour, so the reminder goes out.
+$db->prepare("INSERT INTO meetup_proposals (listing_id, proposer_id, recipient_id, starts_at, location, status)
+              VALUES (?, ?, ?, ?, 'Library steps', 'accepted')")
+    ->execute([$listingId, $memberId, $sellerId, gmdate('Y-m-d H:i:s', time() + 3600)]);
+$soonProposalId = (int) $db->lastInsertId();
 $db->prepare('INSERT INTO saved_listings (user_id, listing_id) VALUES (?, ?)')->execute([$memberId, $listingId]);
 $db->prepare("INSERT INTO wanted_posts (user_id, category, subcategory, title, description, size) VALUES (?, 'clothing', 'tops', ?, ?, 'UK 14')")
     ->execute([$memberId, 'Looking for a navy top', 'Any style, size UK 14 please.']);
@@ -142,7 +147,7 @@ $db->prepare("INSERT INTO bundles (user_id, title, status) VALUES (?, 'Bundle wa
 $pendingBundleId = (int) $db->lastInsertId();
 save_bundle_listings($pendingBundleId, [$listingId, $swapId]);
 save_listing_photos($listingId, [['file' => str_repeat('a', 32) . '.jpg', 'alt' => 'Navy top laid flat']]);
-$pausedId = $newUser('paused', ['listings_paused_at' => gmdate('Y-m-d H:i:s')]);
+$pausedId = $newUser('paused', ['listings_paused_at' => gmdate('Y-m-d H:i:s'), 'away_until' => gmdate('Y-m-d', strtotime('+10 days'))]);
 $pausedListingId = $newListing($pausedId, ['title' => 'Listed by someone on a break']);
 $db->prepare("INSERT INTO messages (listing_id, sender_id, recipient_id, body, listing_refs, bundle_id) VALUES (?, ?, ?, ?, ?, ?)")
     ->execute([$listingId, $memberId, $sellerId, 'Could I take the whole bundle?', (string) $swapId, $bundleId]);
@@ -171,9 +176,9 @@ for ($i = 0; $i < 50 && @file_get_contents($base . 'rules') === false; $i++) {
 }
 
 /* ---------- 4. A tiny HTTP client with cookies ---------- */
-function http(string $method, string $url, array $cookies = [], array $post = []): array
+function http(string $method, string $url, array $cookies = [], array $post = [], array $extraHeaders = []): array
 {
-    $headers = [];
+    $headers = $extraHeaders;
     if ($cookies) {
         $headers[] = 'Cookie: ' . implode('; ', array_map(fn ($k, $v) => "$k=$v", array_keys($cookies), $cookies));
     }
@@ -232,6 +237,9 @@ $pages = array_merge($pages, [
     'help', 'easy-read', 'accessibility',
     // Drafts (only their writer sees them), a sold listing, and "new since your last visit".
     "listing-form?id={$draftId}", "listing?id={$draftId}", 'my-listings?filter=drafts', "listing?id={$soldId}", '?new=1',
+    // Show sold on a profile, and a member on a break with a return date.
+    "member?id={$memberId}&sold=1", "messages?listing={$pausedListingId}&with={$pausedId}",
+    "meetup-plan-calendar?id={$soonProposalId}",
     // Each Account page (see ACCOUNT_SECTIONS in lib/core/layout.php).
     'account?section=sizes', 'account?section=muted', 'account?section=notifications', 'account?section=password', 'account?section=security',
 ]);
@@ -527,6 +535,146 @@ try {
         $problems[] = '[member] an archived conversation should leave the inbox and show under Archived';
     }
     http('POST', $base . 'conversation-action', $cookies, ['csrf' => $csrf, 'listing_id' => $listingId, 'with_id' => $sellerId, 'action' => 'unarchive']);
+
+    // Pinning keeps a conversation at the top of the inbox, marked as pinned.
+    http('POST', $base . 'conversation-action', $cookies, ['csrf' => $csrf, 'listing_id' => $listingId, 'with_id' => $sellerId, 'action' => 'pin']);
+    [, $inbox] = http('GET', $base . 'messages', $cookies);
+    if (!preg_match('/<li class="[^"]*pinned[^"]*">\s*<a href="' . preg_quote($threadLink, '/') . '/', $inbox)) {
+        $problems[] = '[member] a pinned conversation should show as pinned in the inbox';
+    }
+    http('POST', $base . 'conversation-action', $cookies, ['csrf' => $csrf, 'listing_id' => $listingId, 'with_id' => $sellerId, 'action' => 'unpin']);
+
+    // "Add to calendar" for an agreed meet-up: a calendar file, only for the two people in it.
+    [$status, $body] = http('GET', $base . "meetup-plan-calendar?id={$proposalId}", $cookies);
+    if ($status !== 200 || !str_contains($body, 'BEGIN:VCALENDAR') || !str_contains($body, 'Community hall')) {
+        $problems[] = "[member] an agreed meet-up didn't download as a calendar file (HTTP {$status})";
+    }
+    [$status] = http('GET', $base . "meetup-plan-calendar?id={$proposalId}", login($base, 'moderator', $password));
+    if ($status !== 404) {
+        $problems[] = "[moderator] someone else's meet-up plan shouldn't download (HTTP {$status})";
+    }
+
+    // Folding the quick replies is remembered on the account, and the next page starts folded.
+    [$status, $body] = http('POST', $base . 'preference', $cookies, ['csrf' => $csrf, 'name' => 'quick_replies_folded', 'value' => '1']);
+    [, $threadPage] = http('GET', $base . "messages?listing={$listingId}&with={$sellerId}", $cookies);
+    if (!str_contains($body, '"ok":true') || (int) $db->query("SELECT quick_replies_folded FROM users WHERE id = {$memberId}")->fetchColumn() !== 1
+        || !str_contains($threadPage, '<details class="quick-replies" data-preference="quick_replies_folded">')) {
+        $problems[] = "[member] folding the quick replies wasn't remembered (HTTP {$status})";
+    }
+    [$status] = http('POST', $base . 'preference', $cookies, ['csrf' => $csrf, 'name' => 'is_admin', 'value' => '1']);
+    if ($status !== 400 || (int) $db->query("SELECT is_admin FROM users WHERE id = {$memberId}")->fetchColumn() !== 0) {
+        $problems[] = "[member] only the listed preferences can be changed (HTTP {$status})";
+    }
+    http('POST', $base . 'preference', $cookies, ['csrf' => $csrf, 'name' => 'quick_replies_folded', 'value' => '0']);
+
+    // "Kit is typing…": the member is told while the seller is typing, unless the seller hides their last seen time.
+    $db->prepare('INSERT INTO typing_states (user_id, listing_id, other_id, typed_at) VALUES (?, ?, ?, UTC_TIMESTAMP())')
+        ->execute([$sellerId, $listingId, $memberId]);
+    [$status, $body] = http('POST', $base . 'typing', $cookies, ['action' => 'check', 'listing' => $listingId, 'with' => $sellerId]);
+    if ($status !== 200 || !str_contains($body, '"typing":true')) {
+        $problems[] = "[member] the other person typing wasn't shown (HTTP {$status}) " . mb_substr($body, 0, 100);
+    }
+    $db->prepare('UPDATE users SET show_last_seen = 0 WHERE id = ?')->execute([$sellerId]);
+    [, $body] = http('POST', $base . 'typing', $cookies, ['action' => 'check', 'listing' => $listingId, 'with' => $sellerId]);
+    if (!str_contains($body, '"typing":false')) {
+        $problems[] = '[member] typing should stay private for members who hide their last seen time';
+    }
+    $db->prepare('UPDATE users SET show_last_seen = 1 WHERE id = ?')->execute([$sellerId]);
+    [, $threadPage] = http('GET', $base . "messages?listing={$listingId}&with={$sellerId}", $cookies);
+    if (!str_contains($threadPage, 'id="typing-indicator"')) {
+        $problems[] = '[member] the conversation should have a place to show "is typing…"';
+    }
+
+    // Profile badges: the admin's profile shows "Site team"; hiding all badges takes the row away.
+    [, $adminProfile] = http('GET', $base . "member?id={$adminId}", $cookies);
+    if (!str_contains($adminProfile, 'class="profile-badges"') || !str_contains($adminProfile, 'Site team')) {
+        $problems[] = '[member] the admin\'s profile should show the "Site team" badge';
+    }
+    $db->exec("UPDATE users SET hidden_badges = 'all' WHERE id = {$adminId}");
+    [, $adminProfile] = http('GET', $base . "member?id={$adminId}", $cookies);
+    if (str_contains($adminProfile, 'class="profile-badges"')) {
+        $problems[] = '[member] badges a member has hidden should not show';
+    }
+    $db->exec("UPDATE users SET hidden_badges = '' WHERE id = {$adminId}");
+
+    // Searching your own messages finds the conversation (sent as a POST, so it's not in any address).
+    [$status, $found] = http('POST', $base . 'messages', $cookies, ['csrf' => $csrf, 'search' => 'still available']);
+    if ($status !== 200 || !str_contains($found, 'search-result-list') || !str_contains($found, $threadLink)) {
+        $problems[] = "[member] searching messages didn't find the conversation (HTTP {$status})";
+    }
+
+    // "Mark as unread" puts the other person's newest message back to unread.
+    http('POST', $base . 'conversation-action', $cookies, ['csrf' => $csrf, 'listing_id' => $listingId, 'with_id' => $sellerId, 'action' => 'unread']);
+    if ($db->query("SELECT read_at FROM messages WHERE listing_id = {$listingId} AND sender_id = {$sellerId} AND recipient_id = {$memberId} ORDER BY id DESC LIMIT 1")->fetchColumn() !== null) {
+        $problems[] = '[member] "Mark as unread" should make their newest message unread again';
+    }
+
+    // Replying to a particular message links it and shows the quote.
+    $sellerMessageId = (int) $db->query("SELECT MAX(id) FROM messages WHERE listing_id = {$listingId} AND sender_id = {$sellerId} AND recipient_id = {$memberId}")->fetchColumn();
+    http('POST', $base . "messages?listing={$listingId}&with={$sellerId}", $cookies, ['csrf' => $csrf, 'body' => 'Saturday works for me', 'reply_to' => $sellerMessageId]);
+    $replyId = (int) $db->query("SELECT id FROM messages WHERE body = 'Saturday works for me' ORDER BY id DESC LIMIT 1")->fetchColumn();
+    [, $threadPage] = http('GET', $base . "messages?listing={$listingId}&with={$sellerId}", $cookies);
+    if ((int) $db->query("SELECT reply_to_id FROM messages WHERE id = {$replyId}")->fetchColumn() !== $sellerMessageId || !str_contains($threadPage, 'class="bubble-quote"')) {
+        $problems[] = '[member] a reply should be linked to the message it answers and show the quote';
+    }
+
+    // Reacting, then deleting your own message (its text is then gone for members, kept for moderators).
+    $json = ['Accept: application/json'];
+    [$status, $body] = http('POST', $base . 'message-action', $cookies, ['csrf' => $csrf, 'action' => 'react', 'message_id' => $sellerMessageId, 'reaction' => 'heart'], $json);
+    if ($status !== 200 || !str_contains($body, '"heart":[1,true]')) {
+        $problems[] = "[member] a reaction wasn't added (HTTP {$status}) " . mb_substr($body, 0, 120);
+    }
+    [$status] = http('POST', $base . 'message-action', $cookies, ['csrf' => $csrf, 'action' => 'delete', 'message_id' => $replyId], $json);
+    [, $threadPage] = http('GET', $base . "messages?listing={$listingId}&with={$sellerId}", $cookies);
+    [, $inboxPage] = http('GET', $base . 'messages', $cookies);
+    if ($status !== 200 || $db->query("SELECT deleted_at FROM messages WHERE id = {$replyId}")->fetchColumn() === null
+        || str_contains($threadPage, 'Saturday works for me') || str_contains($inboxPage, 'Saturday works for me') || !str_contains($threadPage, 'You deleted this message')) {
+        $problems[] = "[member] deleting your message should hide its text from the conversation and inbox (HTTP {$status})";
+    }
+    [$status] = http('POST', $base . 'message-action', $cookies, ['csrf' => $csrf, 'action' => 'delete', 'message_id' => $sellerMessageId], $json);
+    if ($status !== 400 || $db->query("SELECT deleted_at FROM messages WHERE id = {$sellerMessageId}")->fetchColumn() !== null) {
+        $problems[] = "[member] you shouldn't be able to delete someone else's message (HTTP {$status})";
+    }
+
+    // Muting a conversation.
+    http('POST', $base . 'conversation-action', $cookies, ['csrf' => $csrf, 'listing_id' => $listingId, 'with_id' => $sellerId, 'action' => 'mute']);
+    if ((int) $db->query("SELECT muted FROM conversation_states WHERE user_id = {$memberId} AND listing_id = {$listingId} AND other_id = {$sellerId}")->fetchColumn() !== 1) {
+        $problems[] = '[member] muting a conversation wasn\'t saved';
+    }
+    http('POST', $base . 'conversation-action', $cookies, ['csrf' => $csrf, 'listing_id' => $listingId, 'with_id' => $sellerId, 'action' => 'unmute']);
+
+    // "New messages" line above unread messages, and "Seen" only when both have read receipts on.
+    $send->execute([$listingId, $sellerId, $memberId, 'Are you still coming?']);
+    $db->exec("UPDATE messages SET seen_at = UTC_TIMESTAMP() WHERE listing_id = {$listingId} AND sender_id = {$memberId} AND deleted_at IS NULL");
+    $db->exec("UPDATE users SET read_receipts = 1 WHERE id IN ({$memberId}, {$sellerId})");
+    [, $threadPage] = http('GET', $base . "messages?listing={$listingId}&with={$sellerId}", $cookies);
+    if (!str_contains($threadPage, 'id="new-messages"')) {
+        $problems[] = '[member] a "New messages" line should mark where unread messages start';
+    }
+    if (!str_contains($threadPage, 'data-seen')) {
+        $problems[] = '[member] "Seen" should show when both members have read receipts on';
+    }
+    $db->exec("UPDATE users SET read_receipts = 0 WHERE id = {$sellerId}");
+    [, $threadPage] = http('GET', $base . "messages?listing={$listingId}&with={$sellerId}", $cookies);
+    if (str_contains($threadPage, 'data-seen')) {
+        $problems[] = '[member] "Seen" must not show unless both members have read receipts on';
+    }
+    $db->exec("UPDATE users SET read_receipts = 0 WHERE id = {$memberId}");
+
+    // Removing a listing offers Undo, which brings it back as it was.
+    http('POST', $base . 'listing-action', $cookies, ['csrf' => $csrf, 'id' => $freeId, 'action' => 'delete']);
+    $removed = $db->query("SELECT status, removed_from FROM listings WHERE id = {$freeId}")->fetch();
+    [, $undoPage] = http('GET', $base . 'my-listings', $cookies);
+    if (($removed['status'] ?? '') !== 'removed' || ($removed['removed_from'] ?? '') !== 'active') {
+        $problems[] = '[member] removing a listing should hide it and remember it was live';
+    }
+    if (!str_contains($undoPage, 'data-undo-bar') || !str_contains($undoPage, 'value="undo_remove"')) {
+        $problems[] = '[member] the page after removing a listing should offer Undo';
+    }
+    http('POST', $base . 'listing-action', $cookies, ['csrf' => $csrf, 'ids' => [$freeId], 'action' => 'undo_remove']);
+    if ($db->query("SELECT status FROM listings WHERE id = {$freeId}")->fetchColumn() !== 'active') {
+        $problems[] = '[member] Undo should bring a removed listing back';
+    }
 
     // Reporting a bundle.
     http('POST', $base . "report?type=bundle&id={$bundleId}", $cookies, ['csrf' => $csrf, 'reason' => 'spam', 'details' => 'Smoke test bundle report']);

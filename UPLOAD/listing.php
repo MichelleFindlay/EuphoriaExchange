@@ -240,7 +240,8 @@ render_header($l['title']);
                         <button class="button ghost" name="action" value="reopen">Relist</button>
                     <?php endif; ?>
                 </form>
-                <form method="post" action="listing-action" class="inline" data-confirm="Remove this listing from the site? Existing conversations and messages will be kept.">
+                <?php // No "are you sure?": the next page offers Undo instead. ?>
+                <form method="post" action="listing-action" class="inline">
                     <?= csrf_field() ?>
                     <input type="hidden" name="id" value="<?= (int) $l['id'] ?>">
                     <button class="button danger" name="action" value="delete">Remove listing</button>
