@@ -18,7 +18,7 @@ if ($listingId && $withId) {
     $stmt->execute([$listingId]);
     $listing = $stmt->fetch();
 
-    $stmt = db()->prepare('SELECT id, email, display_name, pronouns, email_notify_new_message, is_banned, approval, email_verified_at, listings_paused_at, away_message, away_until FROM users WHERE id = ?');
+    $stmt = db()->prepare('SELECT id, email, display_name, pronouns, email_notify_new_message, is_banned, approval, email_verified_at, listings_paused_at, away_message, away_until, read_receipts FROM users WHERE id = ?');
     $stmt->execute([$withId]);
     $other = $stmt->fetch();
 
