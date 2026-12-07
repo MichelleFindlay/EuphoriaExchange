@@ -83,6 +83,9 @@ const REPLY_TIME_MIN_REPLIES = 3;
  */
 function reply_time_label(int $userId): string
 {
+    if (!feature_on('reply_time')) {
+        return '';
+    }
     try {
         $stmt = db()->prepare(
             'SELECT listing_id, sender_id, recipient_id, created_at FROM messages

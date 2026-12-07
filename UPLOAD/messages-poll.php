@@ -45,7 +45,7 @@ if ($listingId || $withId) {
     )->execute([$listingId, $withId, $me, $after]);
 
     $stmt = db()->prepare(
-        'SELECT id, sender_id, body, risk_flags, listing_refs, bundle_id, created_at, deleted_at, reply_to_id FROM messages
+        'SELECT id, sender_id, body, risk_flags, listing_refs, bundle_id, created_at, deleted_at, hidden_at, reply_to_id FROM messages
          WHERE listing_id = ? AND id > ?
            AND ((sender_id = ? AND recipient_id = ?) OR (sender_id = ? AND recipient_id = ?))
          ORDER BY id LIMIT 100'
@@ -57,13 +57,14 @@ if ($listingId || $withId) {
     $replyTargets = reply_targets_for($rows);
     // A deleted message's text and photos never go to the two members (moderators still see them).
     $messages = array_map(static function (array $message) use ($me, $refs, $photos, $replyTargets): array {
-        $deleted = !empty($message['deleted_at']);
+        $deleted = !empty($message['deleted_at']) || !empty($message['hidden_at']);
         $target = $replyTargets[(int) ($message['reply_to_id'] ?? 0)] ?? null;
         return [
             'id' => (int) $message['id'],
             'sender_id' => (int) $message['sender_id'],
             'body' => $deleted ? '' : $message['body'],
             'deleted' => $deleted,
+            'hidden' => !empty($message['hidden_at']),
             'warning' => !$deleted && (int) $message['sender_id'] !== $me ? message_risk_warning((string) $message['risk_flags']) : '',
             'time' => nice_date($message['created_at']),
             'refs' => $deleted ? ['bundle' => null, 'listings' => []] : ($refs[(int) $message['id']] ?? ['bundle' => null, 'listings' => []]),
@@ -77,7 +78,7 @@ if ($listingId || $withId) {
     // Changes to messages already on the page: reactions, deletions and "Seen" (read receipts are
     // only shown when both members have them switched on).
     $recentStmt = db()->prepare(
-        'SELECT id, deleted_at FROM messages WHERE listing_id = ?
+        'SELECT id, IFNULL(deleted_at, hidden_at) AS deleted_at, hidden_at FROM messages WHERE listing_id = ?
            AND ((sender_id = ? AND recipient_id = ?) OR (sender_id = ? AND recipient_id = ?))
          ORDER BY id DESC LIMIT 100'
     );
@@ -86,8 +87,10 @@ if ($listingId || $withId) {
     $otherStmt = db()->prepare('SELECT read_receipts FROM users WHERE id = ?');
     $otherStmt->execute([$withId]);
     $changes = [
-        'reactions' => message_reactions_json(message_reactions_for(array_column($recent, 'id')), $me),
+        'reactions' => feature_on('reactions') ? message_reactions_json(message_reactions_for(array_column($recent, 'id')), $me) : [],
+        'reactions_on' => feature_on('reactions'),
         'deleted' => array_values(array_map('intval', array_column(array_filter($recent, static fn (array $r): bool => $r['deleted_at'] !== null), 'id'))),
+        'hidden' => array_values(array_map('intval', array_column(array_filter($recent, static fn (array $r): bool => $r['hidden_at'] !== null), 'id'))),
         'seen_id' => read_receipts_shared($user, ['read_receipts' => (int) $otherStmt->fetchColumn()]) ? newest_seen_message($listingId, $me, $withId) : 0,
     ];
 

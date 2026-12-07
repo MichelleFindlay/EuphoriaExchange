@@ -11,10 +11,19 @@ $joinNote = '';
 $errors = [];
 $v = ['username' => '', 'display_name' => '', 'email' => '', 'pronouns' => '', 'area' => ''];
 
+$signupMode = signup_mode();
 if (is_post()) {
     verify_csrf();
 
     [$v, $password, $errors] = validate_account($_POST);
+    // Paused, closed, or invite only (Settings): checked before anything is created.
+    if (site_paused()) {
+        $errors['invite_code'] = site_pause_message();
+    } elseif ($signupMode === 'closed') {
+        $errors['invite_code'] = 'Joining is closed at the moment.';
+    } elseif ($signupMode === 'invite' && normalise_invite_code(input($_POST, 'invite_code', 30)) === '') {
+        $errors['invite_code'] = 'Enter the invite code you were given.';
+    }
     if (empty($_POST['age_ok'])) {
         $errors['age_ok'] = 'You need to be ' . (int) config('min_age') . ' or over to join, as people meet in person.';
     }
@@ -26,6 +35,10 @@ if (is_post()) {
     }
     $joinNote = $approvalOn ? input($_POST, 'join_note', 1000) : '';
 
+    // The invite code is only used up once everything else is right, so a missed box doesn't waste it.
+    if (!$errors && $signupMode === 'invite' && !use_invite_code(input($_POST, 'invite_code', 30))) {
+        $errors['invite_code'] = 'That invite code isn\'t right, has been used up or has expired. Check it with whoever gave it to you.';
+    }
     if (!$errors) {
         $newId = create_account($v, $password, false, $approvalOn, $joinNote);
         log_in(['id' => $newId]);
@@ -45,8 +58,17 @@ render_header('Join');
     <h1>Join <?= e(site_name()) ?></h1>
     <p class="lede">A community space for selling and swapping clothes, gear and skills in person.</p>
 
+    <?php if ($signupMode === 'closed' || site_paused()): ?>
+        <p class="flash flash-info"><?= e(site_paused() ? site_pause_message() : 'Joining is closed at the moment. Please check back later.') ?></p>
+    <?php endif; ?>
     <form method="post" novalidate>
         <?= csrf_field() ?>
+
+        <?php if ($signupMode === 'invite'): ?>
+            <label for="invite_code">Invite code <span class="hint">joining is by invitation; ask a member of the site team</span></label>
+            <input id="invite_code" name="invite_code" maxlength="30" autocomplete="off" autocapitalize="characters" value="<?= e(input($_POST, 'invite_code', 30)) ?>" required>
+        <?php endif; ?>
+        <?= field_error($errors, 'invite_code') ?>
 
         <?php account_fields($v, $errors); ?>
 

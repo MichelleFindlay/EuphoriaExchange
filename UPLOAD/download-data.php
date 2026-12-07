@@ -80,7 +80,8 @@ if (!empty($user['profile_photo']) && preg_match('/^[a-f0-9]{32}\.(jpg|png|webp|
 $messages = $rows(
     "SELECT m.created_at, m.read_at, IF(m.sender_id = ?, 'sent', 'received') AS direction,
             other.display_name AS other_member, l.title AS about_listing,
-            IF(m.deleted_at IS NOT NULL AND m.sender_id <> ?, '(message deleted by the sender)', m.body) AS body, m.id AS message_ref
+            CASE WHEN m.hidden_at IS NOT NULL THEN '(hidden by a moderator)'
+                 WHEN m.deleted_at IS NOT NULL AND m.sender_id <> ? THEN '(message deleted by the sender)' ELSE m.body END AS body, m.id AS message_ref
      FROM messages m
      JOIN users other ON other.id = IF(m.sender_id = ?, m.recipient_id, m.sender_id)
      LEFT JOIN listings l ON l.id = m.listing_id

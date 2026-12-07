@@ -16,6 +16,8 @@ require __DIR__ . '/../UPLOAD/lib/community/conversation_lib.php';
 require __DIR__ . '/../UPLOAD/lib/community/message_tools_lib.php';
 require __DIR__ . '/../UPLOAD/lib/community/checkin_lib.php';
 require __DIR__ . '/../UPLOAD/lib/core/layout.php';
+require __DIR__ . '/../UPLOAD/lib/core/flags_lib.php';
+require __DIR__ . '/../UPLOAD/lib/core/site_options_lib.php';
 require __DIR__ . '/../UPLOAD/lib/members/moderation_lib.php';
 require __DIR__ . '/../UPLOAD/lib/core/markdown_lib.php';
 require __DIR__ . '/../UPLOAD/lib/listings/house_rules.php';
@@ -595,6 +597,28 @@ $assert(message_reactions_json([9 => ['heart' => [1, 2], 'check' => [3]]], 2) ==
 $assert(inbox_preview(['sender_id' => 2, 'body' => '', 'deleted_at' => '2026-12-07 11:00:00'], 1) === 'Message deleted'
     && inbox_preview(['sender_id' => 1, 'body' => 'See you then', 'deleted_at' => null], 1) === 'You: See you then',
     'the inbox never shows a deleted message\'s text');
+$flagCss = (string) file_get_contents(__DIR__ . '/../UPLOAD/css/style.css');
+$flagsOk = isset(PRIDE_FLAGS[PRIDE_FLAG_DEFAULTS['header']], PRIDE_FLAGS[PRIDE_FLAG_DEFAULTS['footer']]);
+foreach (PRIDE_FLAGS as $flagKey => [$flagName, $flagCredit, $flagColours]) {
+    $flagsOk = $flagsOk && $flagName !== '' && $flagCredit !== '' && count($flagColours) >= 2
+        && !array_filter($flagColours, static fn (string $c): bool => !preg_match('/^[0-9A-F]{6}$/', $c))
+        && str_contains($flagCss, '.flag-' . str_replace('_', '-', $flagKey) . ' { --flag: linear-gradient(');
+}
+$assert($flagsOk, 'every pride flag has a name, a credit, real colours and its CSS class (regenerate the CSS when adding one)');
+// Admin options (no database here, so every setting falls back to its default).
+$assert(site_limit('new_account_days') === 3 && site_limit('message_delete_minutes') === 10 && site_limit('undo_minutes') === 10
+    && feature_on('typing') && feature_on('offline_messages') && signup_mode() === 'open' && !site_paused() && default_show_last_seen(),
+    'site options default to how the site has always worked');
+$assert(moderator_can(['is_admin' => 1], 'see_emails') && moderator_can(['is_moderator' => 1], 'review') && moderator_can(['is_moderator' => 1], 'reports')
+    && !moderator_can(['is_moderator' => 1], 'members') && !moderator_can(['is_moderator' => 1], 'see_emails')
+    && !moderator_can(['is_moderator' => 0], 'review') && !moderator_can(['is_moderator' => 1, 'is_banned' => 1], 'review') && !moderator_can(null, 'review'),
+    'moderators start with review and reports only; admins can do everything; members and suspended accounts nothing');
+$assert(normalise_invite_code(' ab-cd 23 ') === 'ABCD23' && normalise_invite_code('---') === '', 'invite codes ignore spaces, dashes and case');
+$assert(messaging_paused(['messages_paused_until' => gmdate('Y-m-d H:i:s', time() + 3600)]) && !messaging_paused(['messages_paused_until' => gmdate('Y-m-d H:i:s', time() - 60)])
+    && !messaging_paused(['messages_paused_until' => null]) && listings_under_review(['review_until' => gmdate('Y-m-d H:i:s', time() + 86400)]),
+    'temporary restrictions last until their date, then end by themselves');
+$assert(array_keys(badge_rules(['manual' => ['welcomer', 'host', 'nonsense']])) === ['host', 'welcomer'],
+    'badges given by admins show (in the fixed order); unknown ones are ignored');
 $noBadges = badge_rules([]);
 $someBadges = badge_rules(['good_swaps' => 30, 'meetups_kept' => 4, 'meetups_missed' => 0, 'free_given' => 5, 'years' => 3,
     'listings_total' => 10, 'listings_complete' => 7, 'photos_total' => 10, 'photos_described' => 9, 'team' => true]);

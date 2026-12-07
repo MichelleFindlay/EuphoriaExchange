@@ -147,6 +147,8 @@ foreach ([
     'listings/size_lib.php',
     'community/scam_lib.php',
     'listings/offer_lib.php',
+    'core/flags_lib.php',
+    'core/site_options_lib.php',
     'core/layout.php',
 ] as $libFile) {
     require __DIR__ . '/lib/' . $libFile;

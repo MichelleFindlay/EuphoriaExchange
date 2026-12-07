@@ -514,7 +514,7 @@
         });
       }
     };
-    var markDeleted = function (row) {
+    var markDeleted = function (row, byTeam) {
       if (!row || row.classList.contains('is-deleted')) return;
       row.classList.add('is-deleted');
       var mine = row.classList.contains('mine');
@@ -522,7 +522,7 @@
         .forEach(function (el) { el.remove(); });
       var note = document.createElement('div');
       note.className = 'bubble-body bubble-deleted';
-      note.textContent = mine ? 'You deleted this message' : 'Message deleted';
+      note.textContent = byTeam ? 'Hidden by a moderator' : (mine ? 'You deleted this message' : 'Message deleted');
       var anchor = row.querySelector('.message-anchor');
       row.insertBefore(note, anchor ? anchor.nextSibling : row.firstChild);
     };
@@ -539,7 +539,10 @@
     };
     var applyChanges = function (changes) {
       if (!changes) return;
-      (changes.deleted || []).forEach(function (id) { markDeleted(messageThread.querySelector('.bubble[data-message-id="' + id + '"]')); });
+      var byTeam = changes.hidden || [];
+      (changes.deleted || []).forEach(function (id) {
+        markDeleted(messageThread.querySelector('.bubble[data-message-id="' + id + '"]'), byTeam.indexOf(id) !== -1);
+      });
       messageThread.querySelectorAll('[data-reactions-for]').forEach(function (box) {
         renderReactionChips(box, (changes.reactions || {})[box.getAttribute('data-reactions-for')] || null);
       });
@@ -570,12 +573,16 @@
       });
     };
     var buildMessageTools = function (row, message, mine, foot) {
-      var reactions = document.createElement('div');
-      reactions.className = 'bubble-reactions';
-      reactions.setAttribute('data-reactions-for', String(message.id));
-      row.insertBefore(reactions, foot); // reactions sit just under the message, above the name line
+      var reactionsOn = messageThread.dataset.reactions !== '0'; // admins can switch reactions off
+      if (reactionsOn) {
+        var reactions = document.createElement('div');
+        reactions.className = 'bubble-reactions';
+        reactions.setAttribute('data-reactions-for', String(message.id));
+        row.insertBefore(reactions, foot); // reactions sit just under the message, above the name line
+      }
       var tools = document.createElement('div');
       tools.className = 'bubble-tools';
+      if (!mine) { // you reply and react to their messages, not your own (as messages.php)
       var reply = document.createElement('a');
       reply.className = 'bubble-tool';
       reply.href = threadUrl + '&reply=' + message.id + '#reply-box';
@@ -607,7 +614,8 @@
         form.appendChild(b);
       });
       menu.appendChild(form);
-      tools.appendChild(menu);
+      if (reactionsOn) tools.appendChild(menu);
+      }
       if (message.can_delete) {
         var del = document.createElement('form');
         del.method = 'post';
@@ -715,7 +723,7 @@
           row.classList.add('is-deleted');
           var gone = document.createElement('div');
           gone.className = 'bubble-body bubble-deleted';
-          gone.textContent = mine ? 'You deleted this message' : 'Message deleted';
+          gone.textContent = message.hidden ? 'Hidden by a moderator' : (mine ? 'You deleted this message' : 'Message deleted');
           row.appendChild(gone);
           row.appendChild(meta);
           messageThread.appendChild(row);
@@ -2627,7 +2635,7 @@
     var owner = document.body.getAttribute('data-cache-owner') || '';
     var known = null;
     try { known = window.localStorage.getItem('ee-cache-owner'); } catch (e) { /* storage unavailable */ }
-    if (owner === '' || (known && known !== owner)) clearSaved();
+    if (owner === '' || (known && known !== owner) || document.body.hasAttribute('data-offline-off')) clearSaved();
     try {
       if (owner) window.localStorage.setItem('ee-cache-owner', owner); else window.localStorage.removeItem('ee-cache-owner');
     } catch (e) { /* storage unavailable */ }

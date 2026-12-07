@@ -597,6 +597,56 @@ try {
     }
     $db->exec("UPDATE users SET hidden_badges = '' WHERE id = {$adminId}");
 
+    // Admin options: moderator permissions, pausing the site, a temporary restriction, invite-only joining,
+    // and hiding one message. Each setting is put back afterwards.
+    $setOption = static function (string $name, string $value) use ($db): void {
+        $db->prepare('INSERT INTO settings (name, value) VALUES (?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value)')->execute([$name, $value]);
+    };
+    $modCookies = login($base, 'moderator', $password);
+    [$status] = http('GET', $base . 'admin?tab=users', $modCookies);
+    if ($status !== 403) {
+        $problems[] = "[moderator] the Members tab should be closed to moderators by default (HTTP {$status})";
+    }
+    $setOption('mod_perm_members', '1');
+    [$status, $membersPage] = http('GET', $base . 'admin?tab=users', $modCookies);
+    if ($status !== 200 || str_contains($membersPage, '@example.test')) {
+        $problems[] = "[moderator] with the Members permission they should see the tab, but not email addresses (HTTP {$status})";
+    }
+    $setOption('mod_perm_members', '0');
+
+    $messagesBefore = $messageCount();
+    $setOption('site_paused', '1');
+    [, $pausedPage] = http('POST', $base . "messages?listing={$listingId}&with={$sellerId}", $cookies, ['csrf' => $csrf, 'body' => 'Sent while paused']);
+    if ($messageCount() !== $messagesBefore || !str_contains($pausedPage, 'site-paused-banner')) {
+        $problems[] = '[member] while the site is paused, messages should be refused and a notice shown';
+    }
+    $setOption('site_paused', '0');
+
+    $db->exec("UPDATE users SET messages_paused_until = UTC_TIMESTAMP() + INTERVAL 1 DAY WHERE id = {$memberId}");
+    [, $restrictedPage] = http('POST', $base . "messages?listing={$listingId}&with={$sellerId}", $cookies, ['csrf' => $csrf, 'body' => 'Sent while restricted']);
+    if ($messageCount() !== $messagesBefore || !str_contains($restrictedPage, 'paused your messages')) {
+        $problems[] = '[member] a member whose messages are paused should be told and their message not sent';
+    }
+    $db->exec("UPDATE users SET messages_paused_until = NULL WHERE id = {$memberId}");
+
+    $setOption('signup_mode', 'invite');
+    [, $joinPage] = http('GET', $base . 'register');
+    if (!str_contains($joinPage, 'name="invite_code"')) {
+        $problems[] = '[visitor] invite-only joining should ask for an invite code';
+    }
+    $setOption('signup_mode', 'open');
+
+    $hideTarget = (int) $db->query("SELECT MAX(id) FROM messages WHERE listing_id = {$listingId} AND sender_id = {$sellerId} AND recipient_id = {$memberId}")->fetchColumn();
+    $adminCookies = login($base, 'admin', $password);
+    [, $adminPage, $adminCookies] = http('GET', $base . 'admin?tab=reports', $adminCookies);
+    preg_match('/name="csrf" value="([^"]+)"/', $adminPage, $am);
+    http('POST', $base . 'admin?tab=reports', $adminCookies, ['csrf' => $am[1] ?? '', 'action' => 'hide_message', 'id' => $hideTarget, 'reason' => 'Smoke test']);
+    [, $threadPage] = http('GET', $base . "messages?listing={$listingId}&with={$sellerId}", $cookies);
+    if ($db->query("SELECT hidden_at FROM messages WHERE id = {$hideTarget}")->fetchColumn() === null || !str_contains($threadPage, 'Hidden by a moderator')) {
+        $problems[] = '[admin] hiding a message should show "Hidden by a moderator" to members';
+    }
+    $db->exec("UPDATE messages SET hidden_at = NULL, hidden_by = NULL WHERE id = {$hideTarget}");
+
     // Searching your own messages finds the conversation (sent as a POST, so it's not in any address).
     [$status, $found] = http('POST', $base . 'messages', $cookies, ['csrf' => $csrf, 'search' => 'still available']);
     if ($status !== 200 || !str_contains($found, 'search-result-list') || !str_contains($found, $threadLink)) {
@@ -623,6 +673,10 @@ try {
     [$status, $body] = http('POST', $base . 'message-action', $cookies, ['csrf' => $csrf, 'action' => 'react', 'message_id' => $sellerMessageId, 'reaction' => 'heart'], $json);
     if ($status !== 200 || !str_contains($body, '"heart":[1,true]')) {
         $problems[] = "[member] a reaction wasn't added (HTTP {$status}) " . mb_substr($body, 0, 120);
+    }
+    [$status] = http('POST', $base . 'message-action', $cookies, ['csrf' => $csrf, 'action' => 'react', 'message_id' => $replyId, 'reaction' => 'heart'], $json);
+    if ($status !== 400) {
+        $problems[] = "[member] you shouldn't be able to react to your own message (HTTP {$status})";
     }
     [$status] = http('POST', $base . 'message-action', $cookies, ['csrf' => $csrf, 'action' => 'delete', 'message_id' => $replyId], $json);
     [, $threadPage] = http('GET', $base . "messages?listing={$listingId}&with={$sellerId}", $cookies);

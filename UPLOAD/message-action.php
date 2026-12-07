@@ -43,7 +43,7 @@ if (!$message) {
 }
 if ($action === 'delete') {
     $done(delete_own_message($me, $messageId),
-        'Messages can only be deleted for ' . MESSAGE_DELETE_MINUTES . ' minutes after sending them.');
+        'Messages can only be deleted for ' . site_limit('message_delete_minutes') . ' minutes after sending them.');
 }
 if ($action === 'react') {
     $done(toggle_message_reaction($me, $messageId, input($_POST, 'reaction', 10)), 'That reaction couldn\'t be added.');

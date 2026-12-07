@@ -58,7 +58,7 @@ function message_threads_split(int $me): array
     // Messages sent and received are found separately (UNION ALL), so each half reads its
     // own index (messages_sent / messages_received) instead of scanning for "sender OR recipient".
     $stmt = db()->prepare(
-        "SELECT t.listing_id, t.other_id, t.unread, m.id AS last_id, IF(m.deleted_at IS NULL, m.body, '') AS body, m.deleted_at, m.created_at, m.sender_id,
+        "SELECT t.listing_id, t.other_id, t.unread, m.id AS last_id, IF(m.deleted_at IS NULL AND m.hidden_at IS NULL, m.body, '') AS body, IFNULL(m.deleted_at, m.hidden_at) AS deleted_at, m.created_at, m.sender_id,
                 l.title, l.status, l.reserved, l.user_id, u.display_name,
                 cs.archived AS state_archived, cs.updated_at AS state_at, cs.pinned_at,
                 CASE WHEN l.user_id = :me6 OR (l.status IN ('active', 'done') AND o.is_banned = 0 AND o.listings_paused_at IS NULL
@@ -191,7 +191,7 @@ function search_member_messages(int $me, string $query): array
          FROM (
              SELECT listing_id, IF(sender_id = ?, recipient_id, sender_id) AS other_id, MAX(id) AS last_id, COUNT(*) AS matches
              FROM messages
-             WHERE (sender_id = ? OR recipient_id = ?) AND deleted_at IS NULL AND body LIKE ?
+             WHERE (sender_id = ? OR recipient_id = ?) AND deleted_at IS NULL AND hidden_at IS NULL AND body LIKE ?
              GROUP BY listing_id, other_id
          ) x
          JOIN messages m ON m.id = x.last_id
@@ -239,7 +239,7 @@ const TYPING_FRESH_SECONDS = 6;
  */
 function shares_typing(?array $user): bool
 {
-    return $user !== null && !empty($user['show_last_seen']);
+    return $user !== null && !empty($user['show_last_seen']) && feature_on('typing');
 }
 
 /** Notes that this member is typing to someone in a conversation (only if they share it). */
@@ -264,6 +264,9 @@ function clear_typing(int $me, int $listingId, int $otherId): void
  */
 function other_is_typing(int $me, int $listingId, int $otherId): bool
 {
+    if (!feature_on('typing')) {
+        return false;
+    }
     $stmt = db()->prepare(
         'SELECT 1 FROM typing_states t JOIN users u ON u.id = t.user_id
          WHERE t.user_id = ? AND t.listing_id = ? AND t.other_id = ? AND u.show_last_seen = 1 AND u.is_banned = 0

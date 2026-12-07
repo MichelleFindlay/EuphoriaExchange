@@ -354,14 +354,16 @@ function validate_account(array $in): array
 function create_account(array $v, string $password, bool $admin = false, bool $pending = false, string $joinNote = ''): int
 {
     $stmt = db()->prepare(
-        'INSERT INTO users (username, email, password_hash, display_name, pronouns, area, is_admin, approval, join_note, signup_ip_hash, email_verified_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ' . ($admin ? 'UTC_TIMESTAMP()' : 'NULL') . ')'
+        'INSERT INTO users (username, email, password_hash, display_name, pronouns, area, is_admin, approval, join_note, signup_ip_hash, show_last_seen, email_verified_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ' . ($admin ? 'UTC_TIMESTAMP()' : 'NULL') . ')'
     );
     $stmt->execute([
         $v['username'], $v['email'], password_hash($password, PASSWORD_DEFAULT),
         $v['display_name'], $v['pronouns'], $v['area'], $admin ? 1 : 0,
         $pending && !$admin ? 'pending' : 'approved', $joinNote,
         function_exists('network_hash') ? network_hash() : null, // a keyed hash, never the address itself
+        // "Show my last seen time" (and with it typing and reply time) starts as the admin chose.
+        function_exists('default_show_last_seen') && !default_show_last_seen() ? 0 : 1,
     ]);
     return (int) db()->lastInsertId();
 }
@@ -371,9 +373,10 @@ function delete_account(int $userId): void
 {
     $stmt = db()->prepare(
         'SELECT p.file FROM listing_photos p JOIN listings l ON l.id = p.listing_id WHERE l.user_id = ?
-         UNION SELECT photo FROM listings WHERE user_id = ? AND photo IS NOT NULL'
+         UNION SELECT photo FROM listings WHERE user_id = ? AND photo IS NOT NULL
+         UNION SELECT h.file FROM hidden_photos h JOIN listings l ON l.id = h.listing_id WHERE l.user_id = ?'
     );
-    $stmt->execute([$userId, $userId]);
+    $stmt->execute([$userId, $userId, $userId]);
     $photos = $stmt->fetchAll(PDO::FETCH_COLUMN);
     $stmt = db()->prepare('SELECT profile_photo FROM users WHERE id = ?');
     $stmt->execute([$userId]);
@@ -398,7 +401,9 @@ function delete_account(int $userId): void
 /** True when this member's new or edited listings must be approved by an admin first. */
 function needs_review(array $user): bool
 {
-    return setting('require_approval') === '1' && !is_admin($user);
+    // Site-wide review, or a moderator's temporary "review their listings" restriction.
+    return (setting('require_approval') === '1' && !is_admin($user))
+        || (function_exists('listings_under_review') && listings_under_review($user));
 }
 
 /** Listings and bundles waiting for review. */
@@ -997,8 +1002,14 @@ function listing_photo_alt(array $photo, int $index, int $count, string $title):
     return $alt !== '' ? $alt : 'Photo ' . ($index + 1) . ' of ' . $count . ': ' . $title;
 }
 
-/** How long "Undo" can bring back a listing its owner removed; it's cleaned up for good after this. */
+/** How long "Undo" can bring back a listing its owner removed (the default; admins can change it). */
 const LISTING_UNDO_SECONDS = 600;
+
+/** The Undo window in seconds: the admin's setting, or the default. */
+function undo_seconds(): int
+{
+    return function_exists('site_limit') ? site_limit('undo_minutes') * 60 : LISTING_UNDO_SECONDS;
+}
 
 /**
  * Removes a member's listing so it can still be brought back with "Undo": it disappears at
@@ -1022,7 +1033,7 @@ function undo_listing_removal(int $userId, array $listingIds): int
     }
     $stmt = db()->prepare('UPDATE listings SET status = removed_from, removed_from = NULL, removed_at = NULL
         WHERE id IN (' . implode(',', array_fill(0, count($ids), '?')) . ") AND user_id = ? AND status = 'removed'
-          AND removed_from IS NOT NULL AND removed_at > UTC_TIMESTAMP() - INTERVAL " . LISTING_UNDO_SECONDS . ' SECOND');
+          AND removed_from IS NOT NULL AND removed_at > UTC_TIMESTAMP() - INTERVAL " . undo_seconds() . ' SECOND');
     $stmt->execute([...$ids, $userId]);
     return $stmt->rowCount();
 }
@@ -1031,7 +1042,7 @@ function undo_listing_removal(int $userId, array $listingIds): int
 function purge_removed_listings(): int
 {
     $stmt = db()->query("SELECT id FROM listings WHERE status = 'removed' AND removed_from IS NOT NULL
-        AND removed_at <= UTC_TIMESTAMP() - INTERVAL " . LISTING_UNDO_SECONDS . ' SECOND LIMIT 100');
+        AND removed_at <= UTC_TIMESTAMP() - INTERVAL " . undo_seconds() . ' SECOND LIMIT 100');
     $n = 0;
     foreach (array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN)) as $listingId) {
         try {
@@ -1055,7 +1066,7 @@ function take_undo_removal(): array
 {
     $offer = $_SESSION['undo_removal'] ?? null;
     unset($_SESSION['undo_removal']);
-    return is_array($offer) && time() - (int) ($offer['at'] ?? 0) < LISTING_UNDO_SECONDS && is_array($offer['ids'] ?? null)
+    return is_array($offer) && time() - (int) ($offer['at'] ?? 0) < undo_seconds() && is_array($offer['ids'] ?? null)
         ? $offer['ids'] : [];
 }
 
@@ -1075,6 +1086,10 @@ function delete_listing(int $listingId): void
     if ($listing['photo']) {
         $files[] = $listing['photo'];
     }
+    // Photos a moderator hid go too (kept until now for the record).
+    $hiddenStmt = db()->prepare('SELECT file FROM hidden_photos WHERE listing_id = ?');
+    $hiddenStmt->execute([$listingId]);
+    array_push($files, ...$hiddenStmt->fetchAll(PDO::FETCH_COLUMN));
     $pdo = db();
     $pdo->beginTransaction();
     try {
@@ -1082,6 +1097,7 @@ function delete_listing(int $listingId): void
                 removed_from = NULL, removed_at = COALESCE(removed_at, UTC_TIMESTAMP()) WHERE id = ?")
             ->execute([$listingId]);
         $pdo->prepare('DELETE FROM listing_photos WHERE listing_id = ?')->execute([$listingId]);
+        $pdo->prepare('DELETE FROM hidden_photos WHERE listing_id = ?')->execute([$listingId]);
         $pdo->prepare('DELETE FROM listing_meetups WHERE listing_id = ?')->execute([$listingId]);
         $pdo->prepare('DELETE FROM saved_listings WHERE listing_id = ?')->execute([$listingId]);
         $pdo->commit();

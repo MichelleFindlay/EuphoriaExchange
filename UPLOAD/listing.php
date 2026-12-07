@@ -313,9 +313,9 @@ render_header($l['title']);
             </div>
         <?php endif; ?>
 
-        <?php if (!$isOwner && is_admin($user)): ?>
+        <?php if (!$isOwner && moderator_can($user, 'remove_listings')): ?>
             <div class="admin-panel">
-                <strong>Admin</strong>
+                <strong><?= is_admin($user) ? 'Admin' : 'Moderation' ?></strong>
                 <?php if ($l['owner_banned']): ?><p class="meta">The lister is suspended, so only admins can see this.</p><?php endif; ?>
                 <form method="post" action="admin?tab=listings" class="inline" data-confirm="Remove this listing from the site? Existing conversations and messages will be kept.">
                     <?= csrf_field() ?>

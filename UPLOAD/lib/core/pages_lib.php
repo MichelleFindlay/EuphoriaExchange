@@ -368,8 +368,8 @@ Message a lister from their listing. Conversations are private between the two o
 - *Add photos* sends up to 3 photos with a message, such as a label or a mark. Only the other person can see them.
 - Archive a conversation to tidy your inbox. A new message brings it back.
 - *Pin* keeps a conversation at the top of your inbox, *Mark unread* leaves it to come back to, and *Mute* stops notifications for it (messages still arrive and show as unread).
-- *Reply* under a message quotes it in yours, and *React* adds a 👍, ❤️ or ✅.
-- You can delete a message you sent for 10 minutes afterwards. The other person then sees “Message deleted”. **Deleting doesn't remove it from our records:** if the conversation is reported, moderators can still see what was sent, so deleting can't be used to hide harassment.
+- *Reply* under the other person's message quotes it in yours, and *React* adds a 👍, ❤️ or ✅ to it.
+- You can delete a message you sent for a few minutes afterwards. The other person then sees “Message deleted”. **Deleting doesn't remove it from our records:** if the conversation is reported, moderators can still see what was sent, so deleting can't be used to hide harassment.
 - “Seen” under your latest message only shows if both of you have switched it on (Account → Profile). It's off unless you choose it.
 - A gentle warning appears under messages that look like common scams (deposits, gift cards, moving to another app).
 

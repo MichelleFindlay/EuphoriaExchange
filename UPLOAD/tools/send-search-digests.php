@@ -71,7 +71,7 @@ $reminderCandidates = db()->query(
             u.email_notify_listing_availability, u.email_verified_at
      FROM listings l JOIN users u ON u.id = l.user_id
      WHERE l.status = 'active' AND l.availability_reminder_at IS NULL
-       AND l.availability_confirmed_at <= UTC_TIMESTAMP() - INTERVAL 30 DAY
+       AND l.availability_confirmed_at <= UTC_TIMESTAMP() - INTERVAL " . site_limit('availability_days') . " DAY
        AND u.approval = 'approved' AND u.is_banned = 0 AND u.listings_paused_at IS NULL
      ORDER BY l.id"
 )->fetchAll();

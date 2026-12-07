@@ -84,7 +84,10 @@ if (is_post()) {
             $keepHidden = array_diff(hidden_badges($user), $onForm, ['all']);
             $hiddenBadges = !empty($_POST['hide_all_badges'])
                 ? 'all'
-                : implode(',', array_values(array_unique([...$keepHidden, ...array_diff($onForm, $shown)]))); // sizes are saved on their own page
+                : implode(',', array_values(array_unique([...$keepHidden, ...array_diff($onForm, $shown)])));
+            if (!feature_on('badges')) {
+                $hiddenBadges = (string) ($user['hidden_badges'] ?? ''); // not on the form: keep what they chose
+            } // sizes are saved on their own page
             $removeProfilePhoto = !empty($_POST['remove_profile_photo']);
             if ($profile['display_name'] === '') {
                 $errors['profile']['display_name'] = 'Tell people what to call you.';
@@ -417,13 +420,15 @@ render_header($section === 'profile' ? 'Your account' : ACCOUNT_SECTIONS[$sectio
             Show my last seen time to signed-in members
         </label>
         <p class="hint">This also shows roughly how quickly you usually reply, such as “Usually replies within a few hours”, once you've replied to a few messages (no exact times are shown), and lets people you're talking to see when you're typing.</p>
+        <?php if (feature_on('read_receipts')): ?>
         <label class="check">
             <input type="checkbox" name="read_receipts" value="1" <?= $profile['read_receipts'] ? 'checked' : '' ?>>
             Show “Seen” on messages
         </label>
         <p class="hint">Off unless you switch it on. When both you and the person you're talking to have it on, you each see “Seen” under your latest message once the other has read it. If either of you has it off, neither sees it.</p>
+        <?php else: ?><input type="hidden" name="read_receipts" value="<?= $profile['read_receipts'] ? '1' : '' ?>"><?php endif; ?>
 
-        <?php $earnedBadges = badge_rules(badge_facts($user)); $hiddenNow = hidden_badges($user); ?>
+        <?php if (feature_on('badges')): $earnedBadges = array_diff_key(badge_rules(badge_facts($user)), array_flip(site_disabled_badges())); $hiddenNow = hidden_badges($user); ?>
         <fieldset class="badge-settings">
             <legend>Badges on your profile <?= help_tip('Badges', 'Small icons by your name, earned from things like good swaps, keeping meet-ups and giving things away. They\'re never taken away publicly, and you can hide any of them.') ?></legend>
             <?php if (!$earnedBadges): ?>
@@ -440,6 +445,7 @@ render_header($section === 'profile' ? 'Your account' : ACCOUNT_SECTIONS[$sectio
             <?php endif; ?>
             <label class="check"><input type="checkbox" name="hide_all_badges" value="1" <?= in_array('all', $hiddenNow, true) ? 'checked' : '' ?>> Hide all my badges, including ones I earn later</label>
         </fieldset>
+        <?php endif; ?>
 
         <div class="form-actions">
             <button type="submit" class="button">Save profile</button>

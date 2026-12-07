@@ -25,7 +25,29 @@ const PROFILE_BADGES = [
     'lister'     => ['📸', 'blue'],
     'describes'  => ['💬', 'purple'],
     'years'      => ['🎂', 'pink'],
+    'host'       => ['🎟️', 'team'],
+    'welcomer'   => ['👋', 'gold'],
 ];
+
+/** Short names for each badge, for the admin settings (the profile shows tier names, e.g. "Super swapper"). */
+const PROFILE_BADGE_NAMES = [
+    'team' => 'Site team', 'verified' => 'Verified', 'swaps' => 'Good swapper', 'shows_up' => 'Shows up', 'quick' => 'Quick to reply',
+    'gifter' => 'Gifter', 'skills' => 'Skill sharer', 'giving' => 'Giving back', 'wishes' => 'Wish granter', 'events' => 'Event regular',
+    'clear_out' => 'Clear-out champion', 'lister' => 'Great lister', 'describes' => 'Describes photos', 'years' => 'Years as a member',
+    'host' => 'Event host', 'welcomer' => 'Welcomer',
+];
+
+/** Badges admins give by hand (Members tab), because they can't be worked out: key => [name, meaning]. */
+const MANUAL_BADGES = [
+    'host'     => ['Event host', 'Runs or helps at swap events and meeting places.'],
+    'welcomer' => ['Welcomer', 'Helps new members find their feet.'],
+];
+
+/** Badges an admin has switched off for the whole site (Settings). */
+function site_disabled_badges(): array
+{
+    return array_values(array_filter(explode(',', (string) (function_exists('option_setting') ? option_setting('disabled_badges') : ''))));
+}
 
 /** How far back "Shows up" looks, and how many meet-ups it needs. */
 const BADGE_SHOWS_UP_MONTHS = 6;
@@ -85,6 +107,7 @@ function badge_facts(array $member): array
         'photos_total' => (int) ($photoStats['total'] ?? 0),
         'photos_described' => (int) ($photoStats['described'] ?? 0),
         'years' => max(0, (int) floor((time() - strtotime(($member['created_at'] ?? 'now') . ' UTC')) / (365.25 * 86400))),
+        'manual' => array_values(array_filter(explode(',', (string) ($member['manual_badges'] ?? '')))),
     ];
 }
 
@@ -144,6 +167,11 @@ function badge_rules(array $f): array
         $tier = $years >= 5 ? 5 : ($years >= 2 ? 2 : 1);
         $out['years'] = [$plural($tier, 'year') . ($tier > 1 ? '+' : ''), 'A member for ' . ($years >= 2 ? 'over ' : '') . $plural($years >= 2 ? $years : 1, 'year') . '.'];
     }
+    foreach (MANUAL_BADGES as $key => $badge) {
+        if (in_array($key, $f['manual'] ?? [], true)) {
+            $out[$key] = $badge;
+        }
+    }
     // In the fixed display order.
     return array_intersect_key(array_replace(array_fill_keys(array_keys(PROFILE_BADGES), null), $out), $out);
 }
@@ -161,7 +189,7 @@ function visible_badges(array $member, ?array $earned = null): array
     if (in_array('all', $hidden, true)) {
         return [];
     }
-    return array_diff_key($earned ?? badge_rules(badge_facts($member)), array_flip($hidden));
+    return array_diff_key($earned ?? badge_rules(badge_facts($member)), array_flip([...$hidden, ...site_disabled_badges()]));
 }
 
 /**

@@ -40,7 +40,7 @@ function db(): PDO
 }
 
 /** Bump this whenever schema.sql changes, so existing sites upgrade themselves. */
-const SCHEMA_VERSION = 44; // 42: typing_states; 43: message_reactions (both created from schema.sql); 44: hidden_badges
+const SCHEMA_VERSION = 45; // 42: typing_states; 43: message_reactions (both created from schema.sql); 44: hidden_badges; 45: admin options
 
 /**
  * Creates the tables from schema.sql the first time the site runs, and
@@ -449,6 +449,19 @@ function run_schema_upgrade(PDO $pdo): void
     // Upgrade: profile badges a member has chosen to hide.
     if ($pdo->query("SHOW COLUMNS FROM users LIKE 'hidden_badges'")->fetchColumn() === false) {
         $pdo->exec("ALTER TABLE users ADD COLUMN hidden_badges VARCHAR(255) NOT NULL DEFAULT '' AFTER read_receipts");
+    }
+    // Upgrade: badges given by admins, temporary restrictions, hidden messages and claimed reports
+    // (invite_codes, member_notes and hidden_photos are created from schema.sql).
+    if ($pdo->query("SHOW COLUMNS FROM users LIKE 'manual_badges'")->fetchColumn() === false) {
+        $pdo->exec("ALTER TABLE users ADD COLUMN manual_badges VARCHAR(100) NOT NULL DEFAULT '' AFTER hidden_badges,
+            ADD COLUMN messages_paused_until DATETIME NULL AFTER manual_badges, ADD COLUMN review_until DATETIME NULL AFTER messages_paused_until");
+    }
+    if ($pdo->query("SHOW COLUMNS FROM messages LIKE 'hidden_at'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE messages ADD COLUMN hidden_at DATETIME NULL AFTER reply_to_id, ADD COLUMN hidden_by INT UNSIGNED NULL AFTER hidden_at');
+    }
+    if ($pdo->query("SHOW COLUMNS FROM member_reports LIKE 'claimed_by'")->fetchColumn() === false) {
+        $pdo->exec("ALTER TABLE member_reports ADD COLUMN claimed_by INT UNSIGNED NULL AFTER reviewed_at,
+            ADD COLUMN claimed_at DATETIME NULL AFTER claimed_by, ADD COLUMN team_note VARCHAR(1000) NOT NULL DEFAULT '' AFTER claimed_at");
     }
 
     // Upgrade: a full-text index for search. If the database can't make one, search keeps

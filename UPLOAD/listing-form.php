@@ -84,6 +84,10 @@ if (is_post()) {
     // "Save as draft": kept on the server for only its writer to see, so it can be finished later
     // (on another device too). Only a title is needed; everything is checked when it's published.
     $asDraft = ($_POST['save_as'] ?? '') === 'draft' && (!$existing || $existing['status'] === 'draft');
+    // Site paused by an admin: drafts can still be saved and live listings edited, but nothing new goes up.
+    if (paused_for($user) && !$asDraft && (!$existing || $existing['status'] === 'draft')) {
+        $errors['rules'] = site_pause_message() . ' You can save this as a draft for now.';
+    }
     if ($asDraft) {
         $errors = array_intersect_key($errors, ['title' => true]);
         $data = draft_listing_data($data);
@@ -121,7 +125,7 @@ if (is_post()) {
         $keptPhoto['alt_text'] = $keptAlts[(int) $keptPhoto['id']] ?? (string) $keptPhoto['alt_text'];
     }
     unset($keptPhoto);
-    $maxPhotos = (int) (config('max_photos') ?: 6);
+    $maxPhotos = site_limit('max_photos');
     if (count($kept) + count($uploads) > $maxPhotos) {
         $errors['photo'] = "You can have up to {$maxPhotos} photos on a listing"
             . ($kept ? ' (you\'re keeping ' . count($kept) . ').' : '.');
@@ -528,7 +532,7 @@ render_header($isDraft ? 'Draft listing' : ($existing ? 'Edit listing' : 'New li
             </fieldset>
         </div>
 
-        <?php $maxPhotos = (int) (config('max_photos') ?: 6); $currentPhotos = $existing ? listing_photos((int) $existing['id']) : []; ?>
+        <?php $maxPhotos = site_limit('max_photos'); $currentPhotos = $existing ? listing_photos((int) $existing['id']) : []; ?>
         <label for="photos">Photos <span class="hint">optional, up to <?= $maxPhotos ?> JPEG/PNG/WebP/GIF, <?= round(config('max_upload_bytes') / 1048576) ?> MB each. JPEG/PNG/WebP stills are resized to 1600px and compressed; GIFs and animations are preserved<?= $existing ? '' : '. The first is the cover photo' ?></span></label>
         <?php if ($currentPhotos): ?>
             <p class="hint" id="photos-heading">The first photo is the cover. Use the arrows to change the order.</p>

@@ -11,7 +11,7 @@ declare(strict_types=1);
  * cleared, so "Mark as unread" can't make a "Seen" disappear for the sender.
  */
 
-/** How long after sending a message it can still be deleted. */
+/** How long after sending a message it can still be deleted, unless an admin changes it (site_limit('message_delete_minutes')). */
 const MESSAGE_DELETE_MINUTES = 10;
 
 /** The reactions on offer: key => [emoji, name read out by screen readers]. A fixed set on purpose. */
@@ -50,14 +50,15 @@ function set_conversation_muted(int $me, int $listingId, int $otherId, bool $mut
 function can_delete_message(array $message, int $me, ?int $now = null): bool
 {
     return (int) $message['sender_id'] === $me && empty($message['deleted_at'])
-        && strtotime($message['created_at'] . ' UTC') > ($now ?? time()) - MESSAGE_DELETE_MINUTES * 60;
+        && site_limit('message_delete_minutes') > 0
+        && strtotime($message['created_at'] . ' UTC') > ($now ?? time()) - site_limit('message_delete_minutes') * 60;
 }
 
 /** Deletes a message this member sent, if it's recent enough. The text is kept for moderators. */
 function delete_own_message(int $me, int $messageId): bool
 {
     $stmt = db()->prepare('UPDATE messages SET deleted_at = UTC_TIMESTAMP()
-        WHERE id = ? AND sender_id = ? AND deleted_at IS NULL AND created_at > UTC_TIMESTAMP() - INTERVAL ' . MESSAGE_DELETE_MINUTES . ' MINUTE');
+        WHERE id = ? AND sender_id = ? AND deleted_at IS NULL AND created_at > UTC_TIMESTAMP() - INTERVAL ' . site_limit('message_delete_minutes') . ' MINUTE');
     $stmt->execute([$messageId, $me]);
     return $stmt->rowCount() > 0;
 }
@@ -98,7 +99,11 @@ function message_reactions_for(array $messageIds): array
 function toggle_message_reaction(int $me, int $messageId, string $reaction): bool
 {
     $message = message_for_member($me, $messageId);
-    if (!$message || !empty($message['deleted_at']) || !isset(MESSAGE_REACTIONS[$reaction])
+    // Reactions go on the other person's messages, never your own.
+    if ($message && (int) $message['recipient_id'] !== $me) {
+        return false;
+    }
+    if (!feature_on('reactions') || !$message || !empty($message['deleted_at']) || !empty($message['hidden_at']) || !isset(MESSAGE_REACTIONS[$reaction])
         || member_blocked_between((int) $message['sender_id'], (int) $message['recipient_id'])) {
         return false;
     }
@@ -174,15 +179,15 @@ function message_reactions_json(array $reactions, int $me): array
 
 /* ---------- Replying to a message ---------- */
 
-/** A message in this conversation that can be replied to, or null. */
+/** A message the other person sent in this conversation, which can be replied to, or null (not your own). */
 function reply_target(int $listingId, int $me, int $otherId, int $messageId): ?array
 {
     if ($messageId < 1) {
         return null;
     }
-    $stmt = db()->prepare('SELECT * FROM messages WHERE id = ? AND listing_id = ? AND deleted_at IS NULL
-        AND ((sender_id = ? AND recipient_id = ?) OR (sender_id = ? AND recipient_id = ?))');
-    $stmt->execute([$messageId, $listingId, $me, $otherId, $otherId, $me]);
+    $stmt = db()->prepare('SELECT * FROM messages WHERE id = ? AND listing_id = ? AND deleted_at IS NULL AND hidden_at IS NULL
+        AND sender_id = ? AND recipient_id = ?');
+    $stmt->execute([$messageId, $listingId, $otherId, $me]);
     return $stmt->fetch() ?: null;
 }
 
@@ -193,7 +198,7 @@ function reply_targets_for(array $messages): array
     if (!$ids) {
         return [];
     }
-    $stmt = db()->prepare('SELECT id, sender_id, body, deleted_at FROM messages WHERE id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')');
+    $stmt = db()->prepare('SELECT id, sender_id, body, IFNULL(deleted_at, hidden_at) AS deleted_at FROM messages WHERE id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')');
     $stmt->execute($ids);
     $out = [];
     foreach ($stmt->fetchAll() as $row) {
@@ -227,7 +232,7 @@ function render_reply_quote(?array $quote): string
 /** "Seen" is only shown when both members have switched read receipts on. */
 function read_receipts_shared(?array $a, ?array $b): bool
 {
-    return !empty($a['read_receipts']) && !empty($b['read_receipts']);
+    return !empty($a['read_receipts']) && !empty($b['read_receipts']) && feature_on('read_receipts');
 }
 
 /** The newest message this member sent in the conversation, if the other person has seen it: its id, or 0. */

@@ -256,7 +256,7 @@ function render_header(string $title): void
     <link rel="stylesheet" href="css/style.css?v=<?= (int) @filemtime(dirname(__DIR__, 2) . '/css/style.css') ?>">
     <script src="js/app.js?v=<?= (int) @filemtime(dirname(__DIR__, 2) . '/js/app.js') ?>" defer></script>
 </head>
-<body<?= $user && !demo_active() ? ' data-session-seconds="' . max(300, (int) ini_get('session.gc_maxlifetime')) . '"' : '' ?><?= $user && is_approved($user) ? ' data-unread="' . $unread . ',' . $unreadNotifications . '"' : '' ?><?= $user ? ' data-cache-owner="' . substr(hash('sha256', 'ee-cache:' . (int) $user['id']), 0, 16) . '"' : '' ?>>
+<body<?= $user && !demo_active() ? ' data-session-seconds="' . max(300, (int) ini_get('session.gc_maxlifetime')) . '"' : '' ?><?= $user && is_approved($user) ? ' data-unread="' . $unread . ',' . $unreadNotifications . '"' : '' ?><?= $user ? ' data-cache-owner="' . substr(hash('sha256', 'ee-cache:' . (int) $user['id']), 0, 16) . '"' : '' ?><?= feature_on('offline_messages') ? '' : ' data-offline-off' ?>>
 <a class="skip-link" href="#main">Skip to main content</a>
 
 <div class="side-widget" role="region" aria-label="Site controls">
@@ -290,7 +290,7 @@ function render_header(string $title): void
     <p class="hint">Your choices are remembered on this device. You can also use your browser's zoom (Ctrl and +). <a href="accessibility">More about accessibility</a></p>
 </div>
 
-<header class="site-header">
+<header class="site-header flag-<?= e(str_replace('_', '-', pride_flag('header'))) ?>">
     <div class="wrap header-inner">
         <a class="brand" href="./">
             <?php if ($siteLogo): ?>
@@ -404,6 +404,9 @@ function render_header(string $title): void
             </form>
         </div>
     <?php endforeach; ?>
+    <?php if (function_exists('site_paused') && site_paused()): ?>
+        <div class="flash flash-info site-paused-banner" role="status"><strong>Paused:</strong> <?= e(site_pause_message()) ?></div>
+    <?php endif; ?>
     <?php foreach (take_flashes() as $f): ?>
         <div class="flash flash-<?= e($f['type']) ?>" role="status"><?= e($f['message']) ?></div>
     <?php endforeach; ?>
@@ -453,7 +456,7 @@ function render_footer(): void
     }
     ?>
 </main>
-<footer class="site-footer">
+<footer class="site-footer flag-<?= e(str_replace('_', '-', pride_flag('footer'))) ?>">
     <div class="wrap">
         <div class="footer-inner">
             <p>Buy, sell and swap in person. Be kind, be honest, stay safe, and give back.<br>

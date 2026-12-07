@@ -22,7 +22,14 @@ const ADMIN_TABS = [
     'health'   => 'Site health',
     'settings' => 'Settings',
 ];
-$moderatorTabs = ['review' => ADMIN_TABS['review'], 'reports' => ADMIN_TABS['reports']];
+// Moderators see the tabs their permissions allow (Settings → What moderators can do).
+$can = static fn (string $permission): bool => moderator_can($admin, $permission);
+$moderatorTabs = array_filter([
+    'review'   => $can('review') || $can('approve_members') ? ADMIN_TABS['review'] : null,
+    'reports'  => $can('reports') ? ADMIN_TABS['reports'] : null,
+    'users'    => $can('members') ? ADMIN_TABS['users'] : null,
+    'listings' => $can('remove_listings') ? ADMIN_TABS['listings'] : null,
+]);
 /*
  * Changes that could hand someone else the site (where sign-in emails go, new admins,
  * turning off someone's 2FA, deleting accounts, installing code) need the admin's
@@ -34,9 +41,9 @@ $visibleTabs = $isSiteAdmin ? ADMIN_TABS : $moderatorTabs;
 $requestedTab = input($_GET, 'tab', 20);
 if (!$isSiteAdmin && isset(ADMIN_TABS[$requestedTab]) && !isset($moderatorTabs[$requestedTab])) {
     http_response_code(403);
-    exit('Moderators can only review listings and reports.');
+    exit('Moderators can only use the parts of moderation an admin has given them.');
 }
-$tab = isset($visibleTabs[$requestedTab]) ? $requestedTab : 'review';
+$tab = isset($visibleTabs[$requestedTab]) ? $requestedTab : (string) array_key_first($visibleTabs ?: ['review' => '']);
 $q = input($_GET, 'q', 100);
 $editId = (int) ($_GET['edit'] ?? 0);
 
@@ -48,10 +55,18 @@ $formValues = null;
 if (is_post()) {
     verify_csrf();
     $action = input($_POST, 'action', 30);
-    if (!$isSiteAdmin && !in_array($action, ['approve', 'reject', 'approve_bundle', 'reject_bundle', 'resolve_report', 'dismiss_report'], true)) {
-        // Formal warnings, like suspensions, are for site admins only.
+    $moderatorActions = array_merge(
+        $can('review') ? ['approve', 'reject', 'approve_bundle', 'reject_bundle'] : [],
+        $can('approve_members') ? ['approve_member', 'reject_member'] : [],
+        $can('reports') ? ['resolve_report', 'dismiss_report', 'claim_report', 'unclaim_report', 'report_team_note',
+            'hide_message', 'unhide_message', 'hide_photo', 'unhide_photo'] : [],
+        $can('remove_listings') ? ['delete_listing'] : [],
+        $can('members') ? ['warn_member', 'restrict_member', 'add_member_note'] : [],
+    );
+    if (!$isSiteAdmin && !in_array($action, $moderatorActions, true)) {
+        // Suspensions, admin rights, settings and badges given by hand stay with site admins.
         http_response_code(403);
-        exit('Moderators can only review listings and reports.');
+        exit('Moderators can only use the parts of moderation an admin has given them.');
     }
     $back = 'admin?tab=' . $tab . ($q !== '' ? '&q=' . urlencode($q) : '');
     $postId = (int) ($_POST['id'] ?? 0);
@@ -186,6 +201,32 @@ if (is_post()) {
             } else {
                 set_setting('disabled_categories', implode(',', array_diff(array_keys($allCategories), $selectedCategories)));
                 set_setting('disabled_subcategories', implode(',', array_diff($allSubcategories, $selectedSubcategories)));
+            }
+            // Pride flags for the header and footer stripes: one each, or "random" from a ticked set.
+            foreach (PRIDE_FLAG_DEFAULTS as $where => $default) {
+                $flagChoice = input($_POST, 'flag_' . $where, 30);
+                set_setting('flag_' . $where, $flagChoice === 'random' || isset(PRIDE_FLAGS[$flagChoice]) ? $flagChoice : $default);
+            }
+            $flagSet = is_array($_POST['flag_random_set'] ?? null) ? array_intersect($_POST['flag_random_set'], array_keys(PRIDE_FLAGS)) : [];
+            set_setting('flag_random_set', implode(',', array_values($flagSet)));
+            // Features, limits, privacy defaults, pausing, joining, badges and moderator permissions.
+            foreach (array_keys(FEATURE_SWITCHES) as $feature) {
+                set_setting('feature_' . $feature, !empty($_POST['feature_' . $feature]) ? '1' : '0');
+            }
+            foreach (TUNABLE_LIMITS as $limitKey => [, , , $limitMin, $limitMax]) {
+                if (isset($_POST['limit_' . $limitKey]) && is_scalar($_POST['limit_' . $limitKey]) && $_POST['limit_' . $limitKey] !== '') {
+                    set_setting('limit_' . $limitKey, (string) max($limitMin, min($limitMax, (int) $_POST['limit_' . $limitKey])));
+                }
+            }
+            set_setting('default_show_last_seen', !empty($_POST['default_show_last_seen']) ? '1' : '0');
+            set_setting('site_paused', !empty($_POST['site_paused']) ? '1' : '0');
+            set_setting('site_pause_message', input($_POST, 'site_pause_message', 300));
+            $joinMode = input($_POST, 'signup_mode', 10);
+            set_setting('signup_mode', in_array($joinMode, ['open', 'invite', 'closed'], true) ? $joinMode : 'open');
+            $badgesOn = is_array($_POST['badges_on'] ?? null) ? $_POST['badges_on'] : [];
+            set_setting('disabled_badges', implode(',', array_diff(array_keys(PROFILE_BADGES), $badgesOn)));
+            foreach (array_keys(MODERATOR_PERMISSIONS) as $permission) {
+                set_setting('mod_perm_' . $permission, !empty($_POST['mod_perm_' . $permission]) ? '1' : '0');
             }
             set_setting('members_only', !empty($_POST['members_only']) ? '1' : '0');
             set_setting('wanted_enabled', !empty($_POST['wanted_enabled']) ? '1' : '0');
@@ -359,6 +400,119 @@ if (is_post()) {
                 flash('success', 'Listing removed. Existing message history is preserved.');
             }
             redirect($back);
+
+        case 'claim_report':
+        case 'unclaim_report':
+            // "I'm handling this", so two of the team don't both act on one report.
+            db()->prepare('UPDATE member_reports SET claimed_by = ?, claimed_at = ' . ($action === 'claim_report' ? 'UTC_TIMESTAMP()' : 'NULL') . ' WHERE id = ?')
+                ->execute([$action === 'claim_report' ? $adminId : null, $postId]);
+            flash('success', $action === 'claim_report' ? 'You\'re handling this report.' : 'Report released for someone else to pick up.');
+            redirect('admin?tab=reports#report-' . $postId);
+
+        case 'report_team_note':
+            db()->prepare('UPDATE member_reports SET team_note = ? WHERE id = ?')->execute([input($_POST, 'team_note', 1000), $postId]);
+            flash('success', 'Team note saved.');
+            redirect('admin?tab=reports#report-' . $postId);
+
+        case 'hide_message':
+        case 'unhide_message':
+            $hiddenMessage = set_message_hidden($postId, $adminId, $action === 'hide_message');
+            if ($hiddenMessage) {
+                record_admin_action($adminId, $action, 'message', $postId, 'Message #' . $postId, input($_POST, 'reason', 300));
+                if ($action === 'hide_message') {
+                    try {
+                        create_notification((int) $hiddenMessage['sender_id'], 'account_warning', 'A message was hidden',
+                            'A moderator hid one of your messages because it broke the house rules.' . (($why = input($_POST, 'reason', 300)) !== '' ? ' Reason: ' . $why : ''),
+                            'rules');
+                    } catch (Throwable) {
+                        // the hiding still stands
+                    }
+                }
+            }
+            flash('success', $action === 'hide_message' ? 'Message hidden. Members see "Hidden by a moderator"; it\'s kept here.' : 'Message shown again.');
+            redirect('admin?tab=reports' . ((int) ($_POST['report_id'] ?? 0) ? '#report-' . (int) $_POST['report_id'] : ''));
+
+        case 'hide_photo':
+        case 'unhide_photo':
+            $photoListing = (int) ($_POST['listing_id'] ?? 0);
+            $photoDone = $action === 'hide_photo'
+                ? hide_listing_photo($photoListing, input($_POST, 'file', 64), $adminId)
+                : unhide_listing_photo($postId);
+            if ($photoDone) {
+                record_admin_action($adminId, $action, 'listing', $photoListing ?: null, 'Listing photo', input($_POST, 'reason', 300));
+                if ($action === 'hide_photo') {
+                    $ownerStmt = db()->prepare('SELECT user_id FROM listings WHERE id = ?');
+                    $ownerStmt->execute([$photoListing]);
+                    try {
+                        create_notification((int) $ownerStmt->fetchColumn(), 'account_warning', 'A photo was hidden',
+                            'A moderator hid one of the photos on your listing because it broke the house rules. The rest of your listing is unchanged.',
+                            'listing?id=' . $photoListing);
+                    } catch (Throwable) {
+                        // the hiding still stands
+                    }
+                }
+            }
+            flash($photoDone ? 'success' : 'error', $photoDone ? ($action === 'hide_photo' ? 'Photo hidden. It\'s kept for the record.' : 'Photo shown again.') : 'That photo could not be found.');
+            redirect('admin?tab=reports' . ((int) ($_POST['report_id'] ?? 0) ? '#report-' . (int) $_POST['report_id'] : ''));
+
+        case 'restrict_member':
+            // Gentler steps between a warning and suspension: no messages, or listings reviewed, for some days.
+            $restrictWho = (int) ($_POST['user_id'] ?? 0);
+            $restrictKind = input($_POST, 'kind', 10) === 'messages' ? 'messages' : 'review';
+            $restrictDays = max(0, min(90, (int) ($_POST['days'] ?? 0)));
+            $restrictStmt = db()->prepare('SELECT is_admin, is_moderator FROM users WHERE id = ?');
+            $restrictStmt->execute([$restrictWho]);
+            $restrictTarget = $restrictStmt->fetch();
+            if (!$restrictTarget || $restrictWho === $adminId || (!$isSiteAdmin && ($restrictTarget['is_admin'] || $restrictTarget['is_moderator']))) {
+                flash('error', 'You can\'t restrict yourself or another member of the team.');
+                redirect($back);
+            }
+            set_member_restriction($restrictWho, $restrictKind, $restrictDays);
+            $what = $restrictKind === 'messages' ? 'messages paused' : 'listings reviewed';
+            record_admin_action($adminId, 'restrict_member', 'user', $restrictWho, 'Member #' . $restrictWho,
+                $restrictDays ? ucfirst($what) . " for {$restrictDays} days" : 'Lifted: ' . $what);
+            if ($restrictDays) {
+                try {
+                    create_notification($restrictWho, 'account_warning', $restrictKind === 'messages' ? 'Messages paused' : 'Listings need review',
+                        ($restrictKind === 'messages'
+                            ? "A moderator has paused your messages for {$restrictDays} " . ($restrictDays === 1 ? 'day' : 'days') . '.'
+                            : "For the next {$restrictDays} " . ($restrictDays === 1 ? 'day' : 'days') . ', your new and changed listings will be checked before they go live.')
+                        . ' This is a temporary step, not a suspension. Please read the house rules.', 'rules');
+                } catch (Throwable) {
+                    // the restriction still stands
+                }
+            }
+            flash('success', $restrictDays ? 'Restriction set.' : 'Restriction lifted.');
+            redirect($back);
+
+        case 'add_member_note':
+            add_member_note((int) ($_POST['user_id'] ?? 0), $adminId, input($_POST, 'note', 1000));
+            flash('success', 'Note added to their team history.');
+            redirect($back);
+
+        case 'toggle_badge':
+            // Badges that can't be worked out (Event host, Welcomer) are given by admins.
+            $badgeWho = (int) ($_POST['user_id'] ?? 0);
+            $badgeKey = input($_POST, 'badge', 20);
+            if (isset(MANUAL_BADGES[$badgeKey])) {
+                $badgeStmt = db()->prepare('SELECT manual_badges FROM users WHERE id = ?');
+                $badgeStmt->execute([$badgeWho]);
+                $given = array_values(array_filter(explode(',', (string) $badgeStmt->fetchColumn())));
+                $given = in_array($badgeKey, $given, true) ? array_values(array_diff($given, [$badgeKey])) : [...$given, $badgeKey];
+                db()->prepare('UPDATE users SET manual_badges = ? WHERE id = ?')->execute([implode(',', $given), $badgeWho]);
+                flash('success', 'Badge updated.');
+            }
+            redirect($back);
+
+        case 'create_invite':
+            $inviteCode = create_invite_code($adminId, (int) ($_POST['uses'] ?? 1), (int) ($_POST['days'] ?? 14), input($_POST, 'note', 100));
+            flash('success', 'Invite code made: ' . $inviteCode . '. Give it to the person you\'re inviting.');
+            redirect('admin?tab=settings#invites');
+
+        case 'revoke_invite':
+            db()->prepare('DELETE FROM invite_codes WHERE code = ?')->execute([normalise_invite_code(input($_POST, 'code', 30))]);
+            flash('success', 'Invite code cancelled.');
+            redirect('admin?tab=settings#invites');
 
         case 'resolve_report':
         case 'dismiss_report':
@@ -759,7 +913,8 @@ if (is_post()) {
             $stmt->execute([(int) ($_POST['user_id'] ?? 0)]);
             $target = $stmt->fetch();
             $warning = input($_POST, 'reason', 1000);
-            if (!$target || (int) $target['id'] === $adminId) {
+            // Moderators can't warn the team (admins and other moderators); admins can.
+            if (!$target || (int) $target['id'] === $adminId || (!$isSiteAdmin && ($target['is_admin'] || $target['is_moderator']))) {
                 flash('error', 'Member not found.');
                 redirect($back);
             }
@@ -849,7 +1004,7 @@ $pendingBundles = $announcements = [];
 $communityStats = null;
 
 if ($tab === 'review') {
-    if ($isSiteAdmin) {
+    if ($can('approve_members')) {
         $pendingMembers = db()->query(
             "SELECT * FROM users WHERE approval = 'pending' AND is_banned = 0 ORDER BY created_at"
         )->fetchAll();
@@ -885,12 +1040,14 @@ if ($tab === 'review') {
                 (SELECT COUNT(*) FROM member_warnings w WHERE w.user_id = u.id) AS warning_count FROM users u";
     $params = [];
     if ($q !== '') {
-        $sql .= ' WHERE u.username LIKE ? OR u.display_name LIKE ? OR u.email LIKE ?';
-        $params = [$like, $like, $like];
+        // Searching by email would show whose address it is, so only for those allowed to see emails.
+        $sql .= $can('see_emails') ? ' WHERE u.username LIKE ? OR u.display_name LIKE ? OR u.email LIKE ?' : ' WHERE u.username LIKE ? OR u.display_name LIKE ?';
+        $params = $can('see_emails') ? [$like, $like, $like] : [$like, $like];
     }
     $stmt = db()->prepare($sql . ' ORDER BY u.created_at DESC LIMIT 100');
     $stmt->execute($params);
     $users = $stmt->fetchAll();
+    $memberNotes = member_notes_for(array_column($users, 'id'));
 } elseif ($tab === 'listings') {
     $sql = "SELECT l.id, l.title, l.status, l.category, l.subcategory, l.created_at, u.username, u.is_banned
             FROM listings l JOIN users u ON u.id = l.user_id WHERE l.status NOT IN ('removed', 'draft')";
@@ -917,9 +1074,11 @@ if ($tab === 'review') {
     $reports = db()->query(
         'SELECT r.*, reporter.username AS reporter_username, reporter.display_name AS reporter_name,
                 target.username AS target_username, target.display_name AS target_name,
-                l.title AS listing_title, m.body AS message_body, m.deleted_at AS message_deleted_at, b.title AS bundle_title,
+                l.title AS listing_title, m.body AS message_body, m.deleted_at AS message_deleted_at, m.hidden_at AS message_hidden_at, b.title AS bundle_title,
+                claimer.username AS claimed_by_username,
                 (SELECT COUNT(*) FROM member_warnings w WHERE w.user_id = r.target_user_id) AS target_warnings
          FROM member_reports r
+         LEFT JOIN users claimer ON claimer.id = r.claimed_by
          LEFT JOIN users reporter ON reporter.id = r.reporter_id
          LEFT JOIN users target ON target.id = r.target_user_id
          LEFT JOIN listings l ON l.id = r.listing_id
@@ -930,6 +1089,12 @@ if ($tab === 'review') {
     )->fetchAll();
     // Photos in reported messages (photo.php lets moderators see these once reported).
     $reportPhotos = message_photos_for(array_column($reports, 'message_id'));
+    // Photos on reported listings, so one can be hidden without removing the whole listing.
+    $reportListingPhotos = $reportHiddenPhotos = [];
+    foreach (array_unique(array_filter(array_map('intval', array_column($reports, 'listing_id')))) as $reportListingId) {
+        $reportListingPhotos[$reportListingId] = listing_photos($reportListingId);
+        $reportHiddenPhotos[$reportListingId] = hidden_photos_for($reportListingId);
+    }
 } elseif ($tab === 'activity') {
     $activity = db()->query(
         'SELECT a.*, u.username AS admin_username
@@ -952,7 +1117,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
 ?>
 <div class="admin-page">
 <h1><?= $isSiteAdmin ? 'Admin' : 'Moderation' ?></h1>
-<?php if (!$isSiteAdmin): ?><p class="hint">Moderator access is limited to listing review and reports.</p><?php endif; ?>
+<?php if (!$isSiteAdmin): ?><p class="hint">You can use the parts of moderation an admin has given moderators.</p><?php endif; ?>
 
 <div class="stats">
     <div><strong><?= (int) $stats['members'] ?></strong> members</div>
@@ -963,7 +1128,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
 
 <nav class="tabs" aria-label="Admin sections">
     <?php foreach ($visibleTabs as $t => $label): ?>
-        <a href="admin?tab=<?= e($t) ?>" <?= $tab === $t ? 'aria-current="page"' : '' ?>><?= e($label) ?><?php if ($t === 'review' && ($n = pending_count() + ($isSiteAdmin ? pending_member_count() : 0))): ?> <span class="badge"><?= $n ?></span><?php elseif ($t === 'reports' && ($n = (int) db()->query("SELECT COUNT(*) FROM member_reports WHERE status = 'open'")->fetchColumn())): ?> <span class="badge"><?= $n ?></span><?php endif; ?></a>
+        <a href="admin?tab=<?= e($t) ?>" <?= $tab === $t ? 'aria-current="page"' : '' ?>><?= e($label) ?><?php if ($t === 'review' && ($n = pending_count() + ($can('approve_members') ? pending_member_count() : 0))): ?> <span class="badge"><?= $n ?></span><?php elseif ($t === 'reports' && ($n = (int) db()->query("SELECT COUNT(*) FROM member_reports WHERE status = 'open'")->fetchColumn())): ?> <span class="badge"><?= $n ?></span><?php endif; ?></a>
     <?php endforeach; ?>
 </nav>
 
@@ -981,7 +1146,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
 <?php if ($tab === 'review'): ?>
     <?= render_reason_list('listing-reasons', REVIEW_REASONS_LISTING) ?>
     <?= render_reason_list('member-reasons', REVIEW_REASONS_MEMBER) ?>
-    <?php if ($isSiteAdmin && ($pendingMembers || member_approval_on())): ?>
+    <?php if ($can('approve_members') && ($pendingMembers || member_approval_on())): ?>
         <h2>New members</h2>
         <?php if (!member_approval_on()): ?>
             <p class="flash flash-info">Member approval is switched off, so new members can take part straight away. These signed up while it was on.</p>
@@ -1264,11 +1429,22 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
 <?php elseif ($tab === 'reports'): ?>
     <h2>Member reports</h2>
     <?php if (!$reports): ?><div class="empty"><p>No reports yet.</p></div><?php endif; ?>
-    <?php foreach ($reports as $report): ?>
-        <article class="review-card member-card">
+    <?php foreach ($reports as $report): $rid = (int) $report['id']; ?>
+        <article class="review-card member-card" id="report-<?= $rid ?>">
             <div class="review-body">
                 <p class="meta"><?= e(ucfirst($report['status'])) ?> · reported <?= e(nice_date($report['created_at'])) ?>
                     <?php if ($report['reporter_username']): ?> · by @<?= e($report['reporter_username']) ?><?php endif; ?></p>
+                <?php // "I'm handling this", so two of the team don't both act on it. ?>
+                <form method="post" class="report-claim">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="id" value="<?= $rid ?>">
+                    <?php if ($report['claimed_by_username']): ?>
+                        <span class="tag <?= (int) $report['claimed_by'] === $adminId ? 'tag-mine' : '' ?>">Being handled by <?= (int) $report['claimed_by'] === $adminId ? 'you' : '@' . e($report['claimed_by_username']) ?></span>
+                        <?php if ((int) $report['claimed_by'] === $adminId || $isSiteAdmin): ?><button class="button small ghost" name="action" value="unclaim_report">Release</button><?php endif; ?>
+                    <?php elseif ($report['status'] === 'open'): ?>
+                        <button class="button small ghost" name="action" value="claim_report">I'm handling this</button>
+                    <?php endif; ?>
+                </form>
                 <h3><?= e(ucfirst($report['reason'])) ?></h3>
                 <?php if ($report['details'] !== ''): ?><div class="description"><?= nl2br(e($report['details'])) ?></div><?php endif; ?>
                 <?php if ($report['target_name']): $targetWarnings = (int) $report['target_warnings']; ?>
@@ -1278,7 +1454,46 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                 <?php if ($report['listing_title']): ?><p>Listing: <a href="listing?id=<?= (int) $report['listing_id'] ?>"><?= e($report['listing_title']) ?></a></p><?php endif; ?>
                 <?php if ($report['bundle_title']): ?><p>Bundle: <a href="bundle?id=<?= (int) $report['bundle_id'] ?>"><?= e($report['bundle_title']) ?></a></p><?php endif; ?>
                 <?php if ($report['message_body'] !== null): ?><?php if (!empty($report['message_deleted_at'])): ?><p class="meta"><strong>The sender deleted this message</strong> <?= e(nice_date((string) $report['message_deleted_at'])) ?>. Members no longer see it; this is what it said.</p><?php endif; ?><div class="description"><?= nl2br(e(message_preview_text((string) $report['message_body']))) ?></div>
-                    <?= render_message_photos($reportPhotos[(int) $report['message_id']] ?? [], (string) ($report['target_name'] ?? 'the member')) ?><?php endif; ?>
+                    <?= render_message_photos($reportPhotos[(int) $report['message_id']] ?? [], (string) ($report['target_name'] ?? 'the member')) ?>
+                    <?php // Hide just this message: members see "Hidden by a moderator"; it stays here. ?>
+                    <form method="post" class="report-hide">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="id" value="<?= (int) $report['message_id'] ?>">
+                        <input type="hidden" name="report_id" value="<?= $rid ?>">
+                        <?php if (!empty($report['message_hidden_at'])): ?>
+                            <span class="tag">Hidden from members</span>
+                            <button class="button small ghost" name="action" value="unhide_message">Show it again</button>
+                        <?php else: ?>
+                            <label class="sr-only" for="hide-reason-<?= $rid ?>">Reason (the sender sees this)</label>
+                            <input id="hide-reason-<?= $rid ?>" name="reason" maxlength="300" placeholder="Reason (the sender sees this)">
+                            <button class="button small ghost" name="action" value="hide_message">Hide this message</button>
+                        <?php endif; ?>
+                    </form><?php endif; ?>
+                <?php if ($report['listing_id'] && (!empty($reportListingPhotos[(int) $report['listing_id']]) || !empty($reportHiddenPhotos[(int) $report['listing_id']]))): $rlid = (int) $report['listing_id']; ?>
+                    <?php // Hide one photo instead of removing the whole listing. ?>
+                    <div class="report-photos">
+                        <?php foreach ($reportListingPhotos[$rlid] as $rp): ?>
+                            <form method="post" class="report-photo">
+                                <?= csrf_field() ?>
+                                <img src="<?= e((string) photo_thumb_url($rp['file'])) ?>" alt="<?= e($rp['alt_text'] !== '' ? $rp['alt_text'] : 'Listing photo') ?>" loading="lazy">
+                                <input type="hidden" name="listing_id" value="<?= $rlid ?>">
+                                <input type="hidden" name="file" value="<?= e($rp['file']) ?>">
+                                <input type="hidden" name="report_id" value="<?= $rid ?>">
+                                <button class="button small ghost" name="action" value="hide_photo">Hide photo</button>
+                            </form>
+                        <?php endforeach; ?>
+                        <?php foreach ($reportHiddenPhotos[$rlid] as $hp): ?>
+                            <form method="post" class="report-photo is-hidden">
+                                <?= csrf_field() ?>
+                                <span class="tag">Hidden photo</span>
+                                <input type="hidden" name="id" value="<?= (int) $hp['id'] ?>">
+                                <input type="hidden" name="listing_id" value="<?= $rlid ?>">
+                                <input type="hidden" name="report_id" value="<?= $rid ?>">
+                                <button class="button small ghost" name="action" value="unhide_photo">Show it again</button>
+                            </form>
+                        <?php endforeach; ?>
+                    </div>
+                <?php endif; ?>
                 <?php if ($report['status'] === 'open'): ?>
                     <form method="post" class="report-review-form">
                         <?= csrf_field() ?>
@@ -1292,6 +1507,14 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                 <?php elseif ($report['admin_note'] !== ''): ?>
                     <p class="meta">Admin note: <?= e($report['admin_note']) ?></p>
                 <?php endif; ?>
+                <?php // A note for the team only (the reporter and member never see it). ?>
+                <form method="post" class="report-team-note">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="id" value="<?= $rid ?>">
+                    <label for="team-note-<?= $rid ?>">Team note <span class="hint">only the team sees this</span></label>
+                    <textarea id="team-note-<?= $rid ?>" name="team_note" rows="2" maxlength="1000"><?= e($report['team_note'] ?? '') ?></textarea>
+                    <button class="button small ghost" name="action" value="report_team_note">Save note</button>
+                </form>
             </div>
         </article>
     <?php endforeach; ?>
@@ -1369,6 +1592,103 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
             <img class="site-logo-preview" src="<?= e($siteLogo) ?>" alt="Current site logo">
             <label class="check"><input type="checkbox" name="remove_site_logo" value="1"> <span>Remove current logo</span></label>
         <?php endif; ?>
+
+        <fieldset class="flag-settings">
+            <legend>Pride flags</legend>
+            <p class="hint">The thin stripes under the header and above the footer. Choose a flag for each, or “Random” to show a different one from the ticked flags on each page.</p>
+            <?php $savedSet = array_filter(explode(',', (string) (setting('flag_random_set') ?? ''))); ?>
+            <?php foreach (['header' => 'Under the header', 'footer' => 'Above the footer'] as $where => $label):
+                $current = (string) (setting('flag_' . $where) ?? '');
+                $current = $current === 'random' || isset(PRIDE_FLAGS[$current]) ? $current : PRIDE_FLAG_DEFAULTS[$where]; ?>
+                <label for="flag_<?= $where ?>"><?= e($label) ?></label>
+                <select id="flag_<?= $where ?>" name="flag_<?= $where ?>">
+                    <option value="random" <?= $current === 'random' ? 'selected' : '' ?>>Random (from the flags ticked below)</option>
+                    <?php foreach (PRIDE_FLAGS as $flagKey => [$flagName]): ?>
+                        <option value="<?= e($flagKey) ?>" <?= $current === $flagKey ? 'selected' : '' ?>><?= e($flagName) ?></option>
+                    <?php endforeach; ?>
+                </select>
+            <?php endforeach; ?>
+            <p class="hint flag-set-hint">Flags to pick from for “Random” <span>(none ticked means all of them)</span></p>
+            <div class="flag-grid">
+                <?php foreach (PRIDE_FLAGS as $flagKey => [$flagName, $flagCredit]): ?>
+                    <label class="check flag-choice">
+                        <input type="checkbox" name="flag_random_set[]" value="<?= e($flagKey) ?>" <?= in_array($flagKey, $savedSet, true) ? 'checked' : '' ?>>
+                        <span class="flag-swatch flag-<?= e(str_replace('_', '-', $flagKey)) ?>" aria-hidden="true"></span>
+                        <span><?= e($flagName) ?> <span class="hint"><?= e($flagCredit) ?></span></span>
+                    </label>
+                <?php endforeach; ?>
+            </div>
+        </fieldset>
+
+        <fieldset class="option-settings">
+            <legend>Features</legend>
+            <p class="hint">Communities differ: switch off anything you'd rather not have. Nothing is deleted, and switching back on brings it back.</p>
+            <?php foreach (FEATURE_SWITCHES as $feature => [$featureLabel, $featureHint]): ?>
+                <label class="check">
+                    <input type="checkbox" name="feature_<?= e($feature) ?>" value="1" <?= feature_on($feature) ? 'checked' : '' ?>>
+                    <span><strong><?= e($featureLabel) ?></strong><br><span class="hint"><?= e($featureHint) ?></span></span>
+                </label>
+            <?php endforeach; ?>
+        </fieldset>
+
+        <fieldset class="option-settings">
+            <legend>Limits</legend>
+            <div class="limit-grid">
+                <?php foreach (TUNABLE_LIMITS as $limitKey => [$limitLabel, $limitHint, , $limitMin, $limitMax]): ?>
+                    <div>
+                        <label for="limit_<?= e($limitKey) ?>"><?= e($limitLabel) ?></label>
+                        <input id="limit_<?= e($limitKey) ?>" name="limit_<?= e($limitKey) ?>" type="number" inputmode="numeric" min="<?= $limitMin ?>" max="<?= $limitMax ?>" value="<?= site_limit($limitKey) ?>">
+                        <?php if ($limitHint !== ''): ?><p class="hint"><?= e($limitHint) ?></p><?php endif; ?>
+                    </div>
+                <?php endforeach; ?>
+            </div>
+        </fieldset>
+
+        <fieldset class="option-settings">
+            <legend>Privacy and joining</legend>
+            <label class="check">
+                <input type="checkbox" name="default_show_last_seen" value="1" <?= default_show_last_seen() ? 'checked' : '' ?>>
+                <span><strong>New members start with “show my last seen time” on</strong><br>
+                <span class="hint">It also lets people see when they're typing and roughly how quickly they reply. Untick to have new members start private; they can still switch it on. Existing members keep their choice.</span></span>
+            </label>
+            <label for="signup_mode">Who can join</label>
+            <select id="signup_mode" name="signup_mode">
+                <option value="open" <?= signup_mode() === 'open' ? 'selected' : '' ?>>Anyone can sign up</option>
+                <option value="invite" <?= signup_mode() === 'invite' ? 'selected' : '' ?>>Invite only (needs an invite code, made below)</option>
+                <option value="closed" <?= signup_mode() === 'closed' ? 'selected' : '' ?>>Closed: nobody new can join</option>
+            </select>
+            <label class="check">
+                <input type="checkbox" name="site_paused" value="1" <?= site_paused() ? 'checked' : '' ?>>
+                <span><strong>Pause the site</strong><br>
+                <span class="hint">Everything stays readable, but no new listings, messages or sign-ups (admins aren't affected). Useful during a spam wave or while moving hosts.</span></span>
+            </label>
+            <label for="site_pause_message">Message while paused <span class="hint">shown at the top of every page</span></label>
+            <input id="site_pause_message" name="site_pause_message" maxlength="300" value="<?= e((string) (setting('site_pause_message') ?? '')) ?>" placeholder="<?= e(site_pause_message()) ?>">
+        </fieldset>
+
+        <fieldset class="option-settings">
+            <legend>Badges</legend>
+            <p class="hint">Untick a badge to stop showing it anywhere. Event host and Welcomer are given by hand in the Members tab.</p>
+            <div class="flag-grid">
+                <?php $offBadges = site_disabled_badges(); foreach (PROFILE_BADGES as $badgeKey => [$badgeIcon, $badgeTone]): ?>
+                    <label class="check badge-choice">
+                        <input type="checkbox" name="badges_on[]" value="<?= e($badgeKey) ?>" <?= in_array($badgeKey, $offBadges, true) ? '' : 'checked' ?>>
+                        <span class="pbadge pbadge-<?= e($badgeTone) ?>" aria-hidden="true"><span class="pbadge-icon"><?= $badgeIcon ?></span></span>
+                        <span><?= e(PROFILE_BADGE_NAMES[$badgeKey]) ?></span>
+                    </label>
+                <?php endforeach; ?>
+            </div>
+        </fieldset>
+
+        <fieldset class="option-settings">
+            <legend>What moderators can do</legend>
+            <p class="hint">Admins can always do everything. Suspending, admin rights, settings and badges given by hand stay with admins.</p>
+            <?php foreach (MODERATOR_PERMISSIONS as $permission => [$permissionLabel, $permissionDefault]):
+                $permissionSaved = setting('mod_perm_' . $permission);
+                $permissionOn = $permissionSaved === null || $permissionSaved === '' ? $permissionDefault : $permissionSaved === '1'; ?>
+                <label class="check"><input type="checkbox" name="mod_perm_<?= e($permission) ?>" value="1" <?= $permissionOn ? 'checked' : '' ?>> <?= e($permissionLabel) ?></label>
+            <?php endforeach; ?>
+        </fieldset>
         <label class="check">
             <input type="checkbox" name="members_only" value="1" <?= members_only() ? 'checked' : '' ?>>
             <span><strong>Members only</strong><br>
@@ -1440,6 +1760,41 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
 
         <button type="submit" class="button">Save settings</button>
     </form>
+
+    <section class="admin-panel" id="invites">
+        <h2>Invite codes</h2>
+        <p class="hint">For invite-only joining (<em>Who can join</em> above). Each code works the number of times you choose, until it expires. Codes are easy to read out: no 0/O or 1/I.</p>
+        <form method="post" class="invite-form">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="create_invite">
+            <label for="invite_uses">Uses</label>
+            <input id="invite_uses" name="uses" type="number" min="1" max="1000" value="1">
+            <label for="invite_days">Expires after (days, 0 = never)</label>
+            <input id="invite_days" name="days" type="number" min="0" max="365" value="14">
+            <label for="invite_note">Note <span class="hint">only the team sees this, e.g. who it's for</span></label>
+            <input id="invite_note" name="note" maxlength="100">
+            <button type="submit" class="button small">Make an invite code</button>
+        </form>
+        <?php $invites = db()->query('SELECT i.*, u.username AS made_by FROM invite_codes i LEFT JOIN users u ON u.id = i.created_by ORDER BY i.created_at DESC LIMIT 50')->fetchAll(); ?>
+        <?php if ($invites): ?>
+            <div class="table-wrap">
+                <table class="list-table">
+                    <thead><tr><th>Code</th><th>Uses left</th><th>Expires</th><th>Note</th><th></th></tr></thead>
+                    <tbody>
+                    <?php foreach ($invites as $invite): $expired = $invite['expires_at'] !== null && strtotime($invite['expires_at'] . ' UTC') < time(); ?>
+                        <tr class="<?= $expired || !(int) $invite['uses_left'] ? 'is-done' : '' ?>">
+                            <td><code><?= e($invite['code']) ?></code></td>
+                            <td><?= (int) $invite['uses_left'] ?></td>
+                            <td><?= $invite['expires_at'] ? e(($expired ? 'expired ' : '') . date('j M Y', strtotime($invite['expires_at'] . ' UTC'))) : 'never' ?></td>
+                            <td><?= e($invite['note']) ?><?= $invite['made_by'] ? ' <span class="meta">by ' . e($invite['made_by']) . '</span>' : '' ?></td>
+                            <td><?= $button('revoke_invite', ['code' => $invite['code']], 'Cancel', 'ghost') ?></td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+        <?php endif; ?>
+    </section>
 
     <section class="admin-panel">
         <h2>Database backup</h2>
@@ -1763,7 +2118,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
         <input type="hidden" name="tab" value="<?= e($tab) ?>">
         <label class="sr-only" for="q">Search</label>
         <input id="q" name="q" type="search" value="<?= e($q) ?>"
-               placeholder="<?= $tab === 'users' ? 'Search username, name or email' : 'Search title, description or username' ?>">
+               placeholder="<?= $tab === 'users' ? ($can('see_emails') ? 'Search username, name or email' : 'Search username or name') : 'Search title, description or username' ?>">
         <button type="submit" class="button">Search</button>
     </form>
 <?php endif; ?>
@@ -1776,7 +2131,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
             <?php foreach ($users as $u): $self = (int) $u['id'] === $adminId; ?>
                 <tr class="<?= $u['is_banned'] ? 'is-done' : '' ?>">
                     <td><strong><?= e($u['display_name']) ?></strong><br><span class="meta">@<?= e($u['username']) ?></span></td>
-                    <td><?= e($u['email']) ?></td>
+                    <td><?= $can('see_emails') ? e($u['email']) : '<span class="meta">hidden</span>' ?></td>
                     <td><?= e(nice_date($u['created_at'])) ?></td>
                     <td><?= (int) $u['listing_count'] ?></td>
                     <td>
@@ -1799,33 +2154,38 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                                 </ol>
                             </details>
                         <?php endif; ?>
+                        <?php if (messaging_paused($u)): ?><span class="tag tag-warning">messages paused until <?= e(date('j M', strtotime($u['messages_paused_until'] . ' UTC'))) ?></span><?php endif; ?>
+                        <?php if (listings_under_review($u)): ?><span class="tag tag-warning">listings reviewed until <?= e(date('j M', strtotime($u['review_until'] . ' UTC'))) ?></span><?php endif; ?>
+                        <?php foreach (array_filter(explode(',', (string) ($u['manual_badges'] ?? ''))) as $given): ?><?php if (isset(MANUAL_BADGES[$given])): ?><span class="tag"><?= PROFILE_BADGES[$given][0] ?> <?= e(MANUAL_BADGES[$given][0]) ?></span><?php endif; ?><?php endforeach; ?>
                         <?php if ($dupes = returning_member_hints($u)): ?>
                             <?php foreach ($dupes as $hint): ?><span class="tag tag-warning" title="A hint to look into, not proof"><?= e($hint) ?></span><?php endforeach; ?>
                         <?php endif; ?>
                     </td>
                     <td class="actions">
-                        <?php if (!$self && has_two_factor($u)): ?>
+                        <?php if ($isSiteAdmin && !$self && has_two_factor($u)): ?>
                             <?= $button('reset_2fa', ['user_id' => $u['id']], 'Reset 2FA', 'ghost', 'Turn off two-factor sign-in for ' . $u['username'] . '? Only do this if you\'re sure it\'s really them asking (they\'ll get an email).') ?>
                         <?php endif; ?>
                         <?php if ($self): ?>
                             <span class="meta">You</span>
                         <?php elseif ($u['is_admin']): ?>
-                            <?= $button('remove_admin', ['user_id' => $u['id']], 'Remove admin') ?>
+                            <?php if ($isSiteAdmin): ?><?= $button('remove_admin', ['user_id' => $u['id']], 'Remove admin') ?><?php endif; ?>
                         <?php else: ?>
-                            <?php if ($u['is_moderator']): ?>
-                                <?= $button('remove_moderator', ['user_id' => $u['id']], 'Remove moderator') ?>
-                            <?php elseif (!$u['is_banned'] && is_approved($u)): ?>
-                                <?= $button('make_moderator', ['user_id' => $u['id']], 'Make moderator', 'ghost', 'Give ' . $u['username'] . ' access to listing review and reports only?') ?>
+                            <?php if ($isSiteAdmin): ?>
+                                <?php if ($u['is_moderator']): ?>
+                                    <?= $button('remove_moderator', ['user_id' => $u['id']], 'Remove moderator') ?>
+                                <?php elseif (!$u['is_banned'] && is_approved($u)): ?>
+                                    <?= $button('make_moderator', ['user_id' => $u['id']], 'Make moderator', 'ghost', 'Make ' . $u['username'] . ' a moderator? They get what you\'ve allowed under Settings → What moderators can do.') ?>
+                                <?php endif; ?>
                             <?php endif; ?>
                             <?php if (!$u['is_banned']): ?>
-                                <?php if ($u['approval'] !== 'approved'): ?>
+                                <?php if ($u['approval'] !== 'approved' && $can('approve_members')): ?>
                                     <?= $button('approve_member', ['user_id' => $u['id']], 'Approve') ?>
                                 <?php endif; ?>
-                                <?php if (!is_email_verified($u)): ?>
+                                <?php if ($isSiteAdmin && !is_email_verified($u)): ?>
                                     <?php if (mail_enabled()): ?><?= $button('resend_verification', ['user_id' => $u['id']], 'Resend email') ?><?php endif; ?>
                                     <?= $button('mark_verified', ['user_id' => $u['id']], 'Mark email confirmed', 'ghost', 'Mark ' . $u['username'] . '\'s email as confirmed without them clicking the link?') ?>
                                 <?php endif; ?>
-                                <?= $button('make_admin', ['user_id' => $u['id']], 'Make admin', 'ghost', 'Give ' . $u['username'] . ' full admin rights?') ?>
+                                <?php if ($isSiteAdmin): ?><?= $button('make_admin', ['user_id' => $u['id']], 'Make admin', 'ghost', 'Give ' . $u['username'] . ' full admin rights?') ?><?php endif; ?>
                                 <form method="post" class="warn-form">
                                     <?= csrf_field() ?>
                                     <input type="hidden" name="action" value="warn_member">
@@ -1834,12 +2194,52 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                                     <input id="warn-<?= (int) $u['id'] ?>" name="reason" maxlength="1000" required placeholder="Warning (they'll see this)">
                                     <button class="button small ghost">Warn</button>
                                 </form>
-                                <?= $button('ban', ['user_id' => $u['id']], 'Suspend', 'ghost', 'Suspend ' . $u['username'] . '? They won\'t be able to log in and their listings will be hidden.') ?>
-                            <?php else: ?>
+                                <?php // Gentler than suspending: pause messages, or check their listings, for a few days. ?>
+                                <form method="post" class="restrict-form">
+                                    <?= csrf_field() ?>
+                                    <input type="hidden" name="action" value="restrict_member">
+                                    <input type="hidden" name="user_id" value="<?= (int) $u['id'] ?>">
+                                    <label class="sr-only" for="restrict-kind-<?= (int) $u['id'] ?>">Restriction for <?= e($u['username']) ?></label>
+                                    <select id="restrict-kind-<?= (int) $u['id'] ?>" name="kind">
+                                        <option value="messages">Pause messages</option>
+                                        <option value="review">Review their listings</option>
+                                    </select>
+                                    <label class="sr-only" for="restrict-days-<?= (int) $u['id'] ?>">For how long</label>
+                                    <select id="restrict-days-<?= (int) $u['id'] ?>" name="days">
+                                        <option value="1">for 1 day</option>
+                                        <option value="3">for 3 days</option>
+                                        <option value="7" selected>for a week</option>
+                                        <option value="30">for 30 days</option>
+                                        <option value="0">Lift it</option>
+                                    </select>
+                                    <button class="button small ghost">Apply</button>
+                                </form>
+                                <?php if ($isSiteAdmin): ?>
+                                    <?php foreach (MANUAL_BADGES as $badgeKey => [$badgeName]): $hasBadge = in_array($badgeKey, explode(',', (string) ($u['manual_badges'] ?? '')), true); ?>
+                                        <?= $button('toggle_badge', ['user_id' => $u['id'], 'badge' => $badgeKey], ($hasBadge ? 'Take away ' : 'Give ') . PROFILE_BADGES[$badgeKey][0] . ' ' . $badgeName) ?>
+                                    <?php endforeach; ?>
+                                    <?= $button('ban', ['user_id' => $u['id']], 'Suspend', 'ghost', 'Suspend ' . $u['username'] . '? They won\'t be able to log in and their listings will be hidden.') ?>
+                                <?php endif; ?>
+                            <?php elseif ($isSiteAdmin): ?>
                                 <?= $button('unban', ['user_id' => $u['id']], 'Unsuspend') ?>
                             <?php endif; ?>
-                            <?= $button('delete', ['user_id' => $u['id']], 'Delete', 'danger', 'Permanently delete ' . $u['username'] . ' with all their listings and messages?') ?>
+                            <?php if ($isSiteAdmin): ?><?= $button('delete', ['user_id' => $u['id']], 'Delete', 'danger', 'Permanently delete ' . $u['username'] . ' with all their listings and messages?') ?><?php endif; ?>
                         <?php endif; ?>
+                        <?php // The team's private history of this member (dated, newest first). ?>
+                        <details class="member-notes">
+                            <summary>Team notes<?= !empty($memberNotes[(int) $u['id']]) ? ' (' . count($memberNotes[(int) $u['id']]) . ')' : '' ?></summary>
+                            <?php foreach ($memberNotes[(int) $u['id']] ?? [] as $note): ?>
+                                <p class="member-note"><?= nl2br(e($note['note'])) ?> <span class="meta"><?= e(nice_date($note['created_at'])) ?><?= $note['author_name'] ? ' · ' . e($note['author_name']) : '' ?></span></p>
+                            <?php endforeach; ?>
+                            <form method="post">
+                                <?= csrf_field() ?>
+                                <input type="hidden" name="action" value="add_member_note">
+                                <input type="hidden" name="user_id" value="<?= (int) $u['id'] ?>">
+                                <label class="sr-only" for="note-<?= (int) $u['id'] ?>">Add a team note about <?= e($u['username']) ?></label>
+                                <textarea id="note-<?= (int) $u['id'] ?>" name="note" rows="2" maxlength="1000" required placeholder="Add a note (only the team sees this)"></textarea>
+                                <button class="button small ghost">Add note</button>
+                            </form>
+                        </details>
                     </td>
                 </tr>
             <?php endforeach; ?>

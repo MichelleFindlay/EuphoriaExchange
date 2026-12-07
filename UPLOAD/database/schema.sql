@@ -44,6 +44,9 @@ CREATE TABLE IF NOT EXISTS users (
     quick_replies_folded TINYINT(1) NOT NULL DEFAULT 0,
     read_receipts TINYINT(1) NOT NULL DEFAULT 0,
     hidden_badges VARCHAR(255) NOT NULL DEFAULT '',
+    manual_badges VARCHAR(100) NOT NULL DEFAULT '',
+    messages_paused_until DATETIME NULL,
+    review_until  DATETIME NULL,
     away_message  VARCHAR(200) NOT NULL DEFAULT '',
     muted_words   VARCHAR(2000) NOT NULL DEFAULT '',
     muted_categories VARCHAR(2000) NOT NULL DEFAULT '',
@@ -224,6 +227,8 @@ CREATE TABLE IF NOT EXISTS messages (
     seen_at      DATETIME     NULL,
     deleted_at   DATETIME     NULL,
     reply_to_id  INT UNSIGNED NULL,
+    hidden_at    DATETIME     NULL,
+    hidden_by    INT UNSIGNED NULL,
     KEY messages_recipient (recipient_id, read_at),
     KEY messages_thread (listing_id, sender_id, recipient_id),
     KEY messages_sent (sender_id, listing_id, recipient_id),
@@ -258,6 +263,9 @@ CREATE TABLE IF NOT EXISTS member_reports (
     reviewed_by INT UNSIGNED NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     reviewed_at DATETIME NULL,
+    claimed_by INT UNSIGNED NULL,
+    claimed_at DATETIME NULL,
+    team_note VARCHAR(1000) NOT NULL DEFAULT '',
     KEY member_reports_status (status, created_at),
     CONSTRAINT member_reports_reporter_fk FOREIGN KEY (reporter_id) REFERENCES users (id) ON DELETE SET NULL,
     CONSTRAINT member_reports_target_fk FOREIGN KEY (target_user_id) REFERENCES users (id) ON DELETE SET NULL,
@@ -572,6 +580,41 @@ CREATE TABLE IF NOT EXISTS message_reactions (
     PRIMARY KEY (message_id, user_id),
     CONSTRAINT message_reactions_message_fk FOREIGN KEY (message_id) REFERENCES messages (id) ON DELETE CASCADE,
     CONSTRAINT message_reactions_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Invite codes for invite-only sign-up (Settings): each works a number of times, until a date.
+CREATE TABLE IF NOT EXISTS invite_codes (
+    code       VARCHAR(20)  NOT NULL PRIMARY KEY,
+    created_by INT UNSIGNED NULL,
+    uses_left  INT UNSIGNED NOT NULL DEFAULT 1,
+    expires_at DATETIME     NULL,
+    note       VARCHAR(100) NOT NULL DEFAULT '',
+    created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT invite_codes_creator_fk FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Private team notes on a member (a dated history only admins and moderators can see).
+CREATE TABLE IF NOT EXISTS member_notes (
+    id         INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    user_id    INT UNSIGNED NOT NULL,
+    author_id  INT UNSIGNED NULL,
+    note       VARCHAR(1000) NOT NULL,
+    created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY member_notes_user (user_id, created_at),
+    CONSTRAINT member_notes_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT member_notes_author_fk FOREIGN KEY (author_id) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Listing photos a moderator hid: kept for the record (the file too) but no longer shown.
+CREATE TABLE IF NOT EXISTS hidden_photos (
+    id         INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    listing_id INT UNSIGNED NOT NULL,
+    file       VARCHAR(64)  NOT NULL,
+    alt_text   VARCHAR(250) NOT NULL DEFAULT '',
+    hidden_by  INT UNSIGNED NULL,
+    hidden_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY hidden_photos_listing (listing_id),
+    CONSTRAINT hidden_photos_listing_fk FOREIGN KEY (listing_id) REFERENCES listings (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Formal warnings from admins (a step before suspension), shown to the member and to admins.

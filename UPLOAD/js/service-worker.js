@@ -135,7 +135,8 @@ self.addEventListener('fetch', function (event) {
 
   if (request.mode === 'navigate') {
     event.respondWith(fetch(request).then(function (response) {
-      if (response.ok && !response.redirected && isSavedPage(url)) {
+      // Only pages the server marks as fine to keep (admins can switch offline copies off).
+      if (response.ok && !response.redirected && isSavedPage(url) && response.headers.get('X-EE-Offline-Save') === '1') {
         event.waitUntil(savePage(request, response).catch(function () {}));
       }
       return response;

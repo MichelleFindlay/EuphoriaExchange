@@ -29,7 +29,7 @@ $stmt = db()->prepare(
     "SELECT u.id, u.username, u.display_name, u.pronouns, u.area, u.profile_area_visible,
             u.profile_text, u.profile_photo, u.show_last_seen, u.last_seen_at, u.created_at,
             u.approval, u.email_verified_at, u.is_banned, u.listings_paused_at, u.away_until,
-            u.is_admin, u.is_moderator, u.discord_role_ok, u.hidden_badges,
+            u.is_admin, u.is_moderator, u.discord_role_ok, u.hidden_badges, u.manual_badges,
             (SELECT COUNT(*) FROM member_follows f JOIN users follower ON follower.id = f.follower_id
              WHERE f.followed_id = u.id AND follower.approval = 'approved' AND follower.is_banned = 0{$verifiedFollower}) AS follower_count,
             (SELECT COUNT(*) FROM member_follows f JOIN users followed ON followed.id = f.followed_id
@@ -128,7 +128,7 @@ render_header($member['display_name']);
         <p class="my-profile-kicker">Member profile</p>
         <div class="profile-name-row">
             <h1><?= e($member['display_name']) ?><?php if ($member['pronouns'] !== ''): ?> <span class="pronouns">(<?= e($member['pronouns']) ?>)</span><?php endif; ?></h1>
-            <?= render_profile_badges(visible_badges($member)) ?>
+            <?= feature_on('badges') ? render_profile_badges(visible_badges($member)) : '' ?>
         </div>
         <?php // Good swaps under 5 aren't a badge yet, but still count for something. ?>
         <?php if (good_swap_count($memberId) < 5 && ($badge = good_swaps_badge($memberId))): ?><p class="trust-line"><?= $badge ?></p><?php endif; ?>

@@ -4,6 +4,10 @@ require __DIR__ . '/bootstrap.php';
 
 $user = require_login();
 $me = (int) $user['id'];
+// The service worker only keeps an offline copy of pages marked like this (admins can switch it off).
+if (feature_on('offline_messages')) {
+    header('X-EE-Offline-Save: 1');
+}
 
 $listingId = (int) ($_GET['listing'] ?? 0);
 $withId = (int) ($_GET['with'] ?? 0);
@@ -46,7 +50,12 @@ if ($listingId && $withId) {
         }
         // Photos ("here's the label"), stored like listing photos, with their metadata removed.
         $photoUploads = message_photo_uploads(); // each with its description for screen readers
-        if ($blocked) {
+        if (paused_for($user)) {
+            $error = site_pause_message();
+        } elseif (messaging_paused($user)) {
+            $error = 'A moderator has paused your messages until ' . date('j F, H:i', strtotime($user['messages_paused_until'] . ' UTC'))
+                . '. If you think this is a mistake, you can reply to the notice in your notifications or contact the site team.';
+        } elseif ($blocked) {
             $error = 'Messaging is unavailable because one of you has blocked the other.';
         } elseif ($body === '' && !$photoUploads) {
             $error = 'Write a message or add a photo first.';
@@ -331,11 +340,12 @@ if ($listingId && $withId) {
     <ol class="thread" id="message-thread" aria-live="polite" aria-relevant="additions"
         data-listing-id="<?= (int) $listingId ?>" data-with-id="<?= (int) $withId ?>"
         data-csrf="<?= e(csrf_token()) ?>" data-last-id="<?= $thread ? (int) $thread[count($thread) - 1]['id'] : 0 ?>"
-        data-user-id="<?= $me ?>" data-other-name="<?= e($other['display_name']) ?>" data-blocked="<?= $blocked ? '1' : '0' ?>">
+        data-user-id="<?= $me ?>" data-other-name="<?= e($other['display_name']) ?>" data-blocked="<?= $blocked ? '1' : '0' ?>" data-reactions="<?= feature_on('reactions') ? '1' : '0' ?>">
         <?php foreach ($thread as $i => $m):
             $mine = (int) $m['sender_id'] === $me;
             $mid = (int) $m['id'];
-            $deleted = !empty($m['deleted_at']);
+            $hiddenByTeam = !empty($m['hidden_at']); // hidden by a moderator: shown like a deleted message
+            $deleted = !empty($m['deleted_at']) || $hiddenByTeam;
             $target = $replyTargets[(int) ($m['reply_to_id'] ?? 0)] ?? null; ?>
             <?php if ($mid === $firstUnreadId): ?>
                 <li class="unread-divider" id="new-messages"><span>New messages</span></li>
@@ -343,31 +353,31 @@ if ($listingId && $withId) {
             <li class="bubble <?= $mine ? 'mine' : 'theirs' ?><?= $deleted ? ' is-deleted' : '' ?>" data-message-id="<?= $mid ?>" <?= $i === count($thread) - 1 ? 'id="latest"' : '' ?>>
                 <span class="message-anchor" id="message-<?= $mid ?>"></span>
                 <?php if ($deleted): // the text is kept for moderators if the conversation is reported ?>
-                    <div class="bubble-body bubble-deleted"><?= $mine ? 'You deleted this message' : 'Message deleted' ?></div>
+                    <div class="bubble-body bubble-deleted"><?= $hiddenByTeam ? 'Hidden by a moderator' : ($mine ? 'You deleted this message' : 'Message deleted') ?></div>
                 <?php else: ?>
                     <?= $target ? render_reply_quote(reply_quote($target, $me, (string) $other['display_name'])) : '' ?>
                     <?php if ($m['body'] !== ''): ?><div class="bubble-body"><?= e($m['body']) ?></div><?php endif; ?>
                     <?= render_message_photos($messagePhotos[$mid] ?? [], $mine ? 'you' : (string) $other['display_name']) ?>
                     <?= render_message_refs($messageRefs[$mid] ?? null) ?>
                 <?php endif; ?>
-                <?php if (!$deleted): ?>
+                <?php if (!$deleted && feature_on('reactions')): ?>
                     <?= render_message_reactions($mid, $reactions[$mid] ?? [], $me) ?>
                 <?php endif; ?>
                 <?php // One line under the message: who sent it and when, then the icons (names for screen readers). ?>
                 <div class="bubble-foot">
                 <div class="bubble-meta"><?= $mine ? 'You' : e($other['display_name']) ?> · <?= e(nice_date($m['created_at'])) ?></div>
                 <div class="bubble-tools">
-                    <?php if (!$deleted && !$blocked): ?>
+                    <?php if (!$deleted && !$blocked && !$mine): // you reply and react to their messages, not your own ?>
                         <a class="bubble-tool" href="<?= e($threadReturn) ?>&amp;reply=<?= $mid ?>#reply-box" data-reply-to="<?= $mid ?>" title="Reply"
                            data-reply-who="<?= $mine ? 'You' : e($other['display_name']) ?>" data-reply-text="<?= e(mb_strimwidth(message_preview_text((string) $m['body']), 0, 80, '…')) ?>"><?= message_tool_icon('reply') ?><span class="sr-only">Reply</span></a>
-                        <?= render_react_menu($mid, $reactions[$mid] ?? [], $me, $threadReturn . '#message-' . $mid) ?>
+                        <?= feature_on('reactions') ? render_react_menu($mid, $reactions[$mid] ?? [], $me, $threadReturn . '#message-' . $mid) : '' ?>
                     <?php endif; ?>
                     <?php if (can_delete_message($m, $me)): ?>
                         <form method="post" action="message-action" class="inline" data-delete-message>
                             <?= csrf_field() ?>
                             <input type="hidden" name="action" value="delete">
                             <input type="hidden" name="message_id" value="<?= $mid ?>">
-                            <button type="submit" class="bubble-tool" title="Delete (for <?= MESSAGE_DELETE_MINUTES ?> minutes after sending)"><?= message_tool_icon('delete') ?><span class="sr-only">Delete this message</span></button>
+                            <button type="submit" class="bubble-tool" title="Delete (for <?= site_limit('message_delete_minutes') ?> minutes after sending)"><?= message_tool_icon('delete') ?><span class="sr-only">Delete this message</span></button>
                         </form>
                     <?php endif; ?>
                     <?php if (!$mine): ?><a class="bubble-tool message-report-link" href="report?type=message&amp;id=<?= $mid ?>" title="Report"><?= message_tool_icon('report') ?><span class="sr-only">Report this message</span></a><?php endif; ?>
@@ -384,10 +394,12 @@ if ($listingId && $withId) {
         <?php endif; ?>
     </ol>
     <?php // Shown by app.js while the other person is typing (only if they share it; see typing.php). ?>
+    <?php if (feature_on('typing')): ?>
     <p class="typing-indicator" id="typing-indicator" aria-live="polite" hidden>
         <span class="typing-dots" aria-hidden="true"><span></span><span></span><span></span></span>
         <?= e($other['display_name']) ?> is typing…
     </p>
+    <?php endif; ?>
 
     <?php if ($blocked): ?>
         <p class="flash flash-info">Messaging is unavailable because one of you has blocked the other.</p>

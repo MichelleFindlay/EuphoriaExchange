@@ -100,7 +100,7 @@ function message_risk_warning(string $flags): string
 
 function account_is_new(array $user): bool
 {
-    return strtotime($user['created_at'] . ' UTC') > time() - NEW_ACCOUNT_DAYS * 86400;
+    return strtotime($user['created_at'] . ' UTC') > time() - site_limit('new_account_days') * 86400;
 }
 
 /**
@@ -113,7 +113,7 @@ function message_send_problem(array $user, int $listingId, int $withId, string $
         return '';
     }
     $uid = (int) $user['id'];
-    $days = NEW_ACCOUNT_DAYS;
+    $days = site_limit('new_account_days');
     foreach (message_risks($body, $firstMessage) as $code) {
         if (!empty(message_risk_rules()[$code]['contact'])) {
             return "For everyone's safety, new accounts can't share phone numbers, email addresses or links for their first {$days} days. "
@@ -122,8 +122,8 @@ function message_send_problem(array $user, int $listingId, int $withId, string $
     }
     $stmt = db()->prepare('SELECT COUNT(*) FROM messages WHERE sender_id = ? AND created_at > UTC_TIMESTAMP() - INTERVAL 1 DAY');
     $stmt->execute([$uid]);
-    if ((int) $stmt->fetchColumn() >= NEW_ACCOUNT_MESSAGES_PER_DAY) {
-        return "New accounts can send up to " . NEW_ACCOUNT_MESSAGES_PER_DAY . " messages a day for their first {$days} days. Please try again tomorrow.";
+    if ((int) $stmt->fetchColumn() >= site_limit('new_account_messages')) {
+        return "New accounts can send up to " . site_limit('new_account_messages') . " messages a day for their first {$days} days. Please try again tomorrow.";
     }
     if ($firstMessage) {
         // Conversations this member started in the last day (their message was the first in that thread).
@@ -134,8 +134,8 @@ function message_send_problem(array $user, int $listingId, int $withId, string $
                    AND ((e.sender_id = m.sender_id AND e.recipient_id = m.recipient_id) OR (e.sender_id = m.recipient_id AND e.recipient_id = m.sender_id)))'
         );
         $stmt->execute([$uid]);
-        if ((int) $stmt->fetchColumn() >= NEW_ACCOUNT_CONVERSATIONS_PER_DAY) {
-            return 'New accounts can start up to ' . NEW_ACCOUNT_CONVERSATIONS_PER_DAY . " new conversations a day for their first {$days} days. "
+        if ((int) $stmt->fetchColumn() >= site_limit('new_account_conversations')) {
+            return 'New accounts can start up to ' . site_limit('new_account_conversations') . " new conversations a day for their first {$days} days. "
                 . 'You can keep replying in your existing conversations.';
         }
     }

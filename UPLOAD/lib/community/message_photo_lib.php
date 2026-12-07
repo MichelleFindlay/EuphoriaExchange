@@ -55,7 +55,7 @@ function message_photo_problem(array $user, int $count): string
         return 'You can send up to ' . MESSAGE_PHOTOS_MAX . ' photos in one message.';
     }
     if (!is_admin($user) && !is_moderator($user) && account_is_new($user)) {
-        return "For everyone's safety, new accounts can't send photos in messages for their first " . NEW_ACCOUNT_DAYS . ' days. '
+        return "For everyone's safety, new accounts can't send photos in messages for their first " . site_limit('new_account_days') . ' days. '
             . 'You can describe it in words for now, or show it when you meet.';
     }
     return '';
