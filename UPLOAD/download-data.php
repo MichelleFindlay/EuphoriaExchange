@@ -33,7 +33,7 @@ $account = [];
 foreach (['username', 'email', 'display_name', 'pronouns', 'area', 'profile_text', 'profile_area_visible', 'show_last_seen',
     'size_clothing', 'size_shoes', 'size_gear',
     'last_seen_at', 'approval', 'approval_note', 'join_note', 'email_verified_at', 'discreet_mode', 'is_admin',
-    'listings_paused_at', 'away_message', 'away_until', 'quick_replies_folded', 'read_receipts', 'hidden_badges', 'checklist', 'discord_id', 'discord_username', 'discord_role_ok',
+    'listings_paused_at', 'away_message', 'away_until', 'quick_replies_folded', 'read_receipts', 'hidden_badges', 'discord_dm', 'checklist', 'discord_id', 'discord_username', 'discord_role_ok',
     'discord_checked_at', 'approved_by_discord', 'created_at'] as $k) {
     if (array_key_exists($k, $user)) {
         $account[$k] = $user[$k];

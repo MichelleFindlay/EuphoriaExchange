@@ -194,6 +194,7 @@ render_header($l['title']);
         </dl>
 
         <div class="description"><?= nl2br(e($l['description'])) ?></div>
+        <?= lift_notice((string) $l['category'], (string) $l['subcategory']) ?>
 
         <?php if ($bundles): ?>
             <div class="bundle-strip">

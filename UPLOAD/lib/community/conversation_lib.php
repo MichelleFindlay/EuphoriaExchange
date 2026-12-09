@@ -89,9 +89,51 @@ function message_threads_split(int $me): array
     foreach ($stmt->fetchAll() as $thread) {
         $split[conversation_is_archived($thread, $days) ? 1 : 0][] = $thread;
     }
-    // Pinned conversations first (newest message first among them), then the rest as before.
-    usort($split[0], static fn (array $a, array $b): int => [$a['pinned_at'] === null, -(int) $a['last_id']] <=> [$b['pinned_at'] === null, -(int) $b['last_id']]);
+    // Newest message first (by when it was sent), pinned conversations above the rest.
+    $split[0] = sort_inbox_threads($split[0], 'newest');
+    $split[1] = sort_inbox_threads($split[1], 'newest');
     return $cache[$me] = $split;
+}
+
+/** How a member can sort their conversations (the dropdown beside "Messages"). */
+const INBOX_SORTS = ['newest' => 'Newest first', 'oldest' => 'Oldest first', 'unread' => 'Unread first', 'name' => 'By name'];
+
+/**
+ * Puts conversations in the chosen order. Pinned ones always come first. Time is when the newest
+ * message was sent (a reply moves a conversation up), with the message id breaking ties.
+ */
+function sort_inbox_threads(array $threads, string $sort): array
+{
+    $sort = isset(INBOX_SORTS[$sort]) ? $sort : 'newest';
+    $time = static fn (array $t): string => (string) $t['created_at'] . sprintf('%012d', (int) $t['last_id']);
+    usort($threads, static function (array $a, array $b) use ($sort, $time): int {
+        $pinned = (empty($a['pinned_at']) ? 1 : 0) <=> (empty($b['pinned_at']) ? 1 : 0);
+        if ($pinned !== 0) {
+            return $pinned;
+        }
+        return match ($sort) {
+            'oldest' => $time($a) <=> $time($b),
+            'unread' => [((int) $a['unread'] > 0) ? 0 : 1, $time($b)] <=> [((int) $b['unread'] > 0) ? 0 : 1, $time($a)],
+            'name' => [mb_strtolower((string) $a['display_name']), $time($b)] <=> [mb_strtolower((string) $b['display_name']), $time($a)],
+            default => $time($b) <=> $time($a),
+        };
+    });
+    return $threads;
+}
+
+/** The member's chosen inbox order: from the dropdown (then remembered in a cookie), or the cookie, or newest. */
+function inbox_sort(): string
+{
+    $asked = is_string($_GET['sort'] ?? null) ? $_GET['sort'] : (is_string($_POST['sort'] ?? null) ? $_POST['sort'] : '');
+    if (isset(INBOX_SORTS[$asked])) {
+        if (!headers_sent() && ($_COOKIE['inbox_sort'] ?? '') !== $asked) {
+            setcookie('inbox_sort', $asked, ['expires' => time() + 31536000, 'path' => '/', 'samesite' => 'Lax',
+                'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off', 'httponly' => true]);
+        }
+        return $asked;
+    }
+    $saved = is_string($_COOKIE['inbox_sort'] ?? null) ? $_COOKIE['inbox_sort'] : '';
+    return isset(INBOX_SORTS[$saved]) ? $saved : 'newest';
 }
 
 /** How many conversations are in the member's archive. */

@@ -56,7 +56,7 @@ function checklist_steps(?array $user): array
 
 /** The checklist panel. Already escaped; '' when there's nothing to show. */
 /** Sections that can be folded away; which are folded is remembered on the device (a cookie, set by app.js). */
-const COLLAPSIBLE_SECTIONS = ['checklist', 'recent'];
+const COLLAPSIBLE_SECTIONS = ['checklist', 'recent', 'impact'];
 
 /** True when this device has folded that section away. */
 function section_collapsed(string $key): bool

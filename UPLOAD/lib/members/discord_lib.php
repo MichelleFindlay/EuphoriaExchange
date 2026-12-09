@@ -93,7 +93,7 @@ function discord_authorize_url(string $state): string
  * A request to Discord's API. Returns [HTTP status (0 if none), decoded JSON (or []), retry-after seconds].
  * $auth is a full Authorization value ("Bearer …", "Bot …" or "Basic …").
  */
-function discord_http(string $method, string $path, string $auth, ?array $form = null): array
+function discord_http(string $method, string $path, string $auth, ?array $form = null, ?array $json = null): array
 {
     $headers = [
         'Authorization: ' . $auth,
@@ -106,6 +106,9 @@ function discord_http(string $method, string $path, string $auth, ?array $form =
     if ($form !== null) {
         $content = http_build_query($form, '', '&');
         $headers[] = 'Content-Type: application/x-www-form-urlencoded';
+    } elseif ($json !== null) { // the bot's endpoints (direct messages) take JSON
+        $content = json_encode($json, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        $headers[] = 'Content-Type: application/json';
     }
     $headers[] = 'Content-Length: ' . strlen($content);
     $context = stream_context_create([
@@ -217,7 +220,7 @@ function discord_link_member(array $user, array $identity): array
             . ($other['is_banned'] ? ', a suspended member' : ''));
         return ['error', 'That Discord account is already linked to another account here. If that\'s yours, sign in to it instead, or ask the site team for help.'];
     }
-    db()->prepare('UPDATE users SET discord_id = ?, discord_username = ? WHERE id = ?')
+    db()->prepare('UPDATE users SET discord_id = ?, discord_username = ?, discord_dm_channel = NULL WHERE id = ?') // a new link, a new DM channel
         ->execute([$identity['id'], $identity['username'], $uid]);
     $roleOk = $identity['roles'] !== null && discord_roles_match($identity['roles'], discord_settings()['role_ids']);
     $outcome = discord_apply_role_check($user, $roleOk);
@@ -284,7 +287,7 @@ function discord_apply_role_check(array $user, bool $roleOk): string
 /** Unlinks a member's Discord account. If that's what approved them, they wait for approval again. */
 function discord_unlink_member(array $user): void
 {
-    db()->prepare("UPDATE users SET discord_id = NULL, discord_username = '', discord_role_ok = 0, discord_checked_at = NULL WHERE id = ?")
+    db()->prepare("UPDATE users SET discord_id = NULL, discord_username = '', discord_role_ok = 0, discord_checked_at = NULL, discord_dm_channel = NULL WHERE id = ?")
         ->execute([(int) $user['id']]);
     if (!empty($user['approved_by_discord']) && $user['approval'] === 'approved' && !$user['is_admin'] && !$user['is_moderator']) {
         db()->prepare("UPDATE users SET approval = 'pending', approved_by_discord = 0 WHERE id = ?")->execute([(int) $user['id']]);
@@ -358,3 +361,111 @@ function discord_start_url(): string
 {
     return 'discord-verify?start=1&csrf=' . rawurlencode(csrf_token());
 }
+
+/* ---------- Direct messages to verified members ---------- */
+
+/** How long a direct message can be (Discord allows 2000 characters). */
+const DISCORD_DM_MAX = 1900;
+
+/** Discord error code for "this person doesn't accept direct messages from the server". */
+const DISCORD_CANNOT_DM = 50007;
+
+/** Whether the site can send Discord direct messages: verification is set up with a bot, and an admin hasn't switched DMs off. */
+function discord_dm_ready(): bool
+{
+    return (!function_exists('feature_on') || feature_on('discord_dm')) && discord_verify_ready() && discord_settings()['bot_token'] !== '';
+}
+
+/** A member who gets notifications by Discord DM (linked, has the role, hasn't switched it off, not suspended), or null. */
+function discord_dm_member(int $userId): ?array
+{
+    try {
+        $stmt = db()->prepare('SELECT id, discord_id, discord_role_ok, discord_dm, discord_dm_channel, is_banned FROM users WHERE id = ?');
+        $stmt->execute([$userId]);
+        $row = $stmt->fetch();
+    } catch (PDOException) {
+        return null; // before the database upgrade
+    }
+    return $row && discord_id_valid((string) $row['discord_id']) && $row['discord_role_ok'] && $row['discord_dm'] && !$row['is_banned'] ? $row : null;
+}
+
+/**
+ * The text of a notification as a Discord message: the title in bold, the text, then the link.
+ * Discord's formatting characters are escaped, so listing titles and names show as typed.
+ */
+function discord_dm_text(string $title, string $body, string $url): string
+{
+    // A backslash before Discord's formatting characters shows them as typed (mentions are switched off separately).
+    $escape = static fn (string $text): string => (string) preg_replace('/([\\\\*_~`|>#\[\]()])/u', '\\\\$1', trim($text));
+    $text = '**' . $escape($title) . '**' . ($body !== '' ? "\n" . $escape($body) : '');
+    $text = mb_strimwidth($text, 0, DISCORD_DM_MAX - mb_strlen($url) - 2, '…');
+    return $url !== '' ? $text . "\n" . $url : $text;
+}
+
+/**
+ * Sends a notification to a member's Discord DMs, if they get them. With cron running it goes to
+ * the outbox and is sent in the background, like push alerts. Returns true if it was sent or queued.
+ */
+function send_discord_dm(int $userId, string $title, string $body, string $url): bool
+{
+    if (!discord_dm_ready() || !discord_dm_member($userId)) {
+        return false;
+    }
+    $url = $url === '' || preg_match('#^https?://#i', $url) ? $url : site_url($url);
+    if (function_exists('should_queue') && should_queue()) {
+        return queue_job('discord', ['user_id' => $userId, 'title' => $title, 'body' => $body, 'url' => $url]);
+    }
+    try {
+        return deliver_discord_dm($userId, $title, $body, $url);
+    } catch (DomainException) {
+        return false; // their Discord settings refuse DMs from the server: not an error on our side
+    } catch (Throwable $ex) {
+        error_log('Euphoria Exchange: Discord direct message failed: ' . $ex->getMessage());
+        return false;
+    }
+}
+
+/**
+ * Sends one Discord DM now. Returns true when sent, false when it never can be (not linked any more,
+ * or their Discord settings refuse DMs from the server). Throws RuntimeException when it's worth
+ * trying again later (Discord busy, rate limited or unreachable).
+ */
+function deliver_discord_dm(int $userId, string $title, string $body, string $url, bool $retried = false): bool
+{
+    $member = discord_dm_member($userId);
+    if (!$member || !discord_dm_ready()) {
+        return false;
+    }
+    $auth = 'Bot ' . discord_settings()['bot_token'];
+    $channel = (string) ($member['discord_dm_channel'] ?? '');
+    if (!discord_id_valid($channel)) {
+        [$status, $data, $retryAfter] = discord_http('POST', '/users/@me/channels', $auth, null, ['recipient_id' => (string) $member['discord_id']]);
+        if ($status === 429 || $status >= 500 || $status === 0) {
+            throw new RuntimeException('Discord is busy (HTTP ' . $status . ($retryAfter ? ', retry in ' . $retryAfter . 's' : '') . ')');
+        }
+        $channel = (string) ($data['id'] ?? '');
+        if ($status !== 200 || !discord_id_valid($channel)) {
+            return false;
+        }
+        db()->prepare('UPDATE users SET discord_dm_channel = ? WHERE id = ?')->execute([$channel, $userId]);
+    }
+    [$status, $data, $retryAfter] = discord_http('POST', '/channels/' . $channel . '/messages', $auth, null, [
+        'content' => discord_dm_text($title, $body, $url),
+        'allowed_mentions' => ['parse' => []], // never pings anyone
+    ]);
+    if ($status === 200) {
+        return true;
+    }
+    if ($status === 429 || $status >= 500 || $status === 0) {
+        throw new RuntimeException('Discord is busy (HTTP ' . $status . ($retryAfter ? ', retry in ' . $retryAfter . 's' : '') . ')');
+    }
+    if ($status === 404 && !$retried) { // the remembered channel has gone: open a new one, once
+        db()->prepare('UPDATE users SET discord_dm_channel = NULL WHERE id = ?')->execute([$userId]);
+        return deliver_discord_dm($userId, $title, $body, $url, true);
+    }
+    if ((int) ($data['code'] ?? 0) === DISCORD_CANNOT_DM) {
+        throw new DomainException('cannot_dm'); // their Discord privacy settings; only the test button reports it
+    }
+    return false;
+}
+

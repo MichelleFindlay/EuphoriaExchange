@@ -15,6 +15,7 @@ const ACCOUNT_ACTION_SECTIONS = [
     'sizes' => 'sizes',
     'muted' => 'muted',
     'push_preferences' => 'notifications', 'email_preferences' => 'notifications', 'discreet' => 'notifications',
+    'discord_dm' => 'notifications', 'discord_dm_test' => 'notifications',
     'password' => 'password',
     'signout_device' => 'security', 'signout_others' => 'security',
     'remove_totp' => 'security', 'remove_passkey' => 'security', 'new_codes' => 'security',
@@ -223,6 +224,27 @@ if (is_post()) {
                 flash('success', 'Signed out of ' . $label . '. It will need to log in again.');
             }
             redirect(account_url('security', 'devices'));
+
+        case 'discord_dm':
+            db()->prepare('UPDATE users SET discord_dm = ? WHERE id = ?')->execute([!empty($_POST['discord_dm']) ? 1 : 0, $uid]);
+            flash('success', !empty($_POST['discord_dm'])
+                ? 'You\'ll get your notifications as Discord direct messages too.'
+                : 'Discord direct messages are off. You\'ll still get notifications here, and by push or email if they\'re on.');
+            redirect(account_url('notifications', 'discord-messages'));
+
+        case 'discord_dm_test':
+            // Sent straight away (not queued), so the member finds out now if Discord refuses it.
+            try {
+                $sentTest = deliver_discord_dm($uid, 'Test from ' . site_name(), 'Discord direct messages are working. You\'ll get your notifications here too.', site_url('account?section=notifications'));
+                flash($sentTest ? 'success' : 'error', $sentTest
+                    ? 'Test sent. Check your Discord direct messages.'
+                    : 'That couldn\'t be sent. Check your Discord account is still linked and has the role.');
+            } catch (DomainException) {
+                flash('error', 'Discord wouldn\'t deliver it because of your Discord privacy settings. In Discord, open our server\'s Privacy Settings and turn on “Direct Messages”, then try again.');
+            } catch (Throwable) {
+                flash('error', 'Discord didn\'t answer just now. Please try again in a minute.');
+            }
+            redirect(account_url('notifications', 'discord-messages'));
 
         case 'push_preferences':
             $wanted = is_array($_POST['push_on'] ?? null) ? array_filter($_POST['push_on'], 'is_string') : [];
@@ -704,6 +726,30 @@ render_header($section === 'profile' ? 'Your account' : ACCOUNT_SECTIONS[$sectio
             <button type="submit" class="button small">Save push choices</button>
         </form>
     </section>
+
+    <?php if (discord_dm_ready() && !empty($user['discord_id']) && !empty($user['discord_role_ok'])): ?>
+        <section class="admin-panel" id="discord-messages">
+            <h2>Discord direct messages <?= help_tip('Discord direct messages', 'Because your account is linked with Discord, our bot can send you your notifications as direct messages, such as new messages and offers.') ?></h2>
+            <form method="post">
+                <?= csrf_field() ?>
+                <input type="hidden" name="action" value="discord_dm">
+                <label class="check">
+                    <input type="checkbox" name="discord_dm" value="1" <?= !empty($user['discord_dm']) ? 'checked' : '' ?>>
+                    <span><strong>Also send my notifications to Discord</strong> (as <?= e($user['discord_username']) ?>)<br>
+                    <span class="hint">New messages, offers, meet-ups and the rest, as a DM from our bot with a link back here. It follows your push choices above and discreet mode.</span></span>
+                </label>
+                <button type="submit" class="button small">Save</button>
+            </form>
+            <?php if (!empty($user['discord_dm'])): ?>
+                <form method="post" class="inline">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="action" value="discord_dm_test">
+                    <button type="submit" class="button small ghost">Send me a test</button>
+                </form>
+                <p class="hint">Nothing arriving? In Discord, open our server's Privacy Settings and make sure “Direct Messages” is on.</p>
+            <?php endif; ?>
+        </section>
+    <?php endif; ?>
 
     <form method="post" class="admin-panel" id="email-notifications">
         <?= csrf_field() ?>

@@ -78,6 +78,7 @@ if ($id) {
             <dt>Posted</dt><dd><?= e(nice_date($w['created_at'])) ?></dd>
         </dl>
         <div class="description"><?= nl2br(e($w['description'])) ?></div>
+        <?= lift_notice((string) $w['category'], (string) $w['subcategory']) ?>
         <p class="lister-line">
             Posted by <a href="member?id=<?= (int) $w['user_id'] ?>"><strong><?= e($w['display_name']) ?></strong></a>
             <?php if ($w['pronouns'] !== ''): ?><span class="pronouns">(<?= e($w['pronouns']) ?>)</span><?php endif; ?>

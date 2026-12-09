@@ -33,6 +33,7 @@
       if (openTip && !openTip.classList.contains('is-dismissed')) return; // ...and an open help note
       if (document.querySelector('dialog.lightbox[open]')) return; // ...and the photo viewer
       if (document.querySelector('.tb-menu[open]')) return; // ...and a conversation toolbar menu
+      if (document.querySelector('.emoji-popover, .composer-panel:not([hidden])')) return; // ...and the emoji, GIF and photo panels
       var now = Date.now();
       if (now - lastEsc < 1000) {
         quickExit();
@@ -45,22 +46,9 @@
   var a11yToggle = document.getElementById('a11y-toggle');
   var a11yPanel = document.getElementById('a11y-panel');
   var sideWidget = document.querySelector('.side-widget');
-  var footerControls = document.querySelector('.footer-controls');
-  var mobileControls = window.matchMedia ? window.matchMedia('(max-width: 600px)') : null;
-  var placeA11yToggle = function () {
-    if (!a11yToggle || !sideWidget || !footerControls) return;
-    if (mobileControls ? mobileControls.matches : window.innerWidth <= 600) {
-      var themeToggle = document.getElementById('theme-toggle');
-      footerControls.insertBefore(a11yToggle, themeToggle || null);
-    } else {
-      sideWidget.appendChild(a11yToggle);
-    }
-  };
-  placeA11yToggle();
-  if (mobileControls) {
-    if (mobileControls.addEventListener) mobileControls.addEventListener('change', placeA11yToggle);
-    else if (mobileControls.addListener) mobileControls.addListener(placeA11yToggle);
-  }
+  // The button sits under the quick exit on the right edge, on phones too (as a small tab).
+  // In the HTML it's in the footer, so without JavaScript nothing is left floating.
+  if (a11yToggle && sideWidget) sideWidget.appendChild(a11yToggle);
   if (a11yToggle && a11yPanel) {
     var html = document.documentElement;
     // Every option the server accepts (A11Y_OPTIONS in lib/core/layout.php).
@@ -468,11 +456,12 @@
       if (!photos || !photos.length) return null;
       var box = document.createElement('div');
       box.className = 'message-photos';
+      var group = 'message-' + photos[0].thumb.replace(/[^A-Za-z0-9]/g, '').slice(-16); // one set per message
       photos.forEach(function (photo, i) {
         var a = document.createElement('a');
         a.href = photo.full;
-        a.target = '_blank';
-        a.rel = 'noopener';
+        a.setAttribute('data-lightbox', group); // the site's photo viewer, not a new window
+        a.className = 'zoomable';
         var img = document.createElement('img');
         img.src = photo.thumb;
         img.loading = 'lazy';
@@ -483,27 +472,28 @@
       return box;
     };
     // ---- Message tools: reactions, replying, deleting, "Seen" (see message_tools_lib.php) ----
-    // The same fixed set as MESSAGE_REACTIONS in PHP.
-    var REACTIONS = [['thumbs', '👍', 'Thumbs up'], ['heart', '❤️', 'Heart'], ['check', '✅', 'Done']];
+    // The quick reactions, as MESSAGE_REACTIONS in PHP; any emoji can be picked with "+".
+    var REACTIONS = ['👍', '❤️', '😂', '😮', '🙏', '✅'];
     var threadUrl = messageThread ? 'messages?listing=' + messageThread.dataset.listingId + '&with=' + messageThread.dataset.withId : '';
-    var renderReactionChips = function (box, data) { // data: {key: [count, reacted by me]}
+    var renderReactionChips = function (box, data) { // data: {emoji: [count, reacted by me]}
       if (!box) return;
       box.textContent = '';
-      REACTIONS.forEach(function (r) {
-        var entry = data && data[r[0]];
+      Object.keys(data || {}).forEach(function (emoji) {
+        var entry = data[emoji];
         if (!entry || !entry[0]) return;
         var chip = document.createElement('span');
         chip.className = 'reaction-chip' + (entry[1] ? ' is-mine' : '');
-        chip.title = r[2];
-        var face = document.createElement('span');
-        face.setAttribute('aria-hidden', 'true');
-        face.textContent = r[1];
-        chip.appendChild(face);
-        if (entry[0] > 1) chip.appendChild(document.createTextNode(' ' + entry[0]));
-        var name = document.createElement('span');
-        name.className = 'sr-only';
-        name.textContent = r[2] + (entry[1] ? ' (including you)' : '');
-        chip.appendChild(name);
+        var label = document.createElement('span');
+        label.className = 'sr-only';
+        label.textContent = 'Reaction: ';
+        chip.appendChild(label);
+        chip.appendChild(document.createTextNode(emoji + (entry[0] > 1 ? ' ' + entry[0] : '')));
+        if (entry[1]) {
+          var mine = document.createElement('span');
+          mine.className = 'sr-only';
+          mine.textContent = ' (including you)';
+          chip.appendChild(mine);
+        }
         box.appendChild(chip);
       });
       var row = box.closest('.bubble');
@@ -602,17 +592,24 @@
       form.action = 'message-action';
       form.className = 'react-options';
       hiddenFields(form, [['csrf', csrf], ['action', 'react'], ['message_id', String(message.id)], ['return', threadUrl + '#message-' + message.id]]);
-      REACTIONS.forEach(function (r) {
+      REACTIONS.forEach(function (emoji) {
         var b = document.createElement('button');
         b.type = 'submit';
         b.className = 'react-option';
         b.name = 'reaction';
-        b.value = r[0];
-        b.title = r[2];
+        b.value = emoji;
         b.setAttribute('aria-pressed', 'false');
-        b.innerHTML = '<span aria-hidden="true">' + r[1] + '</span><span class="sr-only">' + r[2] + '</span>';
+        b.textContent = emoji;
         form.appendChild(b);
       });
+      var more = document.createElement('button'); // the full picker (see "Emoji picker" below)
+      more.type = 'button';
+      more.className = 'react-option react-more';
+      more.setAttribute('data-react-more', '');
+      more.setAttribute('aria-label', 'More emoji');
+      more.title = 'More emoji';
+      more.textContent = '＋';
+      form.appendChild(more);
       menu.appendChild(form);
       if (reactionsOn) tools.appendChild(menu);
       }
@@ -683,6 +680,21 @@
           if (menu) menu.open = false;
         }).catch(function () { /* left as it was */ });
       }
+    });
+    // "+" in the React menu: the full emoji picker, and the chosen one is sent as the reaction.
+    document.addEventListener('click', function (ev) {
+      var more = ev.target.closest && ev.target.closest('[data-react-more]');
+      if (!more || !messageThread || !window.eeEmojiPicker) return;
+      ev.preventDefault();
+      var form = more.closest('form');
+      var row = more.closest('.bubble');
+      window.eeEmojiPicker.popover(more, function (emoji) {
+        messageAction(form, { reaction: emoji }).then(function (json) {
+          renderReactionChips(row.querySelector('[data-reactions-for]'), json.reactions || {});
+          var menu = form.closest('details');
+          if (menu) menu.open = false;
+        }).catch(function () { /* left as it was */ });
+      });
     });
     // Opening a conversation: jump to where the new messages start, or to the newest.
     if (messageThread) {
@@ -777,6 +789,7 @@
       polling = true;
       var payload = new URLSearchParams({ csrf: csrf });
       if (messageInbox && messageInbox.dataset.view) payload.set('view', messageInbox.dataset.view);
+      if (messageInbox && messageInbox.dataset.sort) payload.set('sort', messageInbox.dataset.sort); // keep the chosen order
       if (messageThread) {
         payload.set('listing', messageThread.dataset.listingId);
         payload.set('with', messageThread.dataset.withId);
@@ -1189,6 +1202,31 @@
       });
   });
 
+  // Listing form: close the "View drafts" menu when clicking elsewhere or pressing Esc.
+  var draftsMenu = document.querySelector('.drafts-menu');
+  if (draftsMenu) {
+    document.addEventListener('click', function (ev) {
+      if (draftsMenu.open && !draftsMenu.contains(ev.target)) draftsMenu.open = false;
+    });
+    draftsMenu.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && draftsMenu.open) {
+        ev.stopPropagation(); // closing the menu doesn't count towards the double-Esc quick exit
+        draftsMenu.open = false;
+        draftsMenu.querySelector('summary').focus();
+      }
+    });
+  }
+
+  // Notes that apply to some categories only (the lift rules on the wanted form).
+  document.querySelectorAll('[data-show-for-category]').forEach(function (note) {
+    var select = note.closest('form') && note.closest('form').querySelector('select[name="category"]');
+    if (!select) return;
+    var values = note.getAttribute('data-show-for-category').split(',');
+    var sync = function () { note.hidden = values.indexOf(select.value) === -1; };
+    select.addEventListener('change', sync);
+    sync();
+  });
+
   // Listing form: only show the "meet around" box when the option is ticked.
   var showArea = document.getElementById('show_area');
   var areaField = document.getElementById('area-field');
@@ -1437,6 +1475,48 @@
         note.className = 'hint';
       }
       buildNewPhotoAlts();
+    });
+  }
+
+  // Listing form: the dashed photo area. Hide the plain file picker behind the
+  // "Upload photos" button, and let photos be dropped onto the area.
+  var photoDrop = document.getElementById('photo-drop');
+  if (photoDrop && photoInput) {
+    photoDrop.classList.add('is-enhanced');
+    var dragDepth = 0;
+    var hasFiles = function (ev) {
+      var types = ev.dataTransfer && ev.dataTransfer.types;
+      return !!types && Array.prototype.indexOf.call(types, 'Files') !== -1;
+    };
+    photoDrop.addEventListener('dragenter', function (ev) {
+      if (!hasFiles(ev)) return;
+      ev.preventDefault();
+      dragDepth++;
+      photoDrop.classList.add('is-dragging');
+    });
+    photoDrop.addEventListener('dragover', function (ev) {
+      if (!hasFiles(ev)) return;
+      ev.preventDefault();
+      ev.dataTransfer.dropEffect = 'copy';
+    });
+    photoDrop.addEventListener('dragleave', function () {
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (!dragDepth) photoDrop.classList.remove('is-dragging');
+    });
+    photoDrop.addEventListener('drop', function (ev) {
+      if (!hasFiles(ev)) return;
+      ev.preventDefault();
+      dragDepth = 0;
+      photoDrop.classList.remove('is-dragging');
+      var accepted = (photoInput.getAttribute('accept') || '').split(',');
+      var picked = Array.prototype.filter.call(ev.dataTransfer.files, function (file) {
+        return accepted.indexOf(file.type) !== -1;
+      });
+      if (!picked.length || typeof DataTransfer === 'undefined') return;
+      var list = new DataTransfer();
+      picked.forEach(function (file) { list.items.add(file); });
+      photoInput.files = list.files;
+      photoInput.dispatchEvent(new Event('change', { bubbles: true }));
     });
   }
 
@@ -2345,13 +2425,15 @@
     $('hint-new-only').hidden = !r.new_only;
     $('hint-washed').hidden = !r.washed;
     $('hint-service').hidden = !service;
+    if ($('hint-lift')) $('hint-lift').hidden = !r.lift;
+    if ($('lift-field')) $('lift-field').hidden = !r.lift;
 
     $('kind-field').hidden = service;
     $('condition-field').hidden = service;
     $('size-field').hidden = service;
     $('washed-field').hidden = !r.washed;
     $('price-field').hidden = k !== 'sell';
-    $('swap-field').hidden = !(k === 'swap' || k === 'time');
+    $('swap-field').hidden = !(k === 'swap' || k === 'time') || !!r.lift; // lifts: nothing in return
     $('swap-label').textContent = service ? 'What would you like in return?' : 'What would you swap it for?';
 
     var selected = category.value.split('/');
@@ -2749,6 +2831,476 @@
       menu.querySelector('summary').focus();
     });
   });
+})();
+
+/* Emoji picker: used by the message box (inserts at the cursor) and by reactions ("+" in the React
+   menu). The list (js/emoji-data.js, from Unicode's emoji list) only loads the first time it opens.
+   Search by name, jump to a category, and recently used ones come first (kept on this device). */
+(function () {
+  var dataPromise = null;
+  var load = function () {
+    if (window.EE_EMOJI) return Promise.resolve(window.EE_EMOJI);
+    if (!dataPromise) {
+      dataPromise = new Promise(function (resolve, reject) {
+        var script = document.createElement('script');
+        // The page gives the list's address with a ?v= that changes with the file, so browsers never keep an old list.
+        var meta = document.querySelector('meta[name="ee-emoji-data"]');
+        script.src = meta ? meta.getAttribute('content') : 'js/emoji-data.js';
+        script.onload = function () { if (window.EE_EMOJI) resolve(window.EE_EMOJI); else reject(new Error('no data')); };
+        script.onerror = function () { dataPromise = null; reject(new Error('not loaded')); };
+        document.head.appendChild(script);
+      });
+    }
+    return dataPromise;
+  };
+  // How often each emoji has been picked on this device, for "Frequently used".
+  var FREQUENT_KEY = 'ee-emoji-frequent';
+  var TONE_KEY = 'ee-emoji-tone';
+  var frequent = function () {
+    try {
+      var counts = JSON.parse(window.localStorage.getItem(FREQUENT_KEY) || '{}');
+      return Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a]; }).slice(0, 18);
+    } catch (e) { return []; }
+  };
+  var remember = function (emoji) {
+    try {
+      var counts = JSON.parse(window.localStorage.getItem(FREQUENT_KEY) || '{}');
+      counts[emoji] = (counts[emoji] || 0) + 1;
+      var keep = Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a]; }).slice(0, 60);
+      var trimmed = {};
+      keep.forEach(function (k) { trimmed[k] = counts[k]; });
+      window.localStorage.setItem(FREQUENT_KEY, JSON.stringify(trimmed));
+    } catch (e) { /* storage unavailable */ }
+  };
+  var savedTone = function () {
+    try { return Math.max(0, Math.min(5, parseInt(window.localStorage.getItem(TONE_KEY) || '0', 10) || 0)); } catch (e) { return 0; }
+  };
+  var TONE_NAMES = ['Default', 'Light', 'Medium-light', 'Medium', 'Medium-dark', 'Dark'];
+  var TONE_SWATCHES = ['#ffcc4d', '#f7dece', '#f3d2a2', '#d5ab88', '#af7e57', '#7c533e'];
+  // An emoji that can take a skin tone, in the chosen one (the variation selector makes way for the tone).
+  var withTone = function (item, tone) {
+    return item[2] && tone ? item[0].replace(/\uFE0F/g, '') + String.fromCodePoint(0x1F3FA + tone) : item[0];
+  };
+  // Simple line icons for the categories (like the emoji themselves, they're decorative).
+  var ICONS = {
+    'Frequently used': '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    'Smileys & People': '<circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/>',
+    'Animals & Nature': '<ellipse cx="12" cy="16.5" rx="4.5" ry="3.5"/><circle cx="6.5" cy="11" r="1.7"/><circle cx="17.5" cy="11" r="1.7"/><circle cx="9.5" cy="6.8" r="1.7"/><circle cx="14.5" cy="6.8" r="1.7"/>',
+    'Food & Drink': '<path d="M4 10a8 5 0 0 1 16 0zM4 14h16M5 17h14a2 2 0 0 1-2 3H7a2 2 0 0 1-2-3z"/>',
+    'Activities': '<circle cx="12" cy="12" r="9"/><path d="M3.5 9.5c4 1 13 1 17 0M3.5 14.5c4-1 13-1 17 0M12 3c-3 4-3 14 0 18"/>',
+    'Travel & Places': '<path d="M5 16v-4l2-5h10l2 5v4zM5 16v2M19 16v2M5 12h14M8 14h.01M16 14h.01"/>',
+    'Objects': '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/>',
+    'Symbols': '<path d="M5 9h14M4 15h14M10 4 8 20M16 4l-2 16"/>',
+    'Flags': '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>'
+  };
+  var icon = function (name) {
+    return '<svg aria-hidden="true" viewBox="0 0 24 24" focusable="false" width="20" height="20">' + (ICONS[name] || ICONS.Symbols) + '</svg>';
+  };
+  var build = function (box, onPick) {
+    box.textContent = '';
+    box.classList.add('emoji-picker');
+    var tabs = document.createElement('div');
+    tabs.className = 'emoji-tabs';
+    tabs.setAttribute('role', 'toolbar');
+    tabs.setAttribute('aria-label', 'Emoji categories');
+    var searchWrap = document.createElement('div');
+    searchWrap.className = 'emoji-search-wrap';
+    searchWrap.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" focusable="false" width="18" height="18"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>';
+    var search = document.createElement('input');
+    search.type = 'search';
+    search.className = 'emoji-search';
+    search.placeholder = 'Search';
+    search.setAttribute('aria-label', 'Search emoji');
+    search.autocomplete = 'off';
+    searchWrap.appendChild(search);
+    var grid = document.createElement('div');
+    grid.className = 'emoji-grid';
+    grid.textContent = 'Loading…';
+    var foot = document.createElement('div');
+    foot.className = 'emoji-foot';
+    var previewFace = document.createElement('span');
+    previewFace.className = 'emoji-preview-face';
+    previewFace.setAttribute('aria-hidden', 'true');
+    previewFace.textContent = '☝️';
+    var previewName = document.createElement('span');
+    previewName.className = 'emoji-preview-name';
+    previewName.textContent = 'Pick an emoji…';
+    var toneButton = document.createElement('button');
+    toneButton.type = 'button';
+    toneButton.className = 'emoji-tone';
+    toneButton.setAttribute('aria-haspopup', 'true');
+    toneButton.setAttribute('aria-expanded', 'false');
+    var toneMenu = document.createElement('div');
+    toneMenu.className = 'emoji-tone-menu';
+    toneMenu.hidden = true;
+    foot.appendChild(previewFace);
+    foot.appendChild(previewName);
+    foot.appendChild(toneButton);
+    foot.appendChild(toneMenu);
+    box.appendChild(tabs);
+    box.appendChild(searchWrap);
+    box.appendChild(grid);
+    box.appendChild(foot);
+    var tone = savedTone();
+    var showTone = function () {
+      toneButton.style.background = TONE_SWATCHES[tone];
+      toneButton.setAttribute('aria-label', 'Skin tone: ' + TONE_NAMES[tone]);
+      toneButton.title = 'Skin tone: ' + TONE_NAMES[tone];
+    };
+    showTone();
+    load().then(function (groups) {
+      var render = function (query) {
+        var q = query.trim().toLowerCase();
+        var sections = [];
+        if (q === '') {
+          var often = frequent();
+          if (often.length) sections.push(['Frequently used', often.map(function (e) { return [e, '']; })]);
+          sections = sections.concat(groups);
+        } else {
+          var hits = [];
+          groups.forEach(function (g) { g[1].forEach(function (item) { if (item[1].indexOf(q) !== -1) hits.push(item); }); });
+          sections.push(['Search results', hits.slice(0, 240)]);
+        }
+        grid.textContent = '';
+        if (q !== '' && !sections[0][1].length) {
+          var none = document.createElement('p');
+          none.className = 'emoji-none';
+          none.textContent = 'No emoji found.';
+          grid.appendChild(none);
+          return;
+        }
+        sections.forEach(function (section) {
+          var heading = document.createElement('p');
+          heading.className = 'emoji-group';
+          heading.textContent = section[0];
+          heading.setAttribute('data-group', section[0]);
+          grid.appendChild(heading);
+          var items = document.createElement('div');
+          items.className = 'emoji-items';
+          section[1].forEach(function (item) {
+            var b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'emoji-option';
+            var face = withTone(item, tone);
+            b.textContent = face;
+            b.setAttribute('data-emoji', face);
+            b.setAttribute('data-name', item[1] || '');
+            b.setAttribute('aria-label', item[1] || face);
+            items.appendChild(b);
+          });
+          grid.appendChild(items);
+        });
+        markTab();
+      };
+      // The category under the top of the list is the highlighted one.
+      var markTab = function () {
+        var current = null;
+        Array.prototype.forEach.call(grid.querySelectorAll('.emoji-group'), function (h) {
+          if (h.offsetTop - grid.offsetTop <= grid.scrollTop + 6) current = h.getAttribute('data-group');
+        });
+        Array.prototype.forEach.call(tabs.children, function (t) {
+          var on = t.getAttribute('data-group') === current;
+          t.classList.toggle('is-current', on);
+          t.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+      };
+      var tabNames = (frequent().length ? ['Frequently used'] : []).concat(groups.map(function (g) { return g[0]; }));
+      tabs.textContent = '';
+      tabNames.forEach(function (name) {
+        var tab = document.createElement('button');
+        tab.type = 'button';
+        tab.className = 'emoji-tab';
+        tab.innerHTML = icon(name);
+        tab.title = name;
+        tab.setAttribute('aria-label', name);
+        tab.setAttribute('data-group', name);
+        tab.addEventListener('click', function () {
+          if (search.value !== '') { search.value = ''; render(''); }
+          var h = grid.querySelector('.emoji-group[data-group="' + name + '"]');
+          if (h) grid.scrollTop = h.offsetTop - grid.offsetTop;
+          markTab();
+        });
+        tabs.appendChild(tab);
+      });
+      TONE_SWATCHES.forEach(function (colour, n) {
+        var swatch = document.createElement('button');
+        swatch.type = 'button';
+        swatch.className = 'emoji-tone-swatch';
+        swatch.style.background = colour;
+        swatch.setAttribute('aria-label', TONE_NAMES[n] + ' skin tone');
+        swatch.title = TONE_NAMES[n];
+        swatch.addEventListener('click', function () {
+          tone = n;
+          try { window.localStorage.setItem(TONE_KEY, String(n)); } catch (e) { /* storage unavailable */ }
+          showTone();
+          toneMenu.hidden = true;
+          toneButton.setAttribute('aria-expanded', 'false');
+          var at = grid.scrollTop;
+          render(search.value);
+          grid.scrollTop = at;
+          toneButton.focus();
+        });
+        toneMenu.appendChild(swatch);
+      });
+      render('');
+      search.addEventListener('input', function () { render(search.value); grid.scrollTop = 0; });
+      grid.addEventListener('scroll', markTab);
+    }).catch(function () { grid.textContent = 'Emoji couldn’t be loaded just now.'; });
+    toneButton.addEventListener('click', function () {
+      toneMenu.hidden = !toneMenu.hidden;
+      toneButton.setAttribute('aria-expanded', toneMenu.hidden ? 'false' : 'true');
+    });
+    // The bar at the bottom shows the emoji under the pointer (or keyboard focus), large, with its name.
+    var preview = function (ev) {
+      var b = ev.target.closest && ev.target.closest('.emoji-option');
+      if (!b) return;
+      previewFace.textContent = b.getAttribute('data-emoji');
+      previewName.textContent = b.getAttribute('data-name') || 'Frequently used';
+    };
+    grid.addEventListener('mouseover', preview);
+    grid.addEventListener('focusin', preview);
+    grid.addEventListener('click', function (ev) {
+      var b = ev.target.closest('.emoji-option');
+      if (!b) return;
+      var emoji = b.getAttribute('data-emoji');
+      remember(emoji);
+      onPick(emoji);
+    });
+    search.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') ev.preventDefault(); });
+    setTimeout(function () { search.focus(); }, 0);
+  };
+  // A floating picker next to a button (for reactions).
+  var pop = null;
+  var closePop = function () { if (pop) { pop.remove(); pop = null; } };
+  window.eeEmojiPicker = {
+    build: build,
+    popover: function (anchor, onPick) {
+      closePop();
+      pop = document.createElement('div');
+      pop.className = 'emoji-popover';
+      pop.setAttribute('role', 'dialog');
+      pop.setAttribute('aria-label', 'Choose an emoji');
+      document.body.appendChild(pop);
+      var r = anchor.getBoundingClientRect();
+      var width = Math.min(360, window.innerWidth - 16);
+      var top = r.bottom + 6;
+      if (top + 440 > window.innerHeight) top = Math.max(8, r.top - 446);
+      pop.style.width = width + 'px';
+      pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - width - 8)) + 'px';
+      pop.style.top = top + 'px';
+      build(pop, function (emoji) { closePop(); onPick(emoji); anchor.focus(); });
+    },
+    close: closePop
+  };
+  document.addEventListener('click', function (ev) {
+    if (pop && !pop.contains(ev.target) && !(ev.target.closest && ev.target.closest('[data-react-more]'))) closePop();
+  });
+  document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && pop) closePop(); });
+  window.addEventListener('resize', closePop);
+  // The "+" buttons in React menus need this, so they're shown now.
+  document.querySelectorAll('[data-react-more][hidden]').forEach(function (b) { b.hidden = false; });
+})();
+
+/* The message box, like other messaging apps: photo and GIF buttons, emoji inside the box, a round
+   send button, and Ctrl+Enter (⌘+Enter on a Mac) to send. Only one panel is open at a time.
+   Without JavaScript the photo panel still opens from its own heading. */
+(function () {
+  var form = document.querySelector('form.reply');
+  var box = form && form.querySelector('textarea[name="body"]');
+  if (!form || !box) return;
+  var send = form.querySelector('.composer-send');
+  var panels = {};
+  window.eeComposer = {
+    register: function (name, close) { panels[name] = close; },
+    closeOthers: function (name) { Object.keys(panels).forEach(function (k) { if (k !== name) panels[k](); }); }
+  };
+  form.classList.add('composer-js');
+  var photoToggle = document.getElementById('photo-toggle');
+  var photoPanel = document.getElementById('photo-panel');
+  if (photoToggle && photoPanel) {
+    photoToggle.hidden = false;
+    var setPhotos = function (on) {
+      if (on) window.eeComposer.closeOthers('photo');
+      photoPanel.open = on;
+      photoToggle.setAttribute('aria-expanded', on ? 'true' : 'false');
+    };
+    photoToggle.addEventListener('click', function () { setPhotos(!photoPanel.open); });
+    window.eeComposer.register('photo', function () { setPhotos(false); });
+    if (photoPanel.open) photoToggle.setAttribute('aria-expanded', 'true');
+    var count = document.getElementById('photo-count');
+    photoPanel.addEventListener('change', function () {
+      var n = Array.prototype.filter.call(photoPanel.querySelectorAll('input[type="file"]'), function (i) { return i.files && i.files.length; }).length;
+      count.textContent = n ? String(n) : '';
+      count.hidden = !n;
+    });
+  }
+  var emojiToggle = document.getElementById('emoji-toggle');
+  var emojiPanel = document.getElementById('emoji-panel');
+  if (emojiToggle && emojiPanel && window.eeEmojiPicker) {
+    emojiToggle.hidden = false;
+    var built = false;
+    var insert = function (emoji) {
+      var start = typeof box.selectionStart === 'number' ? box.selectionStart : box.value.length;
+      var end = typeof box.selectionEnd === 'number' ? box.selectionEnd : box.value.length;
+      box.value = box.value.slice(0, start) + emoji + box.value.slice(end);
+      var at = start + emoji.length;
+      box.focus();
+      box.setSelectionRange(at, at);
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    var setEmoji = function (on) {
+      if (on) window.eeComposer.closeOthers('emoji');
+      emojiPanel.hidden = !on;
+      emojiToggle.setAttribute('aria-expanded', on ? 'true' : 'false');
+      if (on && !built) { built = true; window.eeEmojiPicker.build(emojiPanel, insert); }
+    };
+    emojiToggle.addEventListener('click', function () { setEmoji(emojiPanel.hidden); });
+    window.eeComposer.register('emoji', function () { setEmoji(false); });
+    // Once an emoji is picked, moving the pointer off the panel puts it away (you can still pick
+    // several in a row while you stay on it). Clicking or tabbing anywhere else always does.
+    var picked = false;
+    emojiPanel.addEventListener('click', function (ev) { if (ev.target.closest('.emoji-option')) picked = true; });
+    emojiPanel.addEventListener('mouseleave', function () { if (picked) { picked = false; setEmoji(false); } });
+    emojiToggle.addEventListener('click', function () { picked = false; });
+  }
+  // Clicking or tabbing outside an open picker (emoji or GIFs) closes it.
+  var outside = function (target) {
+    return !target.closest('.composer-panel, #emoji-toggle, #gif-toggle, .emoji-popover');
+  };
+  document.addEventListener('click', function (ev) {
+    if (outside(ev.target) && form.querySelector('.composer-panel:not([hidden])')) window.eeComposer.closeOthers('photo');
+  });
+  document.addEventListener('focusin', function (ev) {
+    if (outside(ev.target) && ev.target !== box && form.querySelector('.composer-panel:not([hidden])')) window.eeComposer.closeOthers('photo');
+  });
+  box.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) {
+      ev.preventDefault();
+      if (form.requestSubmit) form.requestSubmit(send); else form.submit();
+    }
+  });
+  // The box grows with the message, up to about six lines.
+  var grow = function () {
+    box.style.height = 'auto';
+    box.style.height = Math.min(box.scrollHeight, 160) + 'px';
+  };
+  box.addEventListener('input', grow);
+  grow();
+  if (/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)) {
+    var key = document.querySelector('#composer-hint kbd');
+    if (key) key.textContent = '⌘';
+    if (send) send.title = 'Send (⌘+Enter)';
+  }
+  form.addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Escape') return;
+    if (form.querySelector('.composer-panel:not([hidden])') || (photoPanel && photoPanel.open)) {
+      ev.stopPropagation();
+      window.eeComposer.closeOthers('');
+      box.focus();
+    }
+  });
+})();
+
+/* GIF picker in conversations (lib/community/gif_lib.php): search GIPHY through this site, pick one,
+   and it's sent with the message like a photo. Searches go as POSTs; previews come from this site. */
+(function () {
+  var picker = document.querySelector('[data-gif-picker]');
+  if (!picker || !window.fetch) return;
+  var form = picker.closest('form');
+  var toggle = document.getElementById('gif-toggle');
+  var panel = document.getElementById('gif-panel');
+  var search = document.getElementById('gif-q');
+  var results = document.getElementById('gif-results');
+  var idInput = document.getElementById('gif-id');
+  var titleInput = document.getElementById('gif-title');
+  var chosen = document.getElementById('gif-chosen');
+  var token = form && form.querySelector('input[name="csrf"]');
+  var timer = null;
+  var loaded = false;
+  picker.hidden = false;
+  toggle.hidden = false;
+  var show = function (gifs, message) {
+    results.textContent = '';
+    if (message) {
+      var p = document.createElement('p');
+      p.className = 'hint';
+      p.textContent = message;
+      results.appendChild(p);
+      return;
+    }
+    gifs.forEach(function (gif) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'gif-option';
+      b.setAttribute('data-gif', gif.id);
+      b.setAttribute('data-title', gif.title || '');
+      var img = document.createElement('img');
+      img.src = 'gif-preview?id=' + encodeURIComponent(gif.id);
+      img.alt = gif.title || 'GIF';
+      img.loading = 'lazy';
+      b.appendChild(img);
+      results.appendChild(b);
+    });
+    if (!gifs.length) show([], 'No GIFs found. Try another word.');
+  };
+  var find = function (q) {
+    show([], 'Looking…');
+    fetch('gif-search', {
+      method: 'POST',
+      headers: { 'Accept': 'application/json' },
+      body: new URLSearchParams({ csrf: token ? token.value : '', q: q }),
+      credentials: 'same-origin'
+    }).then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || ''); return d; }); })
+      .then(function (d) { show(d.gifs || []); })
+      .catch(function (err) { show([], err.message || 'GIFs couldn’t be loaded just now.'); });
+  };
+  var open = function (on) {
+    if (on && window.eeComposer) window.eeComposer.closeOthers('gif');
+    panel.hidden = !on;
+    toggle.setAttribute('aria-expanded', on ? 'true' : 'false');
+    if (on) {
+      if (!loaded) { loaded = true; find(''); } // trending to start with
+      search.focus();
+    }
+  };
+  toggle.addEventListener('click', function () { open(panel.hidden); });
+  if (window.eeComposer) window.eeComposer.register('gif', function () { open(false); });
+  search.addEventListener('input', function () {
+    clearTimeout(timer);
+    timer = setTimeout(function () { find(search.value.trim()); }, 400);
+  });
+  search.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Enter') { ev.preventDefault(); clearTimeout(timer); find(search.value.trim()); } // not "send"
+    if (ev.key === 'Escape') { ev.stopPropagation(); open(false); toggle.focus(); }
+  });
+  results.addEventListener('click', function (ev) {
+    var b = ev.target.closest('.gif-option');
+    if (!b) return;
+    idInput.value = b.getAttribute('data-gif');
+    titleInput.value = b.getAttribute('data-title');
+    var img = document.getElementById('gif-chosen-img');
+    img.src = 'gif-preview?id=' + encodeURIComponent(idInput.value);
+    img.alt = titleInput.value || 'GIF';
+    document.getElementById('gif-chosen-title').textContent = titleInput.value ? 'GIF: ' + titleInput.value : 'GIF chosen';
+    chosen.hidden = false;
+    open(false);
+    toggle.focus();
+  });
+  document.getElementById('gif-remove').addEventListener('click', function () {
+    idInput.value = '';
+    titleInput.value = '';
+    chosen.hidden = true;
+    toggle.focus();
+  });
+})();
+
+/* Messages: the sort dropdown applies as soon as a new order is picked (its button is for no JavaScript). */
+(function () {
+  var select = document.getElementById('inbox-sort');
+  if (!select) return;
+  var go = select.form.querySelector('.inbox-sort-go');
+  if (go) go.hidden = true;
+  select.addEventListener('change', function () { select.form.submit(); });
 })();
 
 /* Browse filter lists: typing in the box under a list (brand, colour...) narrows the list. */

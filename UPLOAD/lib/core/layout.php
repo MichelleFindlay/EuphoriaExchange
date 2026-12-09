@@ -255,6 +255,8 @@ function render_header(string $title): void
     <?php if ($clearDrafts): ?><meta name="clear-drafts" content="<?= e(implode(' ', $clearDrafts)) ?>"><?php endif; ?>
     <link rel="stylesheet" href="css/style.css?v=<?= (int) @filemtime(dirname(__DIR__, 2) . '/css/style.css') ?>">
     <script src="js/app.js?v=<?= (int) @filemtime(dirname(__DIR__, 2) . '/js/app.js') ?>" defer></script>
+    <?php // Where the emoji picker's list is, with its own ?v= so browsers fetch it again when it changes. ?>
+    <meta name="ee-emoji-data" content="js/emoji-data.js?v=<?= (int) @filemtime(dirname(__DIR__, 2) . '/js/emoji-data.js') ?>">
 </head>
 <body<?= $user && !demo_active() ? ' data-session-seconds="' . max(300, (int) ini_get('session.gc_maxlifetime')) . '"' : '' ?><?= $user && is_approved($user) ? ' data-unread="' . $unread . ',' . $unreadNotifications . '"' : '' ?><?= $user ? ' data-cache-owner="' . substr(hash('sha256', 'ee-cache:' . (int) $user['id']), 0, 16) . '"' : '' ?><?= feature_on('offline_messages') ? '' : ' data-offline-off' ?>>
 <a class="skip-link" href="#main">Skip to main content</a>
@@ -263,7 +265,7 @@ function render_header(string $title): void
     <a class="exit-button" id="quick-exit" href="<?= e(exit_url()) ?>" rel="noreferrer"
        title="Leave this site quickly. You can also press Esc twice.">
         <span aria-hidden="true" class="exit-icon">&#x2715;</span>
-        <span class="exit-label">Exit site</span>
+        <span class="exit-label"><span class="exit-label-long">Exit site</span><span class="exit-label-short">Exit</span></span>
         <span class="sr-only">: leave this site quickly. You can also press the Escape key twice.</span>
     </a>
 </div>
@@ -860,6 +862,10 @@ function listing_card(array $l, string $href = 'listing?id='): string
 /** Already-escaped HTML describing price / swap terms. */
 function listing_price_label(array $l): string
 {
+    // Lifts are always free favours, whatever an older listing asked for in return (lift_rules()).
+    if (subcategory_rules((string) ($l['category'] ?? ''), (string) ($l['subcategory'] ?? ''))['lift']) {
+        return 'Free lift';
+    }
     return match ($l['kind']) {
         'sell' => e(money($l['price_pence'] !== null ? (int) $l['price_pence'] : null)),
         'free' => 'Free',

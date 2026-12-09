@@ -341,6 +341,16 @@ You choose how much of that area is shown on your listing:
 
 What you type is kept private either way. If we can't tell which town a name is in (some names belong to several places), add your town after a comma, like "Clifton, Bristol".
 
+### Lifts to appointments
+
+Lifts are a favour between members, so they must be completely free.
+
+- **No money can change hands.** No fare, no petrol or parking money, no tips and nothing else in return. Taking any kind of payment could make it a taxi or private hire journey, which needs a licence and hire-and-reward insurance.
+- **Drivers: check your insurance first.** Ask your insurer whether your policy covers giving free lifts to people you've arranged to meet through a website. If you're not sure you're covered, please don't offer lifts. If you're not properly covered and there's an accident, you could be left to pay.
+- **Passengers:** please don't offer the driver money or anything else. Tell a friend about the journey, and you can always say no.
+
+When listing a lift you'll be asked to confirm you understand this, and there's no "what would you like in return" box.
+
 ## Browsing and searching
 
 Browse by category, search by keyword, and use the filters for type, condition, price, area and more.

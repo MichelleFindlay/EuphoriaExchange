@@ -205,8 +205,9 @@ render_header($cat !== '' ? $heading : ($meetup ? $meetup['name'] : ''));
 </section>
 <?php endif; ?>
 <?php if ($charityImpactTotal > 0): ?>
-    <section class="charity-impact" aria-labelledby="charity-impact-title">
-        <h2 id="charity-impact-title">Our give-back impact</h2>
+    <?php // Folds away like "Getting started"; the choice is remembered on this device (see app.js). ?>
+    <details class="charity-impact collapsible" data-collapsible="impact"<?= section_collapsed('impact') ? '' : ' open' ?>>
+        <summary><h2 id="charity-impact-title">Our give-back impact <span class="impact-total"><?= e(money($charityImpactTotal)) ?></span></h2></summary>
         <p><strong><?= e(money($charityImpactTotal)) ?> donated so far</strong></p>
         <p class="meta">Totals are based on sellers confirming donations after a sale.</p>
         <ul>
@@ -214,7 +215,7 @@ render_header($cat !== '' ? $heading : ($meetup ? $meetup['name'] : ''));
                 <li><?= e(money((int) $impact['amount_pence'])) ?> given to <?= e($impact['charity_name']) ?></li>
             <?php endforeach; ?>
         </ul>
-    </section>
+    </details>
 <?php endif; ?>
 
 <?php

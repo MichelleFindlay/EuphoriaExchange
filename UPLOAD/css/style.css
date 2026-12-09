@@ -725,12 +725,23 @@ a:focus-visible, button:focus-visible, summary:focus-visible, input[type=checkbo
 .exit-icon { font-size: 1.4rem; line-height: 26px; height: 26px; }
 .a11y-icon { width: 26px; height: 26px; }
 .exit-button:focus-visible, .a11y-button:focus-visible { outline: 3px solid #ffd84d; outline-offset: 2px; }
+/* Phones: the same two buttons as small tabs at the bottom right, above the tab bar, so the quick exit is
+   always one tap away (Esc twice isn't possible on a phone). Still easy to tap (40px),
+   narrow enough not to cover much. */
 @media (max-width: 600px) {
-    .side-widget { display: none; }
-    .exit-button, .a11y-button { min-width: 92px; padding: 8px 8px; font-size: .72rem; }
-    .exit-button { display: none; }
-    .footer-controls .a11y-button { flex-direction: row; gap: 6px; min-width: 0; padding: 4px 10px; border-radius: 999px; font-size: .8rem; box-shadow: none; }
-    .footer-controls .a11y-icon { width: 20px; height: 20px; }
+    /* Bottom right, just above the tab bar (68px tall, see body padding above). */
+    .side-widget {
+        top: auto; bottom: calc(68px + 10px + env(safe-area-inset-bottom, 0px)); transform: none;
+        gap: 5px; padding-right: env(safe-area-inset-right, 0px);
+    }
+    .exit-button, .a11y-button {
+        min-width: 0; width: 2.5rem; min-height: 2.5rem; padding: 4px 2px; gap: 0; justify-content: center;
+        border-radius: 10px 0 0 10px; font-size: .56rem; box-shadow: 0 2px 6px rgba(0, 0, 0, .25);
+    }
+    .exit-icon { font-size: .9rem; line-height: 1.15; height: auto; }
+    .a11y-icon { width: 20px; height: 20px; }
+    .exit-label { letter-spacing: .02em; }
+    .a11y-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }
 
 .a11y-panel {
@@ -744,7 +755,7 @@ a:focus-visible, button:focus-visible, summary:focus-visible, input[type=checkbo
 .a11y-close { background: none; border: 0; font-size: 1.2rem; color: var(--text); cursor: pointer; padding: 4px 8px; }
 .a11y-panel label.check { margin: 12px 0; }
 @media (max-width: 600px) {
-    .a11y-panel { right: 8px; left: 8px; width: auto; top: auto; bottom: 76px; transform: none; max-height: calc(100vh - 92px); }
+    .a11y-panel { right: calc(2.5rem + 12px); left: 8px; width: auto; top: auto; bottom: 76px; transform: none; max-height: calc(100vh - 92px); }
 }
 
 /* Text size (everything is sized in rem, so it scales from here) */
@@ -1728,6 +1739,18 @@ html.a11y-contrast .account-panel { border-width: 2px; }
 .save-search-alert { margin: 0; font-size: .9rem; }
 /* Listing form: how much of the area to show */
 .area-precision { margin-top: 8px; }
+/* Area privacy choices: two tidy option cards, the radio lined up with the title. */
+.area-precision label.radio {
+    display: flex; align-items: flex-start; gap: 12px; margin: 0 0 8px; padding: 12px 14px;
+    border-radius: 12px; line-height: 1.4;
+}
+.area-precision label.radio:hover { border-color: var(--accent); }
+.area-precision label.radio input { flex: none; width: 1.1em; height: 1.1em; margin: .15em 0 0; accent-color: var(--accent); }
+.area-precision .option-text { display: block; min-width: 0; }
+.area-precision .option-text strong { font-weight: 600; }
+.area-precision .option-text .hint { display: block; margin-top: 2px; }
+.area-precision .option-badge { margin-left: 6px; vertical-align: 1px; color: var(--accent); font-weight: 600; font-size: .72rem; }
+.area-precision > p.hint { margin: 4px 0 0; }
 
 /* Help icons ("?" next to a heading): the note shows on hover, keyboard focus or tap. */
 .help-tip { position: relative; display: inline-block; vertical-align: middle; margin-left: 4px; font-size: 1rem; font-weight: 400; line-height: 1; }
@@ -2297,3 +2320,257 @@ html.a11y-targets .pbadge-icon { font-size: 22px; }
 .view-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .view-switch .button { margin: 0; }
 .view-switch-link { margin: -4px 0 12px; font-size: .9rem; }
+
+/* The give-back box folds away; when folded, its heading still shows the total. */
+.charity-impact > summary h2 { margin: 0; }
+.charity-impact[open] > summary { margin-bottom: 6px; }
+.charity-impact[open] .impact-total { display: none; }
+.impact-total { font-size: .9rem; font-weight: 600; color: var(--muted); margin-left: 4px; }
+
+/* GIF picker under the message box. */
+.gif-picker { position: relative; }
+.reply .gif-picker .gif-toggle { margin: 0; font-weight: 700; letter-spacing: .03em; }
+.gif-chosen { display: flex; align-items: center; gap: 10px; margin-top: 6px; font-size: .9rem; }
+.gif-chosen img { width: 72px; height: auto; border-radius: 8px; border: 1px solid var(--border); }
+.gif-panel { margin-top: 8px; padding: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
+.gif-panel input[type=search] { margin: 0 0 8px; }
+.gif-results { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; max-height: 300px; overflow-y: auto; }
+.gif-option { padding: 0; margin: 0; border: 2px solid transparent; border-radius: 8px; background: var(--surface-2); cursor: pointer; overflow: hidden; aspect-ratio: 1; }
+.gif-option img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.gif-option:hover, .gif-option:focus-visible { border-color: var(--accent); outline: none; }
+.gif-credit { margin: 8px 0 0; font-size: .75rem; font-weight: 700; color: var(--muted); text-align: right; letter-spacing: .02em; }
+html.a11y-hidephotos .gif-option img { visibility: hidden; }
+
+/* Message box, like other messaging apps: photo and GIF buttons, a rounded box with emoji inside,
+   and a round send button. Panels (photos, GIFs, emoji) open above it. */
+.composer-panels > .composer-panel, .composer-panels > .message-photo-picker[open], .composer-panels .gif-chosen { margin-bottom: 8px; }
+form.composer-js .message-photo-picker > summary { display: none; } /* the photo button opens it instead */
+.composer-row { display: flex; align-items: flex-end; gap: 4px; }
+.composer-icon {
+    position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center;
+    width: 40px; height: 40px; margin: 0; padding: 0; border: 0; border-radius: 50%;
+    background: transparent; color: var(--muted); cursor: pointer;
+}
+.composer-icon svg, .composer-send svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.composer-icon:hover, .composer-icon[aria-expanded="true"] { background: var(--surface-2); color: var(--accent); }
+.composer-icon:focus-visible, .composer-send:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+.composer-count {
+    position: absolute; top: 2px; right: 2px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px;
+    background: var(--accent); color: var(--accent-text); font-size: .68rem; font-weight: 700; line-height: 16px;
+}
+.composer-pill {
+    flex: 1; min-width: 0; display: flex; align-items: flex-end; gap: 2px;
+    padding: 2px 2px 2px 14px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 22px;
+}
+.composer-pill:focus-within { border-color: var(--accent); outline: 3px solid var(--blue); outline-offset: 1px; }
+.reply .composer-pill textarea {
+    flex: 1; min-width: 0; min-height: 24px; max-height: 160px; margin: 0; padding: 9px 0 !important;
+    border: 0 !important; border-radius: 0; background: transparent !important; box-shadow: none; resize: none; line-height: 1.4;
+}
+.reply .composer-pill textarea:focus { outline: none; }
+.composer-emoji { width: 38px; height: 38px; }
+.composer-send {
+    flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; margin: 0; padding: 0;
+    border: 0; border-radius: 50%; background: var(--accent); color: var(--accent-text); cursor: pointer;
+}
+.composer-send svg { stroke-width: 2.4; }
+.composer-send:hover { filter: brightness(1.08); }
+.composer-hint { margin: 4px 0 0 4px; font-size: .75rem; color: var(--muted); }
+.composer-hint kbd { font: inherit; font-weight: 600; padding: 0 4px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-2); }
+@media (pointer: coarse) { .composer-hint { display: none; } } /* no keyboard shortcut on touch screens */
+html.a11y-targets .composer-icon, html.a11y-targets .composer-emoji { width: 44px; height: 44px; }
+@media (forced-colors: active) { .composer-send, .composer-pill { border: 2px solid CanvasText; } }
+
+
+/* Quick replies now sit under the message box. */
+.reply > .quick-replies { margin-top: 6px; }
+
+/* Emoji picker (the message box panel, and the floating one for reactions). Fixed sizes throughout,
+   so it looks the same whatever the page's text size: category icons along the top (the current
+   one highlighted), a search box, a grid of 40px squares that only scrolls up and down, headings
+   that stay put, and a bar at the bottom with the emoji under the pointer and the skin tone. */
+.emoji-picker {
+    display: flex; flex-direction: column; overflow: hidden; padding: 0;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow);
+    font-size: 15px; line-height: 1.3;
+}
+.emoji-panel.emoji-picker { height: 380px; max-height: 60vh; width: min(380px, 100%); margin-left: auto; } /* by the emoji button */
+.emoji-popover.emoji-picker { position: fixed; z-index: 60; height: min(420px, calc(100vh - 16px)); width: min(360px, calc(100vw - 16px)); }
+.emoji-picker .emoji-tabs {
+    flex: none; display: flex; height: 42px; padding: 0 6px; margin: 0; overflow-x: auto; overflow-y: hidden;
+    border-bottom: 1px solid var(--border); scrollbar-width: none;
+}
+.emoji-picker .emoji-tab {
+    flex: 1 0 34px; display: inline-flex; align-items: center; justify-content: center; height: 42px; margin: 0; padding: 0;
+    border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: none; color: var(--muted); cursor: pointer;
+}
+.emoji-picker .emoji-tab svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.emoji-picker .emoji-tab:hover { color: var(--text); }
+.emoji-picker .emoji-tab.is-current { color: var(--blue); border-bottom-color: var(--blue); }
+.emoji-picker .emoji-tab:focus-visible { outline: 2px solid var(--blue); outline-offset: -3px; }
+.emoji-picker .emoji-search-wrap { flex: none; position: relative; margin: 10px 10px 6px; }
+.emoji-picker .emoji-search-wrap svg { position: absolute; left: 11px; top: 50%; width: 16px; height: 16px; transform: translateY(-50%); fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; pointer-events: none; }
+.emoji-picker input.emoji-search {
+    width: 100%; height: 36px; margin: 0 !important; padding: 0 12px 0 34px !important; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--bg); color: var(--text); font-size: 15px;
+}
+.emoji-picker input.emoji-search:focus { border-color: var(--blue); outline: 2px solid var(--blue); outline-offset: 0; }
+.emoji-picker .emoji-grid { flex: 1 1 auto; min-height: 0; margin: 0; padding: 0 8px 8px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; color: var(--muted); }
+.emoji-picker .emoji-group {
+    position: sticky; top: 0; z-index: 1; margin: 0; padding: 8px 2px 4px; background: var(--surface);
+    font-size: 14px; font-weight: 700; color: var(--text); text-transform: none; letter-spacing: 0;
+}
+.emoji-picker .emoji-items { display: grid; grid-template-columns: repeat(auto-fill, 40px); justify-content: space-between; gap: 2px 0; }
+.emoji-picker .emoji-option {
+    display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; margin: 0; padding: 0; overflow: hidden;
+    border: 0; border-radius: 8px; background: none; font-size: 26px; line-height: 1; cursor: pointer;
+}
+.emoji-picker .emoji-option:hover, .emoji-picker .emoji-option:focus-visible { background: var(--surface-2); outline: none; box-shadow: inset 0 0 0 2px var(--blue); }
+.emoji-picker .emoji-none { margin: 16px 2px; font-size: 14px; }
+.emoji-picker .emoji-foot {
+    flex: none; position: relative; display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 14px;
+    border-top: 1px solid var(--border); background: var(--surface-2);
+}
+.emoji-picker .emoji-preview-face { flex: none; width: 34px; font-size: 30px; line-height: 1; text-align: center; }
+.emoji-picker .emoji-preview-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 15px; }
+.emoji-picker .emoji-tone, .emoji-picker .emoji-tone-swatch {
+    flex: none; width: 22px; height: 22px; margin: 0; padding: 0; border: 2px solid var(--surface); border-radius: 50%;
+    box-shadow: 0 0 0 1px var(--border); cursor: pointer;
+}
+.emoji-picker .emoji-tone:focus-visible, .emoji-picker .emoji-tone-swatch:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.emoji-picker .emoji-tone-menu {
+    position: absolute; right: 8px; bottom: calc(100% + 6px); display: flex; gap: 6px; padding: 8px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 999px; box-shadow: var(--shadow);
+}
+.react-more { font-weight: 700; color: var(--muted); }
+html.a11y-targets .emoji-picker .emoji-items { grid-template-columns: repeat(auto-fill, 44px); }
+html.a11y-targets .emoji-picker .emoji-option { width: 44px; height: 44px; }
+html.a11y-targets .emoji-picker .emoji-tone, html.a11y-targets .emoji-picker .emoji-tone-swatch { width: 32px; height: 32px; }
+@media (forced-colors: active) {
+    .emoji-picker .emoji-tab.is-current { border-bottom-color: Highlight; color: Highlight; }
+    .emoji-picker .emoji-tone, .emoji-picker .emoji-tone-swatch { forced-color-adjust: none; }
+}
+
+/* The emoji and GIF pickers float just above the message box and cover what's behind them, so
+   nothing moves when they open: emoji by its button on the right, GIFs by theirs on the left. */
+.composer-row { position: relative; }
+.composer-row > .composer-panel { position: absolute; bottom: calc(100% + 8px); z-index: 40; margin: 0; }
+.composer-row > .emoji-panel { right: 0; }
+.composer-row > .emoji-panel.emoji-picker { margin-left: 0; }
+.composer-row > .gif-panel { left: 0; width: min(420px, 100%); }
+
+/* Messages heading with the sort dropdown on the right. */
+.messages-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.messages-head h1 { margin: 0; }
+.inbox-sort { display: flex; align-items: center; gap: 8px; margin: 0; }
+.inbox-sort label { margin: 0; font-size: .9rem; font-weight: 600; color: var(--muted); }
+.inbox-sort select { width: auto; margin: 0; padding: 6px 30px 6px 10px; font-size: .95rem; }
+.inbox-sort .button[type=submit] { margin: 0; }
+
+/* Listing form: grouped cards (Photos, About your item, Item details, Type and price,
+   Meeting up). On wide screens each field is a row with its label on the left. */
+.form-page.listing-form-page { max-width: 46rem; }
+.form-group { margin: 28px 0 0; }
+.form-group-title { font-size: 1.15rem; margin: 0 0 10px; }
+.form-card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 4px 20px; box-shadow: var(--shadow);
+}
+/* A line between each visible part of a card (hidden fields don't leave double lines). */
+.form-card > :not([hidden]) ~ :not([hidden]) { border-top: 1px solid var(--border); }
+.form-card > * { padding-top: 14px; padding-bottom: 14px; margin-top: 0; margin-bottom: 0; }
+.form-card > p.hint, .form-card > .new-photo-alts, .form-card > .field-error { padding-top: 10px; padding-bottom: 10px; }
+.form-card > p.hint:empty { display: none; }
+.form-card > .form-card-intro { border-top: 0; }
+.form-card > #photo-alt-help, .form-card > #photos-note, .form-card > .field-error,
+.form-card > .photo-drop + * { border-top: 0; }
+.form-card > .field-error { margin-bottom: 14px; padding: 6px 10px; }
+#form-photos + .form-card > * { border-top: 0; padding-top: 8px; padding-bottom: 8px; }
+.form-card label.check { margin: 0; }
+.form-card > fieldset > legend { margin-bottom: 10px; }
+.form-card .meetup-picker { margin: 14px 0; padding: 14px 16px; }
+.form-card .meetup-picker ~ * { border-top: 0; }
+#price-field > .form-row { padding: 0; }
+#price-field .charity-box { margin: 14px 0 0; }
+#price-field > .admin-only { margin: 14px 0 0; }
+#area-field > .form-row { padding: 0 0 10px; }
+#category-details > .detail-field { padding: 8px 0; }
+.form-row > label, .form-row > .label-row { margin: 0 0 6px; }
+.form-row > label .hint, .form-row > .label-row .hint { display: block; font-size: .82rem; }
+.form-row > .field-error, .form-row > .rule-hint { margin-top: 8px; }
+
+/* Quieter, underlined inputs inside the cards; the description keeps a box so it reads as a text area. */
+.form-card .form-row > input:not([type=checkbox]):not([type=radio]):not([type=file]),
+.form-card .form-row > select,
+.form-card .form-row .size-picker > select,
+.form-card .form-row .size-picker > input,
+.form-card .form-row .suffix-input > input {
+    border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: transparent; padding: 8px 2px;
+}
+.form-card .form-row > input:focus, .form-card .form-row > select:focus,
+.form-card .form-row .size-picker > :focus, .form-card .form-row .suffix-input > input:focus {
+    outline: none; border-bottom-color: var(--accent); box-shadow: 0 2px 0 0 var(--accent);
+}
+html.a11y-contrast .form-card .form-row > input, html.a11y-contrast .form-card .form-row > select { border-bottom-color: var(--text); }
+
+@media (min-width: 40em) {
+    .form-row { display: grid; grid-template-columns: 10.5rem minmax(0, 1fr); column-gap: 20px; align-items: start; }
+    .form-row > * { grid-column: 2; }
+    .form-row > label:first-child, .form-row > .label-row:first-child { grid-column: 1; grid-row: 1 / span 6; margin: 0; padding-top: 8px; }
+    .form-row > .label-row:first-child { display: block; }
+    .form-row > textarea { margin-top: 2px; }
+}
+
+/* Photos: a dashed drop area with an "Upload photos" button. Without JavaScript the
+   normal file picker shows too; with it, the picker hides behind the button and drop area. */
+.photo-drop {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+    margin: 14px 0; padding: 28px 16px !important; text-align: center; color: var(--muted);
+    border: 2px dashed var(--border) !important; border-radius: var(--radius); background: var(--surface-2);
+    transition: border-color .15s, background-color .15s;
+}
+.photo-drop-icon { color: var(--accent); opacity: .8; }
+.photo-drop .photo-drop-button { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-weight: 600; cursor: pointer; }
+.photo-drop-hint { margin: 0; display: none; }
+.photo-drop input[type=file] { max-width: 100%; }
+.photo-drop.is-enhanced .photo-drop-hint { display: block; }
+.photo-drop.is-enhanced input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+.photo-drop.is-enhanced:focus-within .photo-drop-button { outline: 3px solid var(--blue); outline-offset: 2px; }
+.photo-drop.is-dragging { border-color: var(--accent) !important; background: var(--pink-soft); }
+.photo-drop { position: relative; }
+
+.form-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 24px 0 0; }
+.form-actions .button, form .form-actions .button[type=submit] { margin: 0; }
+
+/* Lifts to appointments: the "free favours only, check your insurance" note. */
+.lift-notice { margin: 16px 0; padding: 12px 16px; border-radius: 12px; background: var(--pink-soft); border-left: 4px solid var(--pink); }
+.lift-notice p { margin: 0 0 6px; }
+.lift-notice p:last-child { margin: 6px 0 0; }
+.lift-notice ul, #hint-lift ul { margin: 4px 0 0; padding-left: 1.2em; }
+.lift-notice li, #hint-lift li { margin: 3px 0; }
+.exit-label-short { display: none; }
+@media (max-width: 600px) {
+    .exit-label-long { display: none; }
+    .exit-label-short { display: inline; }
+}
+
+/* Listing form: "View drafts" beside the heading, opening a list of saved drafts. */
+.listing-form-head { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; }
+.listing-form-head h1 { margin: 0; }
+.drafts-menu { position: relative; }
+.drafts-menu > summary { list-style: none; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.drafts-menu > summary::-webkit-details-marker { display: none; }
+.drafts-menu > summary::after { content: ""; width: 7px; height: 7px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg) translateY(-2px); }
+.drafts-menu[open] > summary::after { transform: rotate(-135deg) translateY(-2px); }
+.drafts-menu-panel {
+    position: absolute; right: 0; top: calc(100% + 6px); z-index: 60; width: min(20rem, calc(100vw - 32px));
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 6px;
+}
+.drafts-menu-panel ul { list-style: none; margin: 0; padding: 0; max-height: 18rem; overflow-y: auto; }
+.drafts-menu-panel li a { display: block; padding: 8px 10px; border-radius: 10px; text-decoration: none; color: var(--text); }
+.drafts-menu-panel li a:hover, .drafts-menu-panel li a:focus-visible { background: var(--surface-2); }
+.drafts-menu-panel li a[aria-current] { background: var(--surface-2); }
+.drafts-menu-title { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drafts-menu-panel .hint { display: block; font-size: .8rem; }
+.drafts-menu-panel > p { margin: 0; padding: 8px 10px; }
+.drafts-menu-foot { border-top: 1px solid var(--border); font-size: .9rem; }

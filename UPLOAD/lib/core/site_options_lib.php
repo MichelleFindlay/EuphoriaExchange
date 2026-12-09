@@ -30,6 +30,8 @@ const FEATURE_SWITCHES = [
     'reactions'        => ['Reactions on messages', '👍 ❤️ ✅ under messages.'],
     'badges'           => ['Profile badges', 'Small icons on profiles for good swaps, kept meet-ups, gifting and more.'],
     'reply_time'       => ['“Usually replies within…” on profiles', 'Worked out from message times (only for members who show their last seen time).'],
+    'gifs'             => ['GIFs in messages', 'A GIF button in conversations, from GIPHY (free; add your API key below). GIFs are stored like message photos.'],
+    'discord_dm'       => ['Discord direct messages for verified members', 'Members linked with Discord (and with the role) also get their notifications as a DM from your bot. Needs Discord verification with a bot token; members can switch it off.'],
     'offline_messages' => ['Keep recent conversations readable offline', 'Saves a copy of recently opened conversations on members’ own devices. Switch off if members share devices.'],
 ];
 

@@ -50,6 +50,10 @@ if ($listingId && $withId) {
         }
         // Photos ("here's the label"), stored like listing photos, with their metadata removed.
         $photoUploads = message_photo_uploads(); // each with its description for screen readers
+        // A GIF from the picker (GIPHY): stored like a photo, so it follows the same rules.
+        $gifId = gifs_ready() ? input($_POST, 'gif_id', 40) : '';
+        $gifId = gif_id_valid($gifId) ? $gifId : '';
+        $gifTitle = input($_POST, 'gif_title', 100);
         if (paused_for($user)) {
             $error = site_pause_message();
         } elseif (messaging_paused($user)) {
@@ -57,7 +61,7 @@ if ($listingId && $withId) {
                 . '. If you think this is a mistake, you can reply to the notice in your notifications or contact the site team.';
         } elseif ($blocked) {
             $error = 'Messaging is unavailable because one of you has blocked the other.';
-        } elseif ($body === '' && !$photoUploads) {
+        } elseif ($body === '' && !$photoUploads && $gifId === '') {
             $error = 'Write a message or add a photo first.';
         } elseif (($listing['status'] !== 'active' || $listing['reserved']) && $ownerId !== $me && !thread_exists($listingId, $me, $withId)) {
             $error = 'This listing is no longer available.';
@@ -66,7 +70,7 @@ if ($listingId && $withId) {
         } elseif (($other['is_banned'] || !is_approved($other)) && !thread_exists($listingId, $me, $withId)) {
             // A lister can't use a listing to cold-message suspended or not-yet-approved accounts.
             $error = 'This member can\'t receive new messages right now.';
-        } elseif (($problem = message_photo_problem($user, count($photoUploads))) !== '') {
+        } elseif (($problem = message_photo_problem($user, count($photoUploads) + ($gifId !== '' ? 1 : 0))) !== '') {
             $error = $problem; // no photos from brand-new accounts, and only a few at a time
         } elseif (($problem = message_send_problem($user, $listingId, $withId, $body, !thread_exists($listingId, $me, $withId))) !== '') {
             $error = $problem; // brand-new account limits (see lib/community/scam_lib.php)
@@ -74,7 +78,15 @@ if ($listingId && $withId) {
             $photoFiles = [];
             try {
                 $photoFiles = store_photos(array_column($photoUploads, 'file'));
+                if ($gifId !== '') {
+                    $photoFiles[] = store_gif_photo($gifId);
+                    $photoUploads[] = ['file' => null, 'alt' => 'GIF' . ($gifTitle !== '' ? ': ' . $gifTitle : '')];
+                }
             } catch (RuntimeException $ex) {
+                foreach ($photoFiles as $stored) {
+                    delete_photo($stored); // the GIF failed after the photos were stored
+                }
+                $photoFiles = [];
                 $error = $ex->getMessage();
             }
         }
@@ -165,7 +177,7 @@ if ($listingId && $withId) {
         default => $listing['reserved'] ? 'This item is reserved right now. Your conversation remains available.' : '',
     };
 
-    $inboxThreads = message_threads_for_user($me, $isArchived);
+    $inboxThreads = sort_inbox_threads(message_threads_for_user($me, $isArchived), inbox_sort());
     $inboxSnapshot = message_threads_snapshot($inboxThreads);
     // Meet-ups to check in about ("Did it go OK?"), and ones where "This swap went well" can follow a "Yes".
     $checkinsDue = $blocked ? [] : array_values(array_filter($meetupProposals, static fn (array $p): bool => checkin_due($p, $me)));
@@ -291,6 +303,7 @@ if ($listingId && $withId) {
         <?php endif; ?>
     </div>
     <p class="flash flash-info thread-item-status" id="thread-item-status" role="status" <?= $itemStatusNotice === '' ? 'hidden' : '' ?>><?= e($itemStatusNotice) ?></p>
+    <?= lift_notice((string) $listing['category'], (string) $listing['subcategory'], true) ?>
     <?php if (listings_paused($other)): $otherAway = away_message($other); $otherBack = away_until_label($other); ?>
         <p class="flash flash-info away-notice"><?= e($other['display_name']) ?> is taking a break, so they may be slow to reply.<?php if ($otherBack !== ''): ?>
             <strong class="away-until"><?= e($otherBack) ?>.</strong><?php endif; ?><?php if ($otherAway !== ''): ?>
@@ -414,28 +427,79 @@ if ($listingId && $withId) {
                 <span class="reply-to-text">Replying to <strong id="reply-to-who"><?= e($replyQuote['who'] ?? '') ?></strong>: <span id="reply-to-snippet"><?= e($replyQuote['text'] ?? '') ?></span></span>
                 <a class="bubble-tool" id="reply-to-cancel" href="<?= e($threadReturn) ?>#reply-box">Cancel<span class="sr-only"> reply</span></a>
             </div>
-            <?= render_quick_replies($ownerId === $me) ?>
-            <label for="body" class="sr-only">Reply</label>
-            <textarea id="body" name="body" rows="3" maxlength="2000" placeholder="Write a message…"><?= e($body) ?></textarea>
-            <?php if (message_photo_problem($user, 1) === ''): ?>
-                <details class="message-photo-picker"<?= $error !== '' && !empty($photoUploads) ? ' open' : '' ?>>
-                    <summary>Add photos</summary>
-                    <p class="hint">Up to <?= MESSAGE_PHOTOS_MAX ?>, e.g. the label or a mark. Only <?= e($other['display_name']) ?> can see them. Location and other hidden details are removed before they're sent.</p>
-                    <?php for ($p = 1; $p <= MESSAGE_PHOTOS_MAX; $p++): ?>
-                        <fieldset class="message-photo-row">
-                            <legend>Photo <?= $p ?></legend>
-                            <label for="message_photo_<?= $p ?>" class="sr-only">Choose photo <?= $p ?></label>
-                            <input id="message_photo_<?= $p ?>" name="message_photos[]" type="file" accept="image/jpeg,image/png,image/webp,image/gif">
-                            <label for="message_photo_alt_<?= $p ?>">Describe this photo <span class="hint">optional, for people who use screen readers</span></label>
-                            <input id="message_photo_alt_<?= $p ?>" name="message_photo_alt[]" maxlength="<?= MESSAGE_PHOTO_ALT_MAX ?>" placeholder="e.g. The care label, size 14" autocomplete="off">
-                        </fieldset>
-                    <?php endfor; ?>
-                </details>
-            <?php endif; ?>
+            <?php $canSendPhotos = message_photo_problem($user, 1) === ''; $canSendGifs = $canSendPhotos && gifs_ready(); ?>
+            <?php // Panels that open above the message box: photos, GIFs and emoji (app.js turns the icons on). ?>
+            <div class="composer-panels">
+                <?php if ($canSendPhotos): ?>
+                    <details class="message-photo-picker" id="photo-panel"<?= $error !== '' && !empty($photoUploads) ? ' open' : '' ?>>
+                        <summary>Add photos</summary>
+                        <p class="hint">Up to <?= MESSAGE_PHOTOS_MAX ?>, e.g. the label or a mark. Only <?= e($other['display_name']) ?> can see them. Location and other hidden details are removed before they're sent.</p>
+                        <?php for ($p = 1; $p <= MESSAGE_PHOTOS_MAX; $p++): ?>
+                            <fieldset class="message-photo-row">
+                                <legend>Photo <?= $p ?></legend>
+                                <label for="message_photo_<?= $p ?>" class="sr-only">Choose photo <?= $p ?></label>
+                                <input id="message_photo_<?= $p ?>" name="message_photos[]" type="file" accept="image/jpeg,image/png,image/webp,image/gif">
+                                <label for="message_photo_alt_<?= $p ?>">Describe this photo <span class="hint">optional, for people who use screen readers</span></label>
+                                <input id="message_photo_alt_<?= $p ?>" name="message_photo_alt[]" maxlength="<?= MESSAGE_PHOTO_ALT_MAX ?>" placeholder="e.g. The care label, size 14" autocomplete="off">
+                            </fieldset>
+                        <?php endfor; ?>
+                    </details>
+                <?php endif; ?>
+                <?php if ($canSendGifs): // GIFs from GIPHY, through this site ?>
+                    <div class="gif-picker" data-gif-picker hidden>
+                        <input type="hidden" name="gif_id" id="gif-id" value="">
+                        <input type="hidden" name="gif_title" id="gif-title" value="">
+                        <div class="gif-chosen" id="gif-chosen" hidden>
+                            <img alt="" id="gif-chosen-img" data-no-lightbox>
+                            <span id="gif-chosen-title"></span>
+                            <button type="button" class="link-button" id="gif-remove">Remove GIF</button>
+                        </div>
+                    </div>
+                <?php endif; ?>
+            </div>
             <?php if ($ownerId !== $me && !$ownerPaused): ?>
                 <?= render_also_ask_picker(also_ask_candidates($ownerId, $listingId, $user), (string) $other['display_name'], 'reply') ?>
             <?php endif; ?>
-            <button type="submit" class="button">Send</button>
+            <?php // One row, like other messaging apps: photo and GIF, the message box with emoji, then send. ?>
+            <div class="composer-row">
+                <?php // The emoji and GIF pickers float above the message box, over whatever is behind them. ?>
+                <div class="emoji-panel composer-panel" id="emoji-panel" role="dialog" aria-label="Emoji" hidden></div>
+                <?php if ($canSendGifs): ?>
+                    <div class="gif-panel composer-panel" id="gif-panel" hidden>
+                        <label class="sr-only" for="gif-q">Search GIFs</label>
+                        <input type="search" id="gif-q" placeholder="Search GIFs" autocomplete="off" enterkeyhint="search">
+                        <div class="gif-results" id="gif-results" aria-live="polite"></div>
+                        <p class="gif-credit">Powered by GIPHY</p>
+                    </div>
+                <?php endif; ?>
+                <?php if ($canSendPhotos): ?>
+                    <button type="button" class="composer-icon" id="photo-toggle" aria-controls="photo-panel" aria-expanded="false" title="Add photos" hidden>
+                        <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false" width="22" height="22"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="m21 15-4.5-4.5L8 19"/></svg>
+                        <span class="sr-only">Add photos</span><span class="composer-count" id="photo-count" hidden></span>
+                    </button>
+                <?php endif; ?>
+                <?php if ($canSendGifs): ?>
+                    <button type="button" class="composer-icon" id="gif-toggle" aria-controls="gif-panel" aria-expanded="false" title="GIF" hidden>
+                        <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false" width="22" height="22"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M9.5 10H8a1.5 1.5 0 0 0-1.5 1.5v1A1.5 1.5 0 0 0 8 14h1.5v-1.6H8.6M12.2 10v4M15 14v-4h2.5M15 12h2"/></svg>
+                        <span class="sr-only">Add a GIF</span>
+                    </button>
+                <?php endif; ?>
+                <div class="composer-pill">
+                    <label for="body" class="sr-only">Message</label>
+                    <textarea id="body" name="body" rows="1" maxlength="2000" placeholder="Write a message…" aria-describedby="composer-hint"><?= e($body) ?></textarea>
+                    <button type="button" class="composer-icon composer-emoji" id="emoji-toggle" aria-controls="emoji-panel" aria-expanded="false" title="Emoji" hidden>
+                        <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false" width="22" height="22"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/></svg>
+                        <span class="sr-only">Add an emoji</span>
+                    </button>
+                </div>
+                <button type="submit" class="composer-send" title="Send (Ctrl+Enter)">
+                    <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false" width="22" height="22"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+                    <span class="sr-only">Send</span>
+                </button>
+            </div>
+            <p class="composer-hint" id="composer-hint">Enter for a new line, <kbd>Ctrl</kbd>+<kbd>Enter</kbd> to send.</p>
+            <?php // Quick replies under the message box: a tap puts the text in the box to check first. ?>
+            <?= render_quick_replies($ownerId === $me) ?>
         </form>
     <?php endif; ?>
     <p class="safety-note">Meeting up? Pick somewhere public and tell a friend. <a href="rules#safety">Safety tips</a></p>
@@ -664,12 +728,26 @@ if (is_post() && isset($_POST['search'])) {
     $searchQuery = input($_POST, 'search', MESSAGE_SEARCH_MAX);
     $searchResults = search_member_messages($me, $searchQuery);
 }
-$threads = message_threads_for_user($me, $showArchived);
+$inboxSort = inbox_sort();
+$threads = sort_inbox_threads(message_threads_for_user($me, $showArchived), $inboxSort);
 $threadSnapshot = message_threads_snapshot($threads);
 $archivedCount = $showArchived ? count($threads) : archived_thread_count($me);
 render_header($showArchived ? 'Archived messages' : 'Messages');
 ?>
-<h1><?= $showArchived ? 'Archived messages' : 'Messages' ?></h1>
+<div class="messages-head">
+    <h1><?= $showArchived ? 'Archived messages' : 'Messages' ?></h1>
+    <?php // The order of conversations, remembered on this device (it changes as soon as it's picked, with JavaScript). ?>
+    <form method="get" action="messages" class="inbox-sort">
+        <?php if ($showArchived): ?><input type="hidden" name="view" value="archived"><?php endif; ?>
+        <label for="inbox-sort">Sort</label>
+        <select id="inbox-sort" name="sort">
+            <?php foreach (INBOX_SORTS as $sortKey => $sortLabel): ?>
+                <option value="<?= e($sortKey) ?>" <?= $inboxSort === $sortKey ? 'selected' : '' ?>><?= e($sortLabel) ?></option>
+            <?php endforeach; ?>
+        </select>
+        <button type="submit" class="button small ghost inbox-sort-go">Sort</button>
+    </form>
+</div>
 <nav class="message-views" aria-label="Message folders">
     <a href="messages" <?= $showArchived ? '' : 'aria-current="page"' ?>>Inbox</a>
     <a href="messages?view=archived" <?= $showArchived ? 'aria-current="page"' : '' ?>>Archived <span class="count"><?= $archivedCount ?></span></a>
@@ -758,7 +836,7 @@ function render_message_inbox(
     bool $archived = false
 ): void {
     ?>
-    <ul class="inbox" id="message-inbox" data-csrf="<?= e(csrf_token()) ?>" data-view="<?= $archived ? 'archived' : 'inbox' ?>"
+    <ul class="inbox" id="message-inbox" data-csrf="<?= e(csrf_token()) ?>" data-view="<?= $archived ? 'archived' : 'inbox' ?>" data-sort="<?= e(inbox_sort()) ?>"
         data-active-listing-id="<?= $activeListing ?>" data-active-other-id="<?= $activeOther ?>"
         data-snapshot="<?= e($snapshot) ?>" <?= !$threads ? 'hidden' : '' ?>>
         <?php foreach ($threads as $t):

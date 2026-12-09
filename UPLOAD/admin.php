@@ -222,6 +222,14 @@ if (is_post()) {
             foreach (array_keys(FEATURE_SWITCHES) as $feature) {
                 set_setting('feature_' . $feature, !empty($_POST['feature_' . $feature]) ? '1' : '0');
             }
+            // GIPHY: the key is kept like a password (blank keeps it); the rating limits what can be found.
+            if (!empty($_POST['clear_giphy_key'])) {
+                set_setting('giphy_api_key', '');
+            } elseif (($giphyKey = input($_POST, 'giphy_api_key', 100)) !== '') {
+                set_setting('giphy_api_key', preg_replace('/[^A-Za-z0-9]/', '', $giphyKey));
+            }
+            $gifRating = input($_POST, 'gif_rating', 10);
+            set_setting('gif_rating', isset(GIF_RATINGS[$gifRating]) ? $gifRating : 'pg');
             foreach (TUNABLE_LIMITS as $limitKey => [, , , $limitMin, $limitMax]) {
                 if (isset($_POST['limit_' . $limitKey]) && is_scalar($_POST['limit_' . $limitKey]) && $_POST['limit_' . $limitKey] !== '') {
                     set_setting('limit_' . $limitKey, (string) max($limitMin, min($limitMax, (int) $_POST['limit_' . $limitKey])));
@@ -1644,6 +1652,17 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                     <span><strong><?= e($featureLabel) ?></strong><br><span class="hint"><?= e($featureHint) ?></span></span>
                 </label>
             <?php endforeach; ?>
+            <?php $giphySaved = trim((string) (setting('giphy_api_key') ?? '')) !== ''; ?>
+            <label for="giphy_api_key">GIPHY API key <span class="hint">for GIFs in messages; free from developers.giphy.com (create an API app)</span></label>
+            <input id="giphy_api_key" name="giphy_api_key" type="password" maxlength="100" autocomplete="off" placeholder="<?= $giphySaved ? 'Saved. Leave blank to keep it' : 'Paste your free GIPHY API key' ?>">
+            <?php if ($giphySaved): ?><label class="check"><input type="checkbox" name="clear_giphy_key" value="1"> Remove the saved key (turns GIFs off)</label><?php endif; ?>
+            <label for="gif_rating">Most a GIF can be rated</label>
+            <select id="gif_rating" name="gif_rating">
+                <?php $savedRating = (string) (setting('gif_rating') ?? 'pg'); foreach (GIF_RATINGS as $rating => $ratingLabel): ?>
+                    <option value="<?= e($rating) ?>" <?= $savedRating === $rating ? 'selected' : '' ?>><?= e($ratingLabel) ?></option>
+                <?php endforeach; ?>
+            </select>
+            <p class="hint">Searches are made by this server, so GIPHY never sees your members' addresses, and a GIF that's sent is saved like a message photo. GIPHY's free key allows a limited number of searches an hour across the site; ask GIPHY for a production key (also free) if you run out.</p>
         </fieldset>
 
         <fieldset class="option-settings">
@@ -2037,6 +2056,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
 
         <h3>3. Daily re-checks <span class="hint">recommended</span></h3>
         <p class="hint">With a bot token, each linked member's roles are checked once a day by cron. Anyone approved because of their role who no longer has it (or has left the server) goes back to waiting for approval, and you and they are told. Members you approved yourself are never sent back. In the Developer Portal, under <strong>Bot</strong>, copy the token, then add the bot to your server (OAuth2 → URL Generator → scope "bot", no permissions needed).</p>
+        <p class="hint">The bot also sends verified members their notifications (new messages, offers, meet-ups) as <strong>Discord direct messages</strong>, without any message text. Members can switch this off in Account → Notifications, and you can switch it off for everyone under Settings → Features. A member only gets them if they allow direct messages from your server in Discord.</p>
         <label for="discord_bot_token">Bot token</label>
         <input id="discord_bot_token" name="discord_bot_token" type="password" maxlength="500" autocomplete="off"
                placeholder="<?= $discord['bot_token'] !== '' ? 'Saved. Leave blank to keep it' : 'Without one, roles are only checked when a member verifies' ?>">

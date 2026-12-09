@@ -14,6 +14,7 @@ require __DIR__ . '/../UPLOAD/lib/community/announcement_lib.php';
 require __DIR__ . '/../UPLOAD/lib/community/stats_lib.php';
 require __DIR__ . '/../UPLOAD/lib/community/conversation_lib.php';
 require __DIR__ . '/../UPLOAD/lib/community/message_tools_lib.php';
+require __DIR__ . '/../UPLOAD/lib/community/gif_lib.php';
 require __DIR__ . '/../UPLOAD/lib/community/checkin_lib.php';
 require __DIR__ . '/../UPLOAD/lib/core/layout.php';
 require __DIR__ . '/../UPLOAD/lib/core/flags_lib.php';
@@ -605,6 +606,46 @@ foreach (PRIDE_FLAGS as $flagKey => [$flagName, $flagCredit, $flagColours]) {
         && str_contains($flagCss, '.flag-' . str_replace('_', '-', $flagKey) . ' { --flag: linear-gradient(');
 }
 $assert($flagsOk, 'every pride flag has a name, a credit, real colours and its CSS class (regenerate the CSS when adding one)');
+// Inbox order: by when the newest message was sent (not its id), pinned first, or as chosen.
+$inboxSample = [
+    ['display_name' => 'Riley', 'created_at' => '2026-12-09 05:00:00', 'last_id' => 90, 'unread' => 0, 'pinned_at' => null],
+    ['display_name' => 'Kit', 'created_at' => '2026-12-09 10:00:00', 'last_id' => 10, 'unread' => 1, 'pinned_at' => null],
+    ['display_name' => 'Jordan', 'created_at' => '2026-12-09 08:00:00', 'last_id' => 50, 'unread' => 0, 'pinned_at' => null],
+    ['display_name' => 'Sam', 'created_at' => '2026-12-08 09:00:00', 'last_id' => 70, 'unread' => 0, 'pinned_at' => '2026-12-09 11:00:00'],
+];
+$inboxNames = static fn (array $threads): array => array_column($threads, 'display_name');
+$assert($inboxNames(sort_inbox_threads($inboxSample, 'newest')) === ['Sam', 'Kit', 'Jordan', 'Riley']
+    && $inboxNames(sort_inbox_threads($inboxSample, 'oldest')) === ['Sam', 'Riley', 'Jordan', 'Kit']
+    && $inboxNames(sort_inbox_threads($inboxSample, 'unread')) === ['Sam', 'Kit', 'Jordan', 'Riley']
+    && $inboxNames(sort_inbox_threads($inboxSample, 'name')) === ['Sam', 'Jordan', 'Kit', 'Riley']
+    && $inboxNames(sort_inbox_threads($inboxSample, 'nonsense')) === ['Sam', 'Kit', 'Jordan', 'Riley'],
+    'conversations sort by their newest message\'s time (pinned first), oldest, unread or name');
+// Reactions: any one emoji (with skin tones, joiners, keycaps and flags), but never text.
+$assert(emoji_reaction_valid('😀') && emoji_reaction_valid('❤️') && emoji_reaction_valid('👍🏽') && emoji_reaction_valid('🏳️‍🌈')
+    && emoji_reaction_valid('🏳️‍⚧️') && emoji_reaction_valid('1️⃣') && emoji_reaction_valid('🇬🇧')
+    && !emoji_reaction_valid('') && !emoji_reaction_valid('hi') && !emoji_reaction_valid('😀 hi') && !emoji_reaction_valid('<b>')
+    && !emoji_reaction_valid('1') && !emoji_reaction_valid(str_repeat('😀', 11)),
+    'a reaction must be one real emoji, not text');
+$assert(normalise_reaction('heart') === '❤️' && normalise_reaction('thumbs') === '👍' && normalise_reaction(' 🎉 ') === '🎉' && normalise_reaction('lol') === '',
+    'old reaction names become their emoji; anything else that isn\'t an emoji is refused');
+// Discord direct messages: formatting characters show as typed, and the link is kept whole at the end.
+$dmText = discord_dm_text('New offer on *Dr Martens* [UK_7]', 'Sam offered £10', 'https://swap.example/messages?listing=1&with=2');
+$assert($dmText === "**New offer on \\*Dr Martens\\* \\[UK\\_7\\]**\nSam offered £10\nhttps://swap.example/messages?listing=1&with=2"
+    && mb_strlen(discord_dm_text('T', str_repeat('x', 5000), 'https://swap.example/')) <= 2000,
+    'Discord DMs escape formatting, keep the link, and stay under Discord\'s length limit');
+// GIFs: only GIPHY addresses built from a real-looking id and a known size, so nothing else can be fetched.
+$gifRefused = static function (string $id, string $size): bool {
+    try {
+        gif_media_url($id, $size);
+        return false;
+    } catch (InvalidArgumentException) {
+        return true;
+    }
+};
+$assert(gif_media_url('xT9IgDEI1iZyb2wqo8', 'send') === 'https://media.giphy.com/media/xT9IgDEI1iZyb2wqo8/200w.gif'
+    && gif_id_valid('xT9IgDEI1iZyb2wqo8') && !gif_id_valid('../../etc') && !gif_id_valid('abc/def') && !gifs_ready()
+    && $gifRefused('evil.example/x', 'send') && $gifRefused('xT9IgDEI1iZyb2wqo8', 'original'),
+    'GIF addresses are built only from valid ids and known sizes, and GIFs stay off without a key');
 // Admin options (no database here, so every setting falls back to its default).
 $assert(site_limit('new_account_days') === 3 && site_limit('message_delete_minutes') === 10 && site_limit('undo_minutes') === 10
     && feature_on('typing') && feature_on('offline_messages') && signup_mode() === 'open' && !site_paused() && default_show_last_seen(),
@@ -789,5 +830,18 @@ if (class_exists(ZipArchive::class)) {
     $assert($stageLayout('') === $expectedStaged, 'releases with the site at the top level still install (config.php is never replaced)');
     $assert($stageLayout('UPLOAD/') === $expectedStaged, 'releases with the site in UPLOAD/ install just that folder, without the README or tests');
 }
+
+/* Lifts to appointments: always free favours, with the rules shown wherever a lift is arranged. */
+$assert(subcategory_rules('skills', 'lifts')['lift'] === true, 'lifts to appointments are flagged as lifts');
+$assert(subcategory_rules('skills', 'voice')['lift'] === false && subcategory_rules('clothing', 'tops')['lift'] === false, 'other categories are not lifts');
+$assert(listing_price_label(['kind' => 'time', 'swap_for' => 'petrol money', 'category' => 'skills', 'subcategory' => 'lifts', 'price_pence' => null]) === 'Free lift',
+    'a lift never shows anything asked for in return, even on an older listing');
+$assert(listing_price_label(['kind' => 'time', 'swap_for' => 'a coffee', 'category' => 'skills', 'subcategory' => 'voice', 'price_pence' => null]) === 'In return: a coffee',
+    'other time-swaps still show what they ask in return');
+$liftNotice = lift_notice('skills', 'lifts');
+$assert(str_contains($liftNotice, 'No money can change hands') && str_contains($liftNotice, 'insurance') && str_contains($liftNotice, 'private hire'),
+    'the lift notice says money can\'t change hands, mentions licensing and asks drivers to check their insurance');
+$assert(lift_notice('skills', 'voice') === '' && lift_notice('skills', 'voice', true) === '', 'no lift notice on other categories');
+$assert(str_contains(lift_notice('skills', 'lifts', true), 'help#lifts-to-appointments'), 'the short lift reminder links to the help section');
 
 fwrite(STDOUT, "Passed {$checks} regression checks.\n");

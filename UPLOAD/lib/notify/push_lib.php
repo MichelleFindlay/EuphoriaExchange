@@ -193,6 +193,15 @@ function send_push_to_user(int $userId, string $title, string $body, string $url
     if (function_exists('prepare_push')) {
         [$title, $body] = prepare_push($userId, $title, $body);
     }
+    // Verified members linked with Discord also get it as a Discord direct message (they can switch
+    // it off). It follows the same choices as push: these categories and discreet mode.
+    if (function_exists('send_discord_dm')) {
+        try {
+            send_discord_dm($userId, $title, $body, $url);
+        } catch (Throwable $ex) {
+            error_log('Euphoria Exchange: Discord direct message failed: ' . $ex->getMessage());
+        }
+    }
     // While cron is running, push alerts go to the outbox and are sent in the background.
     if (function_exists('should_queue') && should_queue()) {
         if (!push_user_has_subscriptions($userId)) {

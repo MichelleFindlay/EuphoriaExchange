@@ -71,6 +71,15 @@ function deliver_job(array $job): void
         deliver_chat($p);
         return;
     }
+    if ($job['kind'] === 'discord') {
+        // A member whose Discord settings refuse DMs counts as done, not as something to retry.
+        try {
+            deliver_discord_dm((int) $p['user_id'], (string) $p['title'], (string) $p['body'], (string) $p['url']);
+        } catch (DomainException) {
+            // can't be sent to them; nothing to retry
+        }
+        return;
+    }
     if ($job['kind'] === 'email') {
         if (!mail_enabled()) {
             throw new RuntimeException('Email is switched off in admin → E-mail');

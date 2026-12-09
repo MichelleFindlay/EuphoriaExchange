@@ -11,7 +11,66 @@ function house_rules(): array
             : 'Binders and gaffs should be washed, with their condition described honestly.',
         'Underwear and cosmetics should be new or sealed only.',
     ];
+    if (lifts_enabled()) {
+        $rules[] = 'Lifts to appointments must be free favours: no money, petrol money or anything else in return.';
+    }
     return $rules;
+}
+
+/** The switched-on lift subcategories, as "category/subcategory" values. */
+function lift_category_values(): array
+{
+    $values = [];
+    foreach (enabled_categories() as $cslug => $c) {
+        foreach ($c['subs'] as $sslug => $s) {
+            if (subcategory_rules($cslug, $sslug)['lift']) {
+                $values[] = "$cslug/$sslug";
+            }
+        }
+    }
+    return $values;
+}
+
+/** Whether the "Lifts to appointments" subcategory is switched on. */
+function lifts_enabled(): bool
+{
+    return lift_category_values() !== [];
+}
+
+/**
+ * Lifts to appointments: a paid lift could count as a taxi or private hire journey (which
+ * needs a licence and hire-and-reward insurance), and an ordinary car policy may not cover
+ * lifts arranged through a website. So lifts must be free, and drivers check their insurance.
+ */
+function lift_rules(): array
+{
+    return [
+        'Lifts must be completely free. No money can change hands: no fare, no petrol or parking money, no tips, and nothing else in return.',
+        'Taking any kind of payment could make it a taxi or private hire journey, which needs a licence and hire-and-reward insurance. Without them a driver could be breaking the law, and their insurance may not pay out after an accident.',
+        'Drivers: before offering a lift, check with your insurer that your policy covers giving free lifts to people you\'ve arranged to meet through a website. If you\'re not sure you\'re covered, please don\'t offer lifts.',
+        'Passengers: please don\'t offer the driver money or anything else. Tell a friend about the journey, and you can always say no.',
+    ];
+}
+
+/**
+ * The lift rules as a boxed note, for lift listings and wanted posts ('' for anything else).
+ * $short gives a one-line reminder, for conversations.
+ */
+function lift_notice(string $cat, string $sub, bool $short = false): string
+{
+    if (!subcategory_rules($cat, $sub)['lift']) {
+        return '';
+    }
+    if ($short) {
+        return '<p class="flash flash-info lift-notice-short" role="note"><strong>Lifts must be free:</strong> no money, petrol money or anything else can change hands, '
+            . 'and drivers need to check their car insurance covers giving lifts arranged here. <a href="help#lifts-to-appointments">More about lifts</a></p>';
+    }
+    $items = '';
+    foreach (lift_rules() as $rule) {
+        $items .= '<li>' . e($rule) . '</li>';
+    }
+    return '<div class="lift-notice" role="note"><p><strong>Lifts are free favours, never paid</strong></p><ul>'
+        . $items . '</ul><p><a href="help#lifts-to-appointments">More about lifts</a></p></div>';
 }
 
 function safety_tips(): array
@@ -124,7 +183,7 @@ function validate_listing(array $in): array
     [$cat, $sub] = array_pad(explode('/', $catSub, 2), 2, '');
     if (!isset($cats[$cat]['subs'][$sub])) {
         $errors['category'] = 'Choose a category.';
-        $rules = ['new_only' => false, 'washed' => false, 'service' => false];
+        $rules = ['new_only' => false, 'washed' => false, 'service' => false, 'lift' => false];
     } else {
         $rules = subcategory_rules($cat, $sub);
     }
@@ -216,6 +275,14 @@ function validate_listing(array $in): array
     }
     if ($kind === 'free') {
         $swapFor = '';
+    }
+    // Lifts must be free: nothing is asked for in return, and the lister confirms they
+    // understand that and have checked their insurance (lift_rules()). Asked each time.
+    if ($rules['lift']) {
+        $swapFor = '';
+        if (empty($in['lift_terms'])) {
+            $errors['lift_terms'] = 'Lifts must be free, and your insurance must cover them. Tick the box to confirm.';
+        }
     }
 
     [$charityId, $charityPercent, $donationErrors] = validate_donation($in, $kind);

@@ -116,6 +116,7 @@ foreach ([
     'community/stats_lib.php',
     'community/conversation_lib.php',
     'community/message_tools_lib.php',
+    'community/gif_lib.php',
     'community/message_photo_lib.php',
     'community/checkin_lib.php',
     'members/moderation_lib.php',

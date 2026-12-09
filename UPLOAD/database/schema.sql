@@ -47,6 +47,8 @@ CREATE TABLE IF NOT EXISTS users (
     manual_badges VARCHAR(100) NOT NULL DEFAULT '',
     messages_paused_until DATETIME NULL,
     review_until  DATETIME NULL,
+    discord_dm    TINYINT(1) NOT NULL DEFAULT 1,
+    discord_dm_channel VARCHAR(25) NULL,
     away_message  VARCHAR(200) NOT NULL DEFAULT '',
     muted_words   VARCHAR(2000) NOT NULL DEFAULT '',
     muted_categories VARCHAR(2000) NOT NULL DEFAULT '',
@@ -442,7 +444,7 @@ CREATE TABLE IF NOT EXISTS passkeys (
 -- Outbox for background sending by cron.php: emails and push alerts waiting to go out.
 CREATE TABLE IF NOT EXISTS outbox (
     id         INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-    kind       ENUM('email','push','chat') NOT NULL,
+    kind       ENUM('email','push','chat','discord') NOT NULL,
     payload    MEDIUMTEXT   NOT NULL,
     status     ENUM('queued','sent','failed') NOT NULL DEFAULT 'queued',
     attempts   TINYINT UNSIGNED NOT NULL DEFAULT 0,
@@ -575,7 +577,7 @@ CREATE TABLE IF NOT EXISTS typing_states (
 CREATE TABLE IF NOT EXISTS message_reactions (
     message_id INT UNSIGNED NOT NULL,
     user_id    INT UNSIGNED NOT NULL,
-    reaction   VARCHAR(10)  NOT NULL,
+    reaction   VARCHAR(40)  NOT NULL,
     created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (message_id, user_id),
     CONSTRAINT message_reactions_message_fk FOREIGN KEY (message_id) REFERENCES messages (id) ON DELETE CASCADE,

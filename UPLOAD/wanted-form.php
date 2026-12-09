@@ -88,6 +88,11 @@ render_header($existing ? 'Edit wanted post' : 'Post a wanted ask');
             <?php endforeach; ?>
         </select>
         <?= field_error($errors, 'category') ?>
+        <?php $liftValues = lift_category_values(); ?>
+        <div class="rule-hint" id="hint-lift" data-show-for-category="<?= e(implode(',', $liftValues)) ?>" <?= in_array($v['category'], $liftValues, true) ? '' : 'hidden' ?>>
+            <strong>Lifts must be free.</strong>
+            <ul><?php foreach (lift_rules() as $rule): ?><li><?= e($rule) ?></li><?php endforeach; ?></ul>
+        </div>
 
         <label for="title">What are you looking for?</label>
         <input id="title" name="title" maxlength="120" value="<?= e($v['title']) ?>" placeholder="e.g. Half binder, size L">

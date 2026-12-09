@@ -143,7 +143,7 @@ $threads = array_map(static fn (array $thread): array => [
     'display_name' => $thread['display_name'],
     'pinned' => !empty($thread['pinned_at']),
     'photo' => (string) photo_thumb_url($thread['photo'] ?? null), // '' when it can't be shown to this member
-], message_threads_for_user($me, $archivedView));
+], sort_inbox_threads(message_threads_for_user($me, $archivedView), inbox_sort())); // the order the page shows
 
 json_response([
     'mode' => 'inbox',

@@ -40,7 +40,7 @@ function db(): PDO
 }
 
 /** Bump this whenever schema.sql changes, so existing sites upgrade themselves. */
-const SCHEMA_VERSION = 45; // 42: typing_states; 43: message_reactions (both created from schema.sql); 44: hidden_badges; 45: admin options
+const SCHEMA_VERSION = 47; // 42: typing_states; 43: message_reactions (both created from schema.sql); 44: hidden_badges; 45: admin options; 46: Discord DMs; 47: any emoji as a reaction
 
 /**
  * Creates the tables from schema.sql the first time the site runs, and
@@ -362,7 +362,7 @@ function run_schema_upgrade(PDO $pdo): void
         // Listings already live aren't announced all at once.
         $pdo->exec('UPDATE listings SET chat_posted = 1');
     }
-    $pdo->exec("ALTER TABLE outbox MODIFY COLUMN kind ENUM('email','push','chat') NOT NULL");
+    $pdo->exec("ALTER TABLE outbox MODIFY COLUMN kind ENUM('email','push','chat','discord') NOT NULL");
 
     // Upgrade: Discord account verification (Admin → Settings → Discord verification).
     if ($pdo->query("SHOW COLUMNS FROM users LIKE 'discord_id'")->fetchColumn() === false) {
@@ -458,6 +458,17 @@ function run_schema_upgrade(PDO $pdo): void
     }
     if ($pdo->query("SHOW COLUMNS FROM messages LIKE 'hidden_at'")->fetchColumn() === false) {
         $pdo->exec('ALTER TABLE messages ADD COLUMN hidden_at DATETIME NULL AFTER reply_to_id, ADD COLUMN hidden_by INT UNSIGNED NULL AFTER hidden_at');
+    }
+    // Upgrade: any emoji as a reaction (stored as the emoji itself; the three old names become theirs).
+    if ((int) $pdo->query("SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'message_reactions' AND COLUMN_NAME = 'reaction'")->fetchColumn() < 40) {
+        $pdo->exec('ALTER TABLE message_reactions MODIFY COLUMN reaction VARCHAR(40) NOT NULL');
+        $pdo->exec("UPDATE message_reactions SET reaction = CASE reaction WHEN 'thumbs' THEN '👍' WHEN 'heart' THEN '❤️' WHEN 'check' THEN '✅' ELSE reaction END");
+    }
+    // Upgrade: notifications by Discord direct message for verified members (on unless they switch it off).
+    if ($pdo->query("SHOW COLUMNS FROM users LIKE 'discord_dm'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE users ADD COLUMN discord_dm TINYINT(1) NOT NULL DEFAULT 1 AFTER review_until,
+            ADD COLUMN discord_dm_channel VARCHAR(25) NULL AFTER discord_dm');
     }
     if ($pdo->query("SHOW COLUMNS FROM member_reports LIKE 'claimed_by'")->fetchColumn() === false) {
         $pdo->exec("ALTER TABLE member_reports ADD COLUMN claimed_by INT UNSIGNED NULL AFTER reviewed_at,

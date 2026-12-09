@@ -101,11 +101,14 @@ function render_message_photos(array $photos, string $senderName): string
         return '';
     }
     $count = count($photos);
+    // Photos and GIFs open in the site's photo viewer (one set per message), not a new window;
+    // without JavaScript the link still shows the photo itself.
+    $group = 'message-' . substr(hash('sha256', (string) $photos[array_key_first($photos)]['file']), 0, 12);
     $html = '<div class="message-photos">';
     foreach (array_values($photos) as $i => $photo) {
         $file = (string) $photo['file'];
         $alt = message_photo_alt($photo, $i, $count, $senderName);
-        $html .= '<a href="' . e((string) photo_url($file)) . '" target="_blank" rel="noopener">'
+        $html .= '<a href="' . e((string) photo_url($file)) . '" data-lightbox="' . e($group) . '">'
             . '<img src="' . e((string) photo_thumb_url($file)) . '" alt="' . e($alt) . '" loading="lazy"></a>';
     }
     return $html . '</div>';

@@ -90,7 +90,7 @@ function categories(): array
             'haircuts'       => ['name' => 'Haircuts'],
             'name-change'    => ['name' => 'Help with name-change paperwork'],
             'cv'             => ['name' => 'CV and job-hunting help'],
-            'lifts'          => ['name' => 'Lifts to appointments'],
+            'lifts'          => ['name' => 'Lifts to appointments', 'lift' => true], // free favours only: see lift_rules()
         ]],
         'tech' => ['name' => 'Tech and hobbies', 'subs' => [
             'phones'      => ['name' => 'Phones, laptops and accessories'],
@@ -307,5 +307,6 @@ function subcategory_rules(string $cat, string $sub): array
         'new_only' => $newOnly,
         'washed'   => $washed && !$newOnly,
         'service'  => is_service_category($cat),
+        'lift'     => !empty($s['lift']),
     ];
 }

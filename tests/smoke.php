@@ -657,6 +657,13 @@ try {
     }
     $db->exec("UPDATE messages SET hidden_at = NULL, hidden_by = NULL WHERE id = {$hideTarget}");
 
+    // GIFs need a GIPHY key: without one, no picker and no searching.
+    [, $threadPage] = http('GET', $base . "messages?listing={$listingId}&with={$sellerId}", $cookies);
+    [$status] = http('POST', $base . 'gif-search', $cookies, ['csrf' => $csrf, 'q' => 'hello'], ['Accept: application/json']);
+    if (str_contains($threadPage, 'data-gif-picker') || $status !== 404) {
+        $problems[] = "[member] without a GIPHY key there should be no GIF picker or searching (HTTP {$status})";
+    }
+
     // Searching your own messages finds the conversation (sent as a POST, so it's not in any address).
     [$status, $found] = http('POST', $base . 'messages', $cookies, ['csrf' => $csrf, 'search' => 'still available']);
     if ($status !== 200 || !str_contains($found, 'search-result-list') || !str_contains($found, $threadLink)) {
@@ -681,7 +688,7 @@ try {
     // Reacting, then deleting your own message (its text is then gone for members, kept for moderators).
     $json = ['Accept: application/json'];
     [$status, $body] = http('POST', $base . 'message-action', $cookies, ['csrf' => $csrf, 'action' => 'react', 'message_id' => $sellerMessageId, 'reaction' => 'heart'], $json);
-    if ($status !== 200 || !str_contains($body, '"heart":[1,true]')) {
+    if ($status !== 200 || !str_contains($body, '"❤️":[1,true]')) { // the old name "heart" is stored as its emoji
         $problems[] = "[member] a reaction wasn't added (HTTP {$status}) " . mb_substr($body, 0, 120);
     }
     [$status] = http('POST', $base . 'message-action', $cookies, ['csrf' => $csrf, 'action' => 'react', 'message_id' => $replyId, 'reaction' => 'heart'], $json);

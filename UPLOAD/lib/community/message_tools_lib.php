@@ -14,12 +14,47 @@ declare(strict_types=1);
 /** How long after sending a message it can still be deleted, unless an admin changes it (site_limit('message_delete_minutes')). */
 const MESSAGE_DELETE_MINUTES = 10;
 
-/** The reactions on offer: key => [emoji, name read out by screen readers]. A fixed set on purpose. */
-const MESSAGE_REACTIONS = [
-    'thumbs' => ['👍', 'Thumbs up'],
-    'heart'  => ['❤️', 'Heart'],
-    'check'  => ['✅', 'Done'],
-];
+/** The quick reactions shown first in the React menu (any emoji can be chosen from the full picker). */
+const MESSAGE_REACTIONS = ['👍', '❤️', '😂', '😮', '🙏', '✅'];
+
+/** Reactions saved before any emoji could be used, by their old names. */
+const LEGACY_REACTIONS = ['thumbs' => '👍', 'heart' => '❤️', 'check' => '✅'];
+
+/**
+ * Whether a reaction is one real emoji (it's shown to the other person, so no letters or other
+ * text can be slipped in): up to 10 code points, all from the emoji ranges, at least one a picture.
+ * Joiners, variation selectors, skin tones and keycaps are allowed as parts of one emoji.
+ */
+function emoji_reaction_valid(string $reaction): bool
+{
+    if ($reaction === '' || strlen($reaction) > 40 || !mb_check_encoding($reaction, 'UTF-8')) {
+        return false;
+    }
+    $points = array_map('mb_ord', mb_str_split($reaction));
+    if (count($points) > 10) {
+        return false;
+    }
+    $picture = false;
+    foreach ($points as $cp) {
+        $isPicture = ($cp >= 0x1F000 && $cp <= 0x1FAFF) || ($cp >= 0x2600 && $cp <= 0x27BF) || ($cp >= 0x2190 && $cp <= 0x21FF)
+            || ($cp >= 0x2300 && $cp <= 0x23FF) || ($cp >= 0x2B00 && $cp <= 0x2BFF) || ($cp >= 0x25A0 && $cp <= 0x25FF)
+            || in_array($cp, [0x00A9, 0x00AE, 0x203C, 0x2049, 0x2122, 0x2139, 0x2934, 0x2935, 0x3030, 0x303D, 0x3297, 0x3299, 0x20E3, 0x24C2], true);
+        $isPart = in_array($cp, [0xFE0F, 0x200D], true) || ($cp >= 0x1F3FB && $cp <= 0x1F3FF) || ($cp >= 0xE0020 && $cp <= 0xE007F)
+            || $cp === 0x23 || $cp === 0x2A || ($cp >= 0x30 && $cp <= 0x39); // keycaps, and subdivision flags
+        if (!$isPicture && !$isPart) {
+            return false;
+        }
+        $picture = $picture || $isPicture;
+    }
+    return $picture;
+}
+
+/** A reaction as sent: an old name ("heart") becomes its emoji; anything that isn't one emoji is ''. */
+function normalise_reaction(string $reaction): string
+{
+    $reaction = LEGACY_REACTIONS[$reaction] ?? trim($reaction);
+    return emoji_reaction_valid($reaction) ? $reaction : '';
+}
 
 /* ---------- Muting ---------- */
 
@@ -73,7 +108,7 @@ function message_for_member(int $me, int $messageId): ?array
     return $stmt->fetch() ?: null;
 }
 
-/** Reactions for some messages: [message id => [reaction key => [user ids]]]. */
+/** Reactions for some messages: [message id => [emoji => [user ids]]], in the order they were first used. */
 function message_reactions_for(array $messageIds): array
 {
     $ids = array_values(array_filter(array_map('intval', $messageIds)));
@@ -85,8 +120,9 @@ function message_reactions_for(array $messageIds): array
     $stmt->execute($ids);
     $out = [];
     foreach ($stmt->fetchAll() as $row) {
-        if (isset(MESSAGE_REACTIONS[$row['reaction']])) {
-            $out[(int) $row['message_id']][$row['reaction']][] = (int) $row['user_id'];
+        $emoji = LEGACY_REACTIONS[$row['reaction']] ?? (string) $row['reaction'];
+        if (emoji_reaction_valid($emoji)) {
+            $out[(int) $row['message_id']][$emoji][] = (int) $row['user_id'];
         }
     }
     return $out;
@@ -98,12 +134,13 @@ function message_reactions_for(array $messageIds): array
  */
 function toggle_message_reaction(int $me, int $messageId, string $reaction): bool
 {
+    $reaction = normalise_reaction($reaction);
     $message = message_for_member($me, $messageId);
     // Reactions go on the other person's messages, never your own.
     if ($message && (int) $message['recipient_id'] !== $me) {
         return false;
     }
-    if (!feature_on('reactions') || !$message || !empty($message['deleted_at']) || !empty($message['hidden_at']) || !isset(MESSAGE_REACTIONS[$reaction])
+    if (!feature_on('reactions') || !$message || !empty($message['deleted_at']) || !empty($message['hidden_at']) || $reaction === ''
         || member_blocked_between((int) $message['sender_id'], (int) $message['recipient_id'])) {
         return false;
     }
@@ -137,15 +174,12 @@ function message_tool_icon(string $name): string
 function render_message_reactions(int $messageId, array $reactions, int $me): string
 {
     $chips = '';
-    foreach (MESSAGE_REACTIONS as $key => [$emoji, $name]) {
-        $people = $reactions[$key] ?? [];
-        if (!$people) {
-            continue;
-        }
+    foreach ($reactions as $emoji => $people) {
         $mineToo = in_array($me, $people, true);
-        $chips .= '<span class="reaction-chip' . ($mineToo ? ' is-mine' : '') . '" title="' . e($name) . '">'
-            . '<span aria-hidden="true">' . $emoji . '</span>' . (count($people) > 1 ? ' ' . count($people) : '')
-            . '<span class="sr-only">' . e($name) . ($mineToo ? ' (including you)' : '') . '</span></span>';
+        // Screen readers read the emoji's own name; the note says whether it's yours.
+        $chips .= '<span class="reaction-chip' . ($mineToo ? ' is-mine' : '') . '">'
+            . '<span class="sr-only">Reaction: </span>' . e((string) $emoji) . (count($people) > 1 ? ' ' . count($people) : '')
+            . ($mineToo ? '<span class="sr-only"> (including you)</span>' : '') . '</span>';
     }
     return '<div class="bubble-reactions" data-reactions-for="' . $messageId . '">' . $chips . '</div>';
 }
@@ -154,18 +188,20 @@ function render_message_reactions(int $messageId, array $reactions, int $me): st
 function render_react_menu(int $messageId, array $reactions, int $me, string $return): string
 {
     $buttons = '';
-    foreach (MESSAGE_REACTIONS as $key => [$emoji, $name]) {
-        $mine = in_array($me, $reactions[$key] ?? [], true);
-        $buttons .= '<button type="submit" class="react-option" name="reaction" value="' . e($key) . '" aria-pressed="' . ($mine ? 'true' : 'false') . '"'
-            . ' title="' . e($name) . '"><span aria-hidden="true">' . $emoji . '</span><span class="sr-only">' . e($name) . '</span></button>';
+    foreach (MESSAGE_REACTIONS as $emoji) {
+        $mine = in_array($me, $reactions[$emoji] ?? [], true);
+        $buttons .= '<button type="submit" class="react-option" name="reaction" value="' . e($emoji) . '" aria-pressed="' . ($mine ? 'true' : 'false') . '">'
+            . e($emoji) . '</button>';
     }
+    // "+" opens the full emoji picker (app.js); without JavaScript the quick ones still work.
+    $buttons .= '<button type="button" class="react-option react-more" data-react-more hidden aria-label="More emoji" title="More emoji">＋</button>';
     return '<details class="react-menu"><summary class="bubble-tool" title="React">' . message_tool_icon('react') . '<span class="sr-only">React</span></summary>'
         . '<form method="post" action="message-action" class="react-options">' . csrf_field()
         . '<input type="hidden" name="action" value="react"><input type="hidden" name="message_id" value="' . $messageId . '">'
         . '<input type="hidden" name="return" value="' . e($return) . '">' . $buttons . '</form></details>';
 }
 
-/** Reactions as plain data for app.js: [message id => [reaction key => [count, reacted by me]]]. */
+/** Reactions as plain data for app.js: [message id => [emoji => [count, reacted by me]]]. */
 function message_reactions_json(array $reactions, int $me): array
 {
     $out = [];
