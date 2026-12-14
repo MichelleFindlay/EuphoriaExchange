@@ -416,6 +416,15 @@ function discord_dm_member(int $userId): ?array
         $stmt = db()->prepare('SELECT id, discord_id, discord_role_ok, discord_dm, discord_dm_channel, is_banned FROM users WHERE id = ?');
         $stmt->execute([$userId]);
         $row = $stmt->fetch();
+        if ($row) {
+            try {
+                $muted = db()->prepare('SELECT discord_muted FROM users WHERE id = ?');
+                $muted->execute([$userId]);
+                $row['discord_muted'] = (string) $muted->fetchColumn();
+            } catch (PDOException) {
+                $row['discord_muted'] = ''; // before the database upgrade
+            }
+        }
     } catch (PDOException) {
         return null; // before the database upgrade
     }
@@ -439,9 +448,13 @@ function discord_dm_text(string $title, string $body, string $url): string
  * Sends a notification to a member's Discord DMs, if they get them. With cron running it goes to
  * the outbox and is sent in the background, like push alerts. Returns true if it was sent or queued.
  */
-function send_discord_dm(int $userId, string $title, string $body, string $url): bool
+function send_discord_dm(int $userId, string $title, string $body, string $url, ?string $category = null): bool
 {
-    if (!discord_dm_ready() || !discord_dm_member($userId)) {
+    if (!discord_dm_ready() || !($member = discord_dm_member($userId))) {
+        return false;
+    }
+    // The member may have turned this kind off for Discord. Account and safety notices have no category, so always come through.
+    if ($category !== null && in_array($category, push_muted_categories((string) ($member['discord_muted'] ?? '')), true)) {
         return false;
     }
     $url = $url === '' || preg_match('#^https?://#i', $url) ? $url : site_url($url);

@@ -176,8 +176,21 @@ function push_muted_categories(?string $stored): array
 /** Sends a short, privacy-conscious notification to every active browser/device for a member. */
 function send_push_to_user(int $userId, string $title, string $body, string $url, string $tag): bool
 {
-    // The member may have turned this kind of alert off.
+    // Discreet mode: neutral wording on the lock screen (and in Discord).
+    if (function_exists('prepare_push')) {
+        [$title, $body] = prepare_push($userId, $title, $body);
+    }
     $category = push_category_for_tag($tag);
+    // Verified members linked with Discord also get it as a Discord direct message. They choose
+    // which kinds separately from push (Account → Notifications → Discord direct messages).
+    if (function_exists('send_discord_dm')) {
+        try {
+            send_discord_dm($userId, $title, $body, $url, $category);
+        } catch (Throwable $ex) {
+            error_log('Euphoria Exchange: Discord direct message failed: ' . $ex->getMessage());
+        }
+    }
+    // The member may have turned this kind of push alert off.
     if ($category !== null) {
         try {
             $stmt = db()->prepare('SELECT push_muted FROM users WHERE id = ?');
@@ -187,19 +200,6 @@ function send_push_to_user(int $userId, string $title, string $body, string $url
             }
         } catch (PDOException) {
             // Before the database upgrade: send as before.
-        }
-    }
-    // Discreet mode: neutral wording on the lock screen.
-    if (function_exists('prepare_push')) {
-        [$title, $body] = prepare_push($userId, $title, $body);
-    }
-    // Verified members linked with Discord also get it as a Discord direct message (they can switch
-    // it off). It follows the same choices as push: these categories and discreet mode.
-    if (function_exists('send_discord_dm')) {
-        try {
-            send_discord_dm($userId, $title, $body, $url);
-        } catch (Throwable $ex) {
-            error_log('Euphoria Exchange: Discord direct message failed: ' . $ex->getMessage());
         }
     }
     // While cron is running, push alerts go to the outbox and are sent in the background.

@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS users (
     review_until  DATETIME NULL,
     discord_dm    TINYINT(1) NOT NULL DEFAULT 1,
     discord_dm_channel VARCHAR(25) NULL,
+    discord_muted VARCHAR(255) NOT NULL DEFAULT '',
     away_message  VARCHAR(200) NOT NULL DEFAULT '',
     muted_words   VARCHAR(2000) NOT NULL DEFAULT '',
     muted_categories VARCHAR(2000) NOT NULL DEFAULT '',

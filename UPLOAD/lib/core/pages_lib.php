@@ -448,7 +448,7 @@ Mute words and categories you'd rather not see: they're left out of browsing, se
 
 ### Notifications
 
-Choose which emails and push alerts you get. Push works per device: turn it on for each phone or computer you use. On Android, use Chrome, Firefox or Samsung Internet (phones without Google Play services need Firefox). On iPhone, add the site to your Home Screen first.
+Choose which emails, push alerts and Discord messages you get. If your account is linked with our Discord server, *Discord notifications* (next to the email choices) sends the ones you pick as direct messages from our bot, separately from push. Push works per device: turn it on for each phone or computer you use. On Android, use Chrome, Firefox or Samsung Internet (phones without Google Play services need Firefox). On iPhone, add the site to your Home Screen first.
 
 *Discreet mode* makes emails and alerts plain and neutral, for if someone else might see your inbox or lock screen.
 

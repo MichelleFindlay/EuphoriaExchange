@@ -981,6 +981,17 @@ try {
         $problems[] = "[member] push choices weren't saved (push_muted = '{$muted}')";
     }
 
+    // Discord choices are saved on their own, without touching the push choices.
+    $discordBefore = $db->query("SELECT discord_dm, discord_muted FROM users WHERE id = {$memberId}")->fetch();
+    http('POST', $base . 'account', $cookies, ['csrf' => $csrf, 'action' => 'discord_dm', 'discord_dm' => '1', 'discord_on' => ['messages', 'reminders']]);
+    $discordAfter = $db->query("SELECT discord_dm, discord_muted, push_muted FROM users WHERE id = {$memberId}")->fetch();
+    if ((int) $discordAfter['discord_dm'] !== 1 || str_contains((string) $discordAfter['discord_muted'], 'messages')
+        || !str_contains((string) $discordAfter['discord_muted'], 'checkins') || (string) $discordAfter['push_muted'] !== $muted) {
+        $problems[] = "[member] Discord choices weren't saved apart from push (discord_muted = '{$discordAfter['discord_muted']}')";
+    }
+    $db->prepare('UPDATE users SET discord_dm = ?, discord_muted = ? WHERE id = ?')
+        ->execute([$discordBefore['discord_dm'], $discordBefore['discord_muted'], $memberId]);
+
     // Signing out everywhere else keeps this device signed in.
     $versionBefore = (int) $db->query("SELECT session_version FROM users WHERE id = {$memberId}")->fetchColumn();
     [, , $cookies] = http('POST', $base . 'account', $cookies, ['csrf' => $csrf, 'action' => 'signout_others']);

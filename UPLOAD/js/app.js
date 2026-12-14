@@ -133,6 +133,39 @@
     a11yToggle.hidden = false;
   }
 
+  // Phones: if the site name doesn't fit between the logo and the icons, show just the logo
+  // (the name stays for screen readers). Without JavaScript the name is cut short with "…" instead.
+  var brand = document.querySelector('.site-header .brand');
+  var brandName = brand && brand.querySelector('.brand-name');
+  if (brandName && !brandName.classList.contains('sr-only')) {
+    var phone = window.matchMedia ? window.matchMedia('(max-width: 600px)') : null;
+    var fitBrand = function () {
+      brand.classList.remove('brand-name-clipped');
+      if (!phone || !phone.matches) return;
+      // Measured with the name showing: wider than its room means it's been cut short.
+      if (brandName.scrollWidth > brandName.clientWidth + 1) brand.classList.add('brand-name-clipped');
+    };
+    var fitQueued = false;
+    var queueFit = function () {
+      if (fitQueued) return;
+      fitQueued = true;
+      window.requestAnimationFrame(function () { fitQueued = false; fitBrand(); });
+    };
+    fitBrand();
+    window.addEventListener('resize', queueFit);
+    window.addEventListener('load', queueFit); // the logo and fonts can change the room left
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(queueFit);
+    // The header's icons can change after load (a badge appearing, the theme button showing).
+    var headerInner = brand.parentElement;
+    if (window.ResizeObserver && headerInner) {
+      var lastHeaderWidth = -1;
+      new window.ResizeObserver(function () {
+        var w = headerInner.clientWidth;
+        if (w !== lastHeaderWidth) { lastHeaderWidth = w; queueFit(); }
+      }).observe(headerInner);
+    }
+  }
+
   // Appearance toggle cycles through light, dark, and high-contrast modes.
   var themeToggle = document.getElementById('theme-toggle');
   if (themeToggle) {

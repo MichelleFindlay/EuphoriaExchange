@@ -241,9 +241,12 @@ if (is_post()) {
             redirect(account_url('security', 'devices'));
 
         case 'discord_dm':
-            db()->prepare('UPDATE users SET discord_dm = ? WHERE id = ?')->execute([!empty($_POST['discord_dm']) ? 1 : 0, $uid]);
+            $discordWanted = is_array($_POST['discord_on'] ?? null) ? array_filter($_POST['discord_on'], 'is_string') : [];
+            $discordOff = array_values(array_diff(array_keys(PUSH_CATEGORIES), $discordWanted));
+            db()->prepare('UPDATE users SET discord_dm = ?, discord_muted = ? WHERE id = ?')
+                ->execute([!empty($_POST['discord_dm']) ? 1 : 0, implode(',', $discordOff), $uid]);
             flash('success', !empty($_POST['discord_dm'])
-                ? 'You\'ll get your notifications as Discord direct messages too.'
+                ? 'Discord choices saved. You\'ll get the notifications you ticked as Discord direct messages.'
                 : 'Discord direct messages are off. You\'ll still get notifications here, and by push or email if they\'re on.');
             redirect(account_url('notifications', 'discord-messages'));
 
@@ -686,30 +689,6 @@ render_header($section === 'profile' ? 'Your account' : ACCOUNT_SECTIONS[$sectio
         </form>
     </section>
 
-    <?php if (discord_dm_ready() && !empty($user['discord_id']) && !empty($user['discord_role_ok'])): ?>
-        <section class="admin-panel" id="discord-messages">
-            <h2>Discord direct messages <?= help_tip('Discord direct messages', 'Because your account is linked with Discord, our bot can send you your notifications as direct messages, such as new messages and offers.') ?></h2>
-            <form method="post">
-                <?= csrf_field() ?>
-                <input type="hidden" name="action" value="discord_dm">
-                <label class="check">
-                    <input type="checkbox" name="discord_dm" value="1" <?= !empty($user['discord_dm']) ? 'checked' : '' ?>>
-                    <span><strong>Also send my notifications to Discord</strong> (as <?= e($user['discord_username']) ?>)<br>
-                    <span class="hint">New messages, offers, meet-ups and the rest, as a DM from our bot with a link back here. It follows your push choices above and discreet mode.</span></span>
-                </label>
-                <button type="submit" class="button small">Save</button>
-            </form>
-            <?php if (!empty($user['discord_dm'])): ?>
-                <form method="post" class="inline">
-                    <?= csrf_field() ?>
-                    <input type="hidden" name="action" value="discord_dm_test">
-                    <button type="submit" class="button small ghost">Send me a test</button>
-                </form>
-                <p class="hint">Nothing arriving? In Discord, open our server's Privacy Settings and make sure “Direct Messages” is on.</p>
-            <?php endif; ?>
-        </section>
-    <?php endif; ?>
-
     <form method="post" class="admin-panel" id="email-notifications">
         <?= csrf_field() ?>
         <input type="hidden" name="action" value="email_preferences">
@@ -735,6 +714,50 @@ render_header($section === 'profile' ? 'Your account' : ACCOUNT_SECTIONS[$sectio
         <?php endforeach; ?>
         <button type="submit" class="button">Save email preferences</button>
     </form>
+
+    <?php if (discord_dm_ready() && !empty($user['discord_id']) && !empty($user['discord_role_ok'])): ?>
+        <section class="admin-panel" id="discord-messages">
+            <h2>Discord notifications <span class="tag"><?= !empty($user['discord_dm']) ? 'On' : 'Off' ?></span> <?= help_tip('Discord notifications', 'Because your account is linked with Discord, our bot can send you your notifications as direct messages, such as new messages and offers.') ?></h2>
+            <p class="hint">Sent as a direct message from our bot to <strong><?= e($user['discord_username']) ?></strong>, with a link back here. These choices are separate from push and email. Discreet mode applies here too.</p>
+            <form method="post">
+                <?= csrf_field() ?>
+                <input type="hidden" name="action" value="discord_dm">
+                <label class="check">
+                    <input type="checkbox" name="discord_dm" value="1" <?= !empty($user['discord_dm']) ? 'checked' : '' ?>>
+                    <span><strong>Send my notifications to Discord</strong></span>
+                </label>
+                <fieldset>
+                    <legend>Which notifications?</legend>
+                    <p class="hint">Notices about your account and safety, such as approval or a message from the site team, always come through while Discord is on.</p>
+                    <?php $discordOff = push_muted_categories($user['discord_muted'] ?? ''); ?>
+                    <?php foreach (PUSH_CATEGORIES as $key => $label): ?>
+                        <?php if ($key === 'wanted' && !wanted_enabled()): ?>
+                            <?php if (!in_array($key, $discordOff, true)): ?><input type="hidden" name="discord_on[]" value="<?= e($key) ?>"><?php endif; ?>
+                            <?php continue; ?>
+                        <?php endif; ?>
+                        <label class="check"><input type="checkbox" name="discord_on[]" value="<?= e($key) ?>" <?= in_array($key, $discordOff, true) ? '' : 'checked' ?>> <?= e($label) ?></label>
+                    <?php endforeach; ?>
+                </fieldset>
+                <button type="submit" class="button">Save Discord choices</button>
+            </form>
+            <?php if (!empty($user['discord_dm'])): ?>
+                <form method="post" class="inline">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="action" value="discord_dm_test">
+                    <button type="submit" class="button small ghost">Send me a test</button>
+                </form>
+                <p class="hint">Nothing arriving? In Discord, open our server's Privacy Settings and make sure “Direct Messages” is on.</p>
+            <?php endif; ?>
+        </section>
+    <?php elseif (discord_dm_ready()): ?>
+        <section class="admin-panel" id="discord-messages">
+            <h2>Discord notifications</h2>
+            <p class="hint"><?= empty($user['discord_id'])
+                ? 'You can get your notifications as Discord direct messages once your account is linked with our Discord server.'
+                : 'Your Discord account is linked, but it doesn\'t have the role we need in our Discord server, so we can\'t send you direct messages yet.' ?></p>
+            <p><a class="button small ghost" href="<?= e(account_url('security', 'discord')) ?>"><?= empty($user['discord_id']) ? 'Link Discord' : 'See your Discord link' ?></a></p>
+        </section>
+    <?php endif; ?>
 
     <form method="post" class="admin-panel" id="discreet">
         <?= csrf_field() ?>
