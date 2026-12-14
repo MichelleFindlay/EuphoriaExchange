@@ -40,7 +40,7 @@ function db(): PDO
 }
 
 /** Bump this whenever schema.sql changes, so existing sites upgrade themselves. */
-const SCHEMA_VERSION = 55; // 42: typing_states; 43: message_reactions (both created from schema.sql); 44: hidden_badges; 45: admin options; 46: Discord DMs; 47: any emoji as a reaction; 48: photo fingerprints, starred messages, meet-up place cards, price history; 49: offer cards in conversations; 50: snoozed conversations, member_quick_replies (from schema.sql); 51: private conversation notes, evening-before meet-up reminders, away auto-reply; 52: reservations that end; 53: offer reminders; 54: room for any badge given by hand; 55: the site's own account
+const SCHEMA_VERSION = 56; // 42: typing_states; 43: message_reactions (both created from schema.sql); 44: hidden_badges; 45: admin options; 46: Discord DMs; 47: any emoji as a reaction; 48: photo fingerprints, starred messages, meet-up place cards, price history; 49: offer cards in conversations; 50: snoozed conversations, member_quick_replies (from schema.sql); 51: private conversation notes, evening-before meet-up reminders, away auto-reply; 52: reservations that end; 53: offer reminders; 54: room for any badge given by hand; 55: the site's own account; 56: meet-up suggestions as cards in the conversation
 
 /**
  * Creates the tables from schema.sql the first time the site runs, and
@@ -525,6 +525,11 @@ function run_schema_upgrade(PDO $pdo): void
     // Upgrade: the site's own account, which messages from the team come from (site_account_lib.php).
     if ($pdo->query("SHOW COLUMNS FROM users LIKE 'is_system'")->fetchColumn() === false) {
         $pdo->exec('ALTER TABLE users ADD COLUMN is_system TINYINT(1) NOT NULL DEFAULT 0 AFTER approved_by_discord');
+    }
+
+    // Upgrade: a meet-up suggestion shown as a card in the conversation, answered there.
+    if ($pdo->query("SHOW COLUMNS FROM messages LIKE 'proposal_id'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE messages ADD COLUMN proposal_id INT UNSIGNED NULL AFTER offer_id');
     }
 
     // Upgrade: a full-text index for search. If the database can't make one, search keeps

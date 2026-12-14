@@ -3365,3 +3365,9 @@ html.a11y-contrast[data-theme="dark"] .brand-logo-by-look.logo-hc-dark { display
 .site-reply-thread li { padding: 8px 12px; border-radius: 10px; background: var(--surface-2); }
 .site-reply-thread li.from-site { border-left: 3px solid var(--accent); }
 .site-reply .button[type=submit] { margin-top: 8px; }
+/* A meet-up suggestion as a card in the conversation (render_proposal_card()), like an offer card. */
+.proposal-card-icon { flex: none; width: 3.5rem; height: 3.5rem; display: grid; place-items: center; font-size: 1.6rem;
+    border-radius: 10px; background: var(--surface-2); }
+.proposal-card-when { margin: 0; }
+.proposal-card-note { margin: 4px 0 0; font-size: .9rem; }
+.proposal-card:target { outline: 3px solid var(--accent); outline-offset: 2px; scroll-margin-top: 90px; }

@@ -403,7 +403,7 @@ Message a lister from their listing. Conversations are private between the two o
 
 ### Meet-up plans
 
-Use the sparkly *Meet up* button at the top of a conversation (next to *Reserve* for sellers) to propose a date, time and public place, or one of the site's events. Both of you confirm when the exchange is done.
+Use the sparkly *Meet up* button at the top of a conversation (next to *Reserve* for sellers) to propose a date, time and public place, or one of the site's events. Your suggestion shows in the chat as a card, and the other person taps *Accept* or *Decline* on it right there. Both of you confirm when the exchange is done.
 
 Once a plan is agreed, *Add to calendar* saves it to your phone or computer's calendar. We remind you both the evening before (if it was arranged before then) and again a couple of hours before.
 

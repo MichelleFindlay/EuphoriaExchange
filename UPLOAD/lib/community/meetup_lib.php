@@ -121,7 +121,8 @@ function proposal_meetup_options(): array
 function thread_meetup_proposals(int $listingId, int $firstUser, int $secondUser): array
 {
     $stmt = db()->prepare(
-        'SELECT p.*, proposer.display_name AS proposer_name, recipient.display_name AS recipient_name
+        'SELECT p.*, proposer.display_name AS proposer_name, recipient.display_name AS recipient_name,
+                EXISTS (SELECT 1 FROM messages pm WHERE pm.proposal_id = p.id) AS has_card
          FROM meetup_proposals p
          JOIN users proposer ON proposer.id = p.proposer_id
          JOIN users recipient ON recipient.id = p.recipient_id
@@ -131,6 +132,60 @@ function thread_meetup_proposals(int $listingId, int $firstUser, int $secondUser
     );
     $stmt->execute([$listingId, $firstUser, $secondUser, $secondUser, $firstUser]);
     return $stmt->fetchAll();
+}
+
+/**
+ * A meet-up suggestion as a card in the conversation: when, where, any note and where it's got
+ * to, with Accept and Decline for the person it was sent to (or Cancel for the one who sent it)
+ * while it's waiting, and Add to calendar once agreed. Plain forms to meetup-proposal.php, so it
+ * all works without JavaScript; js/app.js swaps in the new card when it's answered.
+ *
+ * $view: me, listing_id, with_id, other_name, blocked, csrf (the hidden CSRF field).
+ */
+function render_proposal_card(array $proposal, array $view): string
+{
+    $id = (int) $proposal['id'];
+    $status = (string) $proposal['status'];
+    $byMe = (int) $proposal['proposer_id'] === (int) $view['me'];
+    $statusLabels = ['pending' => 'Waiting for an answer', 'accepted' => 'Accepted', 'declined' => 'Declined', 'cancelled' => 'Cancelled', 'completed' => 'Done'];
+    $html = '<div class="offer-card proposal-card proposal-card-' . e($status) . '" id="proposal-' . $id . '" data-proposal-id="' . $id . '" data-proposal-status="' . e($status) . '">'
+        . '<div class="offer-card-head"><span class="proposal-card-icon" aria-hidden="true">📅</span><div class="offer-card-text">'
+        . '<p class="offer-card-who"><strong>' . e($byMe ? 'You' : (string) $view['other_name']) . '</strong> suggested meeting</p>'
+        . '<p class="proposal-card-when"><strong>' . e(meetup_proposal_when((string) $proposal['starts_at'])) . '</strong></p>'
+        . '<p class="offer-card-item">' . e((string) $proposal['location']) . '</p>'
+        . ((string) ($proposal['meetup_name'] ?? '') !== '' ? '<p class="meta">Official site event: ' . e((string) $proposal['meetup_name']) . '</p>' : '')
+        . ((string) ($proposal['note'] ?? '') !== '' ? '<p class="proposal-card-note">' . nl2br(e((string) $proposal['note'])) . '</p>' : '')
+        . '<p class="offer-card-status"><span class="tag offer-status-tag">' . e($statusLabels[$status] ?? ucfirst($status)) . '</span></p>'
+        . '</div></div>';
+    $hidden = $view['csrf']
+        . '<input type="hidden" name="listing_id" value="' . (int) $view['listing_id'] . '">'
+        . '<input type="hidden" name="with_id" value="' . (int) $view['with_id'] . '">'
+        . '<input type="hidden" name="proposal_id" value="' . $id . '">'
+        . '<input type="hidden" name="from_card" value="1">';
+    if ($status === 'pending' && empty($view['blocked'])) {
+        if ($byMe) {
+            $html .= '<form method="post" action="meetup-proposal" class="offer-card-actions">' . $hidden
+                . '<button class="button small ghost" name="action" value="cancel">Cancel</button></form>'
+                . '<p class="offer-card-note">Waiting for ' . e((string) $view['other_name']) . ' to answer.</p>';
+        } else {
+            $html .= '<form method="post" action="meetup-proposal" class="offer-card-actions">' . $hidden
+                . '<button class="button small ghost" name="action" value="decline">Decline<span class="sr-only"> the meet-up</span></button>'
+                . '<button class="button small" name="action" value="accept">Accept<span class="sr-only"> the meet-up</span></button></form>';
+        }
+    } elseif ($status === 'accepted') {
+        $html .= '<p class="offer-card-actions"><a class="button small ghost" href="meetup-plan-calendar?id=' . $id . '">Add to calendar</a></p>';
+    }
+    return $html . '</div>';
+}
+
+/** Each meet-up suggestion's card, by id, for a conversation's suggestions (see render_proposal_card()). */
+function proposal_cards(array $proposals, array $view): array
+{
+    $cards = [];
+    foreach ($proposals as $proposal) {
+        $cards[(string) (int) $proposal['id']] = ['status' => (string) $proposal['status'], 'html' => render_proposal_card($proposal, $view)];
+    }
+    return $cards;
 }
 
 function meetup_proposal_when(string $utcDate): string

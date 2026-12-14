@@ -567,6 +567,27 @@ try {
         $problems[] = '[member] a quick reply wasn\'t sent';
     }
 
+    // A meet-up suggestion is a card in the chat, answered there (not in the Meet-up plans above it).
+    $cardSellerCookies = login($base, 'seller', $password);
+    [, $sellerThread, $cardSellerCookies] = http('GET', $base . "messages?listing={$listingId}&with={$memberId}", $cardSellerCookies);
+    preg_match('/name="csrf" value="([^"]+)"/', $sellerThread, $sm);
+    http('POST', $base . 'meetup-proposal', $cardSellerCookies, ['csrf' => $sm[1] ?? '', 'listing_id' => $listingId, 'with_id' => $memberId,
+        'action' => 'propose', 'starts_at' => date('Y-m-d\\TH:i', time() + 5 * 86400), 'location' => 'Smoke card café', 'note' => '']);
+    $cardProposalId = (int) $db->query("SELECT id FROM meetup_proposals WHERE listing_id = {$listingId} AND location = 'Smoke card café' ORDER BY id DESC LIMIT 1")->fetchColumn();
+    $cardMessage = (int) $db->query("SELECT COUNT(*) FROM messages WHERE proposal_id = {$cardProposalId}")->fetchColumn();
+    [, $buyerThread] = http('GET', $base . "messages?listing={$listingId}&with={$sellerId}", $cookies);
+    $cardAt = strpos($buyerThread, 'id="proposal-' . $cardProposalId . '"');
+    $cardHtml = $cardAt === false ? '' : substr($buyerThread, $cardAt, (int) strpos($buyerThread, '</form>', $cardAt) - $cardAt);
+    [$acceptStatus, , , $acceptHeaders] = http('POST', $base . 'meetup-proposal', $cookies, ['csrf' => $csrf, 'listing_id' => $listingId, 'with_id' => $sellerId,
+        'proposal_id' => $cardProposalId, 'action' => 'accept', 'from_card' => '1']);
+    $cardStatus = (string) $db->query("SELECT status FROM meetup_proposals WHERE id = {$cardProposalId}")->fetchColumn();
+    if (!$cardProposalId || $cardMessage !== 1 || !str_contains($cardHtml, 'value="accept"') || !str_contains($cardHtml, 'value="decline"')
+        || !str_contains($buyerThread, 'Accept or decline it in the conversation') || $cardStatus !== 'accepted'
+        || !preg_grep('/^Location:.*#proposal-' . $cardProposalId . '$/i', $acceptHeaders)) {
+        $problems[] = '[member] a meet-up suggestion should be a card in the chat with Accept and Decline, answered there';
+    }
+    $db->exec("UPDATE meetup_proposals SET status = 'cancelled' WHERE id = {$cardProposalId}");
+
     // Archiving hides a conversation from the inbox only.
     $threadLink = "messages?listing={$listingId}&amp;with={$sellerId}";
     http('POST', $base . 'conversation-action', $cookies, ['csrf' => $csrf, 'listing_id' => $listingId, 'with_id' => $sellerId, 'action' => 'archive']);

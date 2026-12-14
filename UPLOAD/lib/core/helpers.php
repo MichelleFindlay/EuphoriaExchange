@@ -491,10 +491,10 @@ function pending_count(): int
 }
 
 /** Sends a site message about a listing (used for review decisions). */
-function send_message(int $listingId, int $from, int $to, string $body, ?int $offerId = null): void
+function send_message(int $listingId, int $from, int $to, string $body, ?int $offerId = null, ?int $proposalId = null): void
 {
-    db()->prepare('INSERT INTO messages (listing_id, sender_id, recipient_id, body, offer_id) VALUES (?, ?, ?, ?, ?)')
-        ->execute([$listingId, $from, $to, $body, $offerId]);
+    db()->prepare('INSERT INTO messages (listing_id, sender_id, recipient_id, body, offer_id, proposal_id) VALUES (?, ?, ?, ?, ?, ?)')
+        ->execute([$listingId, $from, $to, $body, $offerId, $proposalId]);
 }
 
 const LISTING_STATUSES = [

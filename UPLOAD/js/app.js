@@ -240,7 +240,7 @@
       if (!panel || !list) return;
       var snapshot = proposals.map(function (item) {
         return [item.id, item.status, item.proposer_completed ? 1 : 0, item.recipient_completed ? 1 : 0,
-          item.feedback_given ? 1 : 0, item.can_give_feedback ? 1 : 0].join(':');
+          item.feedback_given ? 1 : 0, item.can_give_feedback ? 1 : 0, item.has_card ? 1 : 0].join(':');
       }).join('|');
       if (panel.dataset.proposalSnapshot === snapshot) return;
       while (list.firstChild) list.removeChild(list.firstChild);
@@ -285,7 +285,15 @@
           calendarLink.textContent = 'Add to calendar';
           card.appendChild(calendarLink);
         }
-        if (item.status === 'pending' || item.status === 'accepted') {
+        if (item.status === 'pending' && item.has_card) { // answered on its card in the chat, as messages.php
+          var inChat = document.createElement('p');
+          inChat.className = 'meta';
+          var inChatLink = document.createElement('a');
+          inChatLink.href = '#proposal-' + item.id;
+          inChatLink.textContent = item.recipient_id === Number(panel.dataset.userId) ? 'Accept or decline it in the conversation' : 'See it in the conversation';
+          inChat.appendChild(inChatLink);
+          card.appendChild(inChat);
+        } else if (item.status === 'pending' || item.status === 'accepted') {
           var userId = Number(panel.dataset.userId);
           var ownCompletion = item.proposer_id === userId ? item.proposer_completed : item.recipient_completed;
           var actions = [];
@@ -907,6 +915,16 @@
         }
       });
     };
+    /* Meet-up suggestion cards (render_proposal_card() in meetup_lib.php), the same way: one that's
+       been accepted, declined or cancelled is swapped for its new state. */
+    var updateProposalCards = function (cards) {
+      document.querySelectorAll('.proposal-card[data-proposal-id]').forEach(function (card) {
+        var fresh = cards[card.getAttribute('data-proposal-id')];
+        if (fresh && fresh.status !== card.getAttribute('data-proposal-status')) {
+          card.replaceWith(offerCardFrom(fresh.html));
+        }
+      });
+    };
     // An event or place shared as a card (as render_meetup_card() in meetup_lib.php draws it).
     var renderMeetupCard = function (c) {
       var card = document.createElement('div');
@@ -1011,7 +1029,7 @@
           quote.appendChild(document.createTextNode(' ' + message.reply.text));
           row.appendChild(quote);
         }
-        if (message.body !== '' && !message.card_only && !message.offer_html) {
+        if (message.body !== '' && !message.card_only && !message.offer_html && !message.proposal_html) {
           var body = document.createElement('div');
           body.className = 'bubble-body';
           // Web addresses become links, as message_text_html() in PHP (other websites then go via the warning page).
@@ -1029,6 +1047,7 @@
           row.appendChild(body);
         }
         if (message.offer_html) row.appendChild(offerCardFrom(message.offer_html));
+        if (message.proposal_html) row.appendChild(offerCardFrom(message.proposal_html)); // a meet-up suggestion, answered here
         if (message.link_cards_html) row.appendChild(offerCardFrom(message.link_cards_html)); // listings linked in it
         if (message.meetup) row.appendChild(renderMeetupCard(message.meetup));
         var photos = renderMessagePhotos(message.photos, mine ? 'you' : messageThread.dataset.otherName);
@@ -1089,6 +1108,7 @@
         // Offers changed elsewhere (e.g. the other person answered): offer a refresh rather than
         // reloading straight away, so a half-typed message isn't lost.
         if (data.offer_cards) updateOfferCards(data.offer_cards);
+        if (data.proposal_cards) updateProposalCards(data.proposal_cards);
         var offerPanel = document.getElementById('offers');
         if (offerPanel && offerPanel.querySelector('.offer-list') && typeof data.offers_snapshot === 'string'
             && data.offers_snapshot !== offerPanel.getAttribute('data-offers-snapshot')) {

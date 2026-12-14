@@ -232,6 +232,7 @@ CREATE TABLE IF NOT EXISTS messages (
     bundle_id    INT UNSIGNED NULL,
     meetup_id    INT UNSIGNED NULL,                   -- an event or place shared as a card
     offer_id     INT UNSIGNED NULL,                   -- an offer shown as a card (listing_offers)
+    proposal_id  INT UNSIGNED NULL,                   -- a meet-up suggestion shown as a card (meetup_proposals)
     created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     read_at      DATETIME     NULL,
     seen_at      DATETIME     NULL,
