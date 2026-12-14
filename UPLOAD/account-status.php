@@ -67,7 +67,7 @@ render_header('Your account');
                     <?php endif; ?>
                     <p class="discord-actions">
                         <a class="button small" href="<?= e(discord_start_url()) ?>"><?= empty($user['discord_id']) ? 'Verify with Discord' : 'Check my Discord role again' ?></a>
-                        <?php if ($discord['invite'] !== ''): ?><a class="button small ghost" href="<?= e($discord['invite']) ?>" target="_blank" rel="noopener noreferrer">Join our Discord server</a><?php endif; ?>
+                        <?php if ($discord['invite'] !== ''): ?><a class="button small ghost" href="<?= e($discord['invite']) ?>" target="_blank" rel="noopener noreferrer" data-direct>Join our Discord server</a><?php endif; ?>
                     </p>
                     <p class="hint">Discord asks you to share your username and your roles in our server. We keep only your Discord username and ID, never your Discord login, and only admins see them.</p>
                     <p class="hint">Otherwise, an admin will check your account by hand. <?= mail_enabled() ? 'We\'ll email you when you\'re approved.' : 'Log in again any time to check.' ?></p>

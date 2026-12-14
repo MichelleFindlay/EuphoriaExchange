@@ -12,13 +12,13 @@ require __DIR__ . '/bootstrap.php';
  */
 $user = require_login();
 if (!is_post()) {
-    redirect('account#download');
+    redirect(account_url('privacy', 'download'));
 }
 verify_csrf();
 $password = is_string($_POST['current_password'] ?? null) ? $_POST['current_password'] : '';
 if (($problem = current_password_problem($user, $password)) !== '') {
     flash('error', $problem . ' Your data wasn\'t downloaded.');
-    redirect('account#download');
+    redirect(account_url('privacy', 'download'));
 }
 $uid = (int) $user['id'];
 
@@ -33,7 +33,7 @@ $account = [];
 foreach (['username', 'email', 'display_name', 'pronouns', 'area', 'profile_text', 'profile_area_visible', 'show_last_seen',
     'size_clothing', 'size_shoes', 'size_gear',
     'last_seen_at', 'approval', 'approval_note', 'join_note', 'email_verified_at', 'discreet_mode', 'is_admin',
-    'listings_paused_at', 'away_message', 'away_until', 'quick_replies_folded', 'read_receipts', 'hidden_badges', 'discord_dm', 'checklist', 'discord_id', 'discord_username', 'discord_role_ok',
+    'listings_paused_at', 'away_message', 'away_until', 'away_autoreply', 'quick_replies_folded', 'read_receipts', 'hidden_badges', 'discord_dm', 'checklist', 'discord_id', 'discord_username', 'discord_role_ok',
     'discord_checked_at', 'approved_by_discord', 'created_at'] as $k) {
     if (array_key_exists($k, $user)) {
         $account[$k] = $user[$k];
@@ -81,12 +81,13 @@ $messages = $rows(
     "SELECT m.created_at, m.read_at, IF(m.sender_id = ?, 'sent', 'received') AS direction,
             other.display_name AS other_member, l.title AS about_listing,
             CASE WHEN m.hidden_at IS NOT NULL THEN '(hidden by a moderator)'
-                 WHEN m.deleted_at IS NOT NULL AND m.sender_id <> ? THEN '(message deleted by the sender)' ELSE m.body END AS body, m.id AS message_ref
+                 WHEN m.deleted_at IS NOT NULL AND m.sender_id <> ? THEN '(message deleted by the sender)' ELSE m.body END AS body, m.id AS message_ref,
+            EXISTS (SELECT 1 FROM message_stars st WHERE st.message_id = m.id AND st.user_id = ?) AS starred_by_you
      FROM messages m
      JOIN users other ON other.id = IF(m.sender_id = ?, m.recipient_id, m.sender_id)
      LEFT JOIN listings l ON l.id = m.listing_id
      WHERE m.sender_id = ? OR m.recipient_id = ? ORDER BY m.created_at",
-    [$uid, $uid, $uid, $uid, $uid]
+    [$uid, $uid, $uid, $uid, $uid, $uid]
 );
 // Photos sent in messages: the member's own are included as files; ones the other member sent
 // are only counted, since they're that member's photos.
@@ -136,7 +137,7 @@ $meetups = $rows(
     [$uid, $uid, $uid, $uid, $uid, $uid, $uid]
 );
 $conversationStates = $rows(
-    "SELECT other.display_name AS other_member, l.title AS about_listing, IF(c.archived = 1, 'archived', 'kept in inbox') AS your_choice, c.updated_at
+    "SELECT other.display_name AS other_member, l.title AS about_listing, IF(c.archived = 1, 'archived', 'kept in inbox') AS your_choice, c.updated_at, c.snoozed_until, c.muted, c.note AS your_private_note
      FROM conversation_states c JOIN users other ON other.id = c.other_id JOIN listings l ON l.id = c.listing_id
      WHERE c.user_id = ? ORDER BY c.updated_at",
     [$uid]
@@ -174,6 +175,7 @@ $favourites = $rows('SELECT s.created_at AS favourited_at, l.title FROM saved_li
 $following = $rows('SELECT u.display_name, f.created_at FROM member_follows f JOIN users u ON u.id = f.followed_id WHERE f.follower_id = ?', [$uid]);
 $blocked = $rows('SELECT u.display_name, b.created_at FROM member_blocks b JOIN users u ON u.id = b.blocked_id WHERE b.blocker_id = ?', [$uid]);
 $reports = $rows('SELECT reason, details, status, created_at, reviewed_at FROM member_reports WHERE reporter_id = ? ORDER BY created_at', [$uid]);
+$myQuickReplies = $rows('SELECT body, created_at FROM member_quick_replies WHERE user_id = ? ORDER BY id', [$uid]);
 $notifications = $rows('SELECT type, title, body, created_at, read_at FROM notifications WHERE user_id = ? ORDER BY created_at', [$uid]);
 
 $site = site_name();
@@ -196,6 +198,7 @@ $export = [
     'members_you_blocked' => $blocked,
     'reports_you_made' => $reports,
     'notifications' => $notifications,
+    'your_quick_replies' => $myQuickReplies,
 ];
 $json = json_encode($export, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
 $base = 'my-data-' . gmdate('Y-m-d');

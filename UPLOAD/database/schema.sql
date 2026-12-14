@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS users (
     listings_paused_at DATETIME NULL,
     browse_seen_at DATETIME NULL,
     away_until    DATE NULL,
+    away_autoreply TINYINT(1) NOT NULL DEFAULT 0,      -- taking a break: answer new messages with the away message
     quick_replies_folded TINYINT(1) NOT NULL DEFAULT 0,
     read_receipts TINYINT(1) NOT NULL DEFAULT 0,
     hidden_badges VARCHAR(255) NOT NULL DEFAULT '',
@@ -137,6 +138,8 @@ CREATE TABLE IF NOT EXISTS listings (
     description    TEXT         NOT NULL,
     kind           ENUM('sell','swap','free','time') NOT NULL,
     price_pence    INT UNSIGNED NULL,
+    was_price_pence INT UNSIGNED NULL,               -- the price before a recent drop ("was £12, now £8")
+    price_dropped_at DATETIME   NULL,
     swap_for       VARCHAR(300) NOT NULL DEFAULT '',
     item_condition VARCHAR(20)  NULL,
     washed         TINYINT(1)   NOT NULL DEFAULT 0,
@@ -152,6 +155,8 @@ CREATE TABLE IF NOT EXISTS listings (
     charity_name  VARCHAR(120) NOT NULL DEFAULT '',
     status         ENUM('active','done','pending','rejected','stale','removed','draft') NOT NULL DEFAULT 'active',
     reserved       TINYINT(1)   NOT NULL DEFAULT 0,
+    reserved_for   INT UNSIGNED NULL,                 -- who it's held for (told if it lapses)
+    reserved_until DATETIME     NULL,                 -- when the reservation ends by itself (UTC)
     chat_posted    TINYINT(1)   NOT NULL DEFAULT 0,
     review_note    VARCHAR(500) NOT NULL DEFAULT '',
     created_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -224,6 +229,8 @@ CREATE TABLE IF NOT EXISTS messages (
     risk_flags   VARCHAR(120) NOT NULL DEFAULT '',
     listing_refs VARCHAR(255) NOT NULL DEFAULT '',
     bundle_id    INT UNSIGNED NULL,
+    meetup_id    INT UNSIGNED NULL,                   -- an event or place shared as a card
+    offer_id     INT UNSIGNED NULL,                   -- an offer shown as a card (listing_offers)
     created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     read_at      DATETIME     NULL,
     seen_at      DATETIME     NULL,
@@ -322,6 +329,7 @@ CREATE TABLE IF NOT EXISTS meetup_proposals (
     recipient_checkin VARCHAR(10) NULL,
     checkin_sent_at DATETIME NULL,
     reminder_sent_at DATETIME NULL,
+    eve_reminder_sent_at DATETIME NULL,               -- "Meet-up tomorrow" the evening before
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     KEY meetup_proposals_thread (listing_id, proposer_id, recipient_id, status),
@@ -395,6 +403,7 @@ CREATE TABLE IF NOT EXISTS listing_photos (
     listing_id INT UNSIGNED NOT NULL,
     file       VARCHAR(64)  NOT NULL,
     alt_text   VARCHAR(250) NOT NULL DEFAULT '',
+    source_hash CHAR(64)    NULL,                     -- SHA-256 of the uploaded file, to spot the same photo twice
     position   SMALLINT UNSIGNED NOT NULL DEFAULT 0,
     KEY listing_photos_listing (listing_id, position),
     KEY listing_photos_file (file),
@@ -523,6 +532,7 @@ CREATE TABLE IF NOT EXISTS listing_offers (
     parent_id    INT UNSIGNED NULL,
     created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     responded_at DATETIME     NULL,
+    reminded_at  DATETIME     NULL,                   -- "runs out soon" reminder sent
     KEY listing_offers_thread (listing_id, buyer_id, status),
     KEY listing_offers_pending (status, created_at),
     CONSTRAINT listing_offers_listing_fk FOREIGN KEY (listing_id) REFERENCES listings (id) ON DELETE CASCADE,
@@ -555,6 +565,9 @@ CREATE TABLE IF NOT EXISTS conversation_states (
     updated_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     pinned_at  DATETIME     NULL,
     muted      TINYINT(1)   NOT NULL DEFAULT 0,
+    snoozed_until DATETIME  NULL,                     -- "Snooze": hidden until then, then back as unread
+    snoozed_at    DATETIME  NULL,                     -- when it was snoozed (a newer message brings it back early)
+    note          VARCHAR(500) NOT NULL DEFAULT '',   -- a private note, only for this member
     PRIMARY KEY (user_id, listing_id, other_id),
     CONSTRAINT conversation_states_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
     CONSTRAINT conversation_states_listing_fk FOREIGN KEY (listing_id) REFERENCES listings (id) ON DELETE CASCADE,
@@ -582,6 +595,27 @@ CREATE TABLE IF NOT EXISTS message_reactions (
     PRIMARY KEY (message_id, user_id),
     CONSTRAINT message_reactions_message_fk FOREIGN KEY (message_id) REFERENCES messages (id) ON DELETE CASCADE,
     CONSTRAINT message_reactions_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- A member's own quick replies (shown with the ready-made ones under the message box).
+CREATE TABLE IF NOT EXISTS member_quick_replies (
+    id         INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    user_id    INT UNSIGNED NOT NULL,
+    body       VARCHAR(300) NOT NULL,
+    created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY member_quick_replies_user (user_id),
+    CONSTRAINT member_quick_replies_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Messages a member has starred to find again (an address, an agreed time). Private to them.
+CREATE TABLE IF NOT EXISTS message_stars (
+    user_id    INT UNSIGNED NOT NULL,
+    message_id INT UNSIGNED NOT NULL,
+    created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, message_id),
+    KEY message_stars_message (message_id),
+    CONSTRAINT message_stars_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT message_stars_message_fk FOREIGN KEY (message_id) REFERENCES messages (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Invite codes for invite-only sign-up (Settings): each works a number of times, until a date.

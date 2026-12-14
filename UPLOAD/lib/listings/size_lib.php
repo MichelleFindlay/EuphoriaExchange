@@ -4,7 +4,7 @@ declare(strict_types=1);
 /*
  * Standard worldwide sizes for clothing, footwear and gender-affirming gear, offered
  * as dropdowns instead of blank boxes. Sizes are stored as plain labels such as
- * "UK 14", "EU 42" or "US W 8.5", so matching ("Might fit me", saved searches) works on
+ * "UK 14", "EU 42" or "US W 8.5", so matching ("Fits me", saved searches) works on
  * whole sizes. "Other…" allows anything non-standard (e.g. "Adjustable"), and older
  * free-text sizes stay valid.
  */

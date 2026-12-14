@@ -31,11 +31,18 @@ if (!isset(BROWSE_SORTS[$sort])) {
     $sort = '';
 }
 $viewer = current_user();
-$mightFit = $viewer !== null && is_approved($viewer) && ($_GET['might_fit'] ?? '') === '1';
+// "Fits me" (might_fit): only what's in the sizes saved on the member's account. Turning it on
+// or off is remembered on this device (a cookie), so it stays on until it's turned off;
+// might_fit=1 / might_fit=0 in the address change it.
 [$sizeProfileSql, $sizeProfileParams] = size_profile_filter($viewer ?? []);
-if ($sizeProfileSql === '') {
-    $mightFit = false;
+$canFit = $viewer !== null && is_approved($viewer) && $sizeProfileSql !== '';
+$fitsAsked = $_GET['might_fit'] ?? null;
+$fitsRemembered = ($_COOKIE[FITS_ME_COOKIE] ?? '') === '1';
+if ($canFit && ($fitsAsked === '1' || $fitsAsked === '0') && ($fitsAsked === '1') !== $fitsRemembered) {
+    $fitsRemembered = $fitsAsked === '1';
+    remember_fits_me($fitsRemembered);
 }
+$mightFit = $canFit && ($fitsAsked === '1' || ($fitsAsked !== '0' && $fitsRemembered));
 $canViewMeetups = can_view_meetups();
 $meetupId = $canViewMeetups ? (int) ($_GET['meetup'] ?? 0) : 0;
 $meetup = $meetupId ? find_meetup($meetupId) : null;
@@ -172,11 +179,11 @@ if ($newSince !== null && !$onlyNew) {
 }
 
 /** Build a browse URL keeping current filters, overriding some. */
-$url = function (array $override) use ($cat, $sub, $kind, $condition, $size, $q, $area, $meetupId, $detailsFilters, $mightFit,
+$url = function (array $override) use ($cat, $sub, $kind, $condition, $size, $q, $area, $meetupId, $detailsFilters, $mightFit, $fitsRemembered,
                                     $brand, $colour, $material, $priceMinText, $priceMaxText, $sort, $onlyNew): string {
     $p = array_merge([
         'cat' => $cat, 'sub' => $sub, 'kind' => $kind, 'condition' => $condition, 'size' => $size, 'q' => $q,
-        'area' => $area, 'meetup' => $meetupId, 'details' => $detailsFilters, 'might_fit' => $mightFit ? '1' : '',
+        'area' => $area, 'meetup' => $meetupId, 'details' => $detailsFilters, 'might_fit' => $mightFit ? '1' : ($fitsRemembered ? '0' : ''),
         'brand' => $brand, 'colour' => $colour, 'material' => $material,
         'price_min' => $priceMinText, 'price_max' => $priceMaxText, 'sort' => $sort, 'new' => $onlyNew ? '1' : '',
     ], $override);
@@ -233,7 +240,7 @@ if ($q !== '') { $chips[] = ['“' . $q . '”', ['q' => '']]; }
 if ($cat !== '') { $chips[] = [category_name($cat), ['cat' => '', 'sub' => '']]; }
 if ($sub !== '') { $chips[] = [subcategory_name($cat, $sub), ['sub' => '']]; }
 if ($size !== '') { $chips[] = ['Size ' . $size, ['size' => '']]; }
-if ($mightFit) { $chips[] = ['Might fit me', ['might_fit' => '']]; }
+if ($mightFit) { $chips[] = ['Fits me', ['might_fit' => '0']]; }
 if ($brand !== '') { $chips[] = [$brand, ['brand' => '']]; }
 if ($condition !== '') { $chips[] = [CONDITIONS_SHORT[$condition] ?? CONDITIONS[$condition], ['condition' => '']]; }
 if ($colour !== '') { $chips[] = [$colour, ['colour' => '']]; }
@@ -245,7 +252,7 @@ if ($meetup) { $chips[] = [meetup_label($meetup), ['meetup' => 0]]; }
 foreach ($detailsFilters as $key => $value) {
     $chips[] = [($detailFilterFields[$key]['label'] ?? $key) . ': ' . $value, ['details' => array_diff_key($detailsFilters, [$key => true])]];
 }
-$canSaveSearch = $viewer && is_approved($viewer) && $chips; // "Might fit me" saves as "In my sizes"
+$canSaveSearch = $viewer && is_approved($viewer) && $chips; // "Fits me" saves as "In my sizes"
 
 /** One filter pill: a button that opens a small panel. */
 $pill = function (string $id, string $label, bool $active, string $panel, bool $apply = false): string {
@@ -307,40 +314,75 @@ $facetList = function (string $param, string $current, string $anyLabel, string 
 
     <div class="browse-head">
         <h1><?= e($heading) ?> <span class="count"><?= $total ?> <?= $total === 1 ? 'listing' : 'listings' ?></span></h1>
-        <?php if ($canSaveSearch): ?>
-            <form method="post" action="saved-action" class="save-search-form">
-                <?= csrf_field() ?>
-                <input type="hidden" name="action" value="save_search">
-                <?php foreach (['cat' => $cat, 'sub' => $sub, 'q' => $q, 'area' => $area, 'kind' => $kind, 'condition' => $condition,
-                    'size' => $size, 'meetup' => $meetupId, 'brand' => $brand, 'colour' => $colour, 'material' => $material,
-                    'price_min' => $priceMinText, 'price_max' => $priceMaxText, 'might_fit' => $mightFit ? '1' : ''] as $name => $value): ?>
-                    <input type="hidden" name="<?= e($name) ?>" value="<?= e((string) $value) ?>">
-                <?php endforeach; ?>
-                <?php foreach ($detailsFilters as $key => $value): ?>
-                    <input type="hidden" name="details[<?= e($key) ?>]" value="<?= e($value) ?>">
-                <?php endforeach; ?>
-                <label class="check save-search-alert"><input type="checkbox" name="alert_now" value="1" checked> Tell me as soon as something new matches</label>
-                <button type="submit" class="button ghost save-search-button" title="Get alerts for new matches (manage them under Favourites)">
-                    <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18"><path d="M6 3h12v18l-6-4-6 4z"/></svg> Save search
-                </button>
-            </form>
-        <?php endif; ?>
+        <div class="browse-head-tools">
+            <?php if ($canSaveSearch): ?>
+                <form method="post" action="saved-action" class="save-search-form">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="action" value="save_search">
+                    <?php foreach (['cat' => $cat, 'sub' => $sub, 'q' => $q, 'area' => $area, 'kind' => $kind, 'condition' => $condition,
+                        'size' => $size, 'meetup' => $meetupId, 'brand' => $brand, 'colour' => $colour, 'material' => $material,
+                        'price_min' => $priceMinText, 'price_max' => $priceMaxText, 'might_fit' => $mightFit ? '1' : ''] as $name => $value): ?>
+                        <input type="hidden" name="<?= e($name) ?>" value="<?= e((string) $value) ?>">
+                    <?php endforeach; ?>
+                    <?php foreach ($detailsFilters as $key => $value): ?>
+                        <input type="hidden" name="details[<?= e($key) ?>]" value="<?= e($value) ?>">
+                    <?php endforeach; ?>
+                    <input type="hidden" name="alert_now" value="1"><?php // instant alerts start on; Favourites turns them off ?>
+                    <button type="submit" class="button small ghost save-search-button" title="Save this search (manage it under Favourites)">
+                        <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><path d="M6 3h12v18l-6-4-6 4z"/></svg>Save search
+                    </button>
+                </form>
+            <?php endif; ?>
+            <?php // Search: beside Save search, opening the search box (it's sent with the filters below). ?>
+            <details class="browse-search-toggle<?= $q !== '' ? ' has-query' : '' ?>">
+                <summary class="button small ghost" title="Search listings"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><span class="browse-search-label"><?= $q !== '' ? '“' . e(mb_strimwidth($q, 0, 24, '…')) . '”' : 'Search' ?></span></summary>
+                <div class="browse-search-panel">
+                    <div class="browse-search<?= $q !== '' ? ' has-query' : '' ?>" role="search">
+                        <label class="sr-only" for="q">Search listings</label>
+                        <svg class="browse-search-icon" aria-hidden="true" viewBox="0 0 24 24" width="20" height="20"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+                        <input id="q" class="browse-search-input" name="q" type="search" form="browse-filters" placeholder="Search, e.g. black boots" value="<?= e($q) ?>" autocomplete="off" enterkeyhint="search">
+                        <?php if ($q !== ''): ?>
+                            <a class="browse-search-clear" href="<?= e($url(['q' => '', 'page' => 1])) ?>" aria-label="Clear search">
+                                <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><path d="M6 6l12 12M18 6L6 18"/></svg>
+                            </a>
+                        <?php endif; ?>
+                        <button type="submit" class="button browse-search-go" form="browse-filters">Search</button>
+                    </div>
+                </div>
+            </details>
+        </div>
     </div>
 
-    <nav class="category-nav" aria-label="Categories">
-        <ul class="category-menus">
-            <li><a class="cat-menu-all" href="<?= e($url(['cat' => '', 'sub' => '', 'page' => 1])) ?>" <?= $cat === '' ? 'aria-current="page"' : '' ?>>All <span class="count"><?= array_sum($counts) ?></span></a></li>
-            <?php foreach ($cats as $slug => $c): ?>
+    <?php // Categories: a tab per section; each opens its categories (left) and the chosen one's subcategories (right). ?>
+    <nav class="category-nav mega-nav" aria-label="Categories">
+        <ul class="mega-tabs">
+            <li><a class="mega-all" href="<?= e($url(['cat' => '', 'sub' => '', 'page' => 1])) ?>" <?= $cat === '' ? 'aria-current="page"' : '' ?>>All <span class="count"><?= array_sum($counts) ?></span></a></li>
+            <?php foreach (category_sections($cats) as $sectionSlug => $section):
+                $sectionCurrent = $cat !== '' && isset($section['cats'][$cat]);
+                $activeCat = $sectionCurrent ? $cat : (string) array_key_first($section['cats']); ?>
                 <li>
-                    <details class="cat-menu<?= $cat === $slug ? ' is-current' : '' ?>">
-                        <summary><?= e($c['name']) ?> <span class="count"><?= (int) ($counts[$slug] ?? 0) ?></span>
-                            <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><path d="M6 9l6 6 6-6"/></svg></summary>
-                        <ul class="cat-menu-panel">
-                            <li><a href="<?= e($url(['cat' => $slug, 'sub' => '', 'page' => 1])) ?>" <?= $cat === $slug && $sub === '' ? 'aria-current="page"' : '' ?>><strong>All <?= e($c['name']) ?></strong></a></li>
-                            <?php foreach ($c['subs'] as $sslug => $sc): ?>
-                                <li><a href="<?= e($url(['cat' => $slug, 'sub' => $sslug, 'page' => 1])) ?>" <?= $cat === $slug && $sub === $sslug ? 'aria-current="page"' : '' ?>><?= e($sc['name']) ?></a></li>
+                    <details class="mega-tab<?= $sectionCurrent ? ' is-current' : '' ?>">
+                        <summary><?= e($section['name']) ?></summary>
+                        <div class="mega-panel">
+                            <ul class="mega-cats">
+                                <?php foreach ($section['cats'] as $slug => $c): ?>
+                                    <li><a class="mega-cat<?= $slug === $activeCat ? ' is-active' : '' ?>" href="<?= e($url(['cat' => $slug, 'sub' => '', 'page' => 1])) ?>" data-mega-cat="<?= e($slug) ?>"
+                                           <?= $cat === $slug && $sub === '' ? 'aria-current="page"' : '' ?>>
+                                        <?= category_icon_svg(CATEGORY_ICONS[$slug] ?? CATEGORY_ICON_DEFAULT) ?>
+                                        <span class="mega-cat-name"><?= e($c['name']) ?></span>
+                                        <span class="count"><?= (int) ($counts[$slug] ?? 0) ?></span>
+                                        <svg class="mega-chevron" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18"><path d="m9 6 6 6-6 6"/></svg></a></li>
+                                <?php endforeach; ?>
+                            </ul>
+                            <?php foreach ($section['cats'] as $slug => $c): ?>
+                                <ul class="mega-subs" data-mega-subs="<?= e($slug) ?>" aria-label="<?= e($c['name']) ?>"<?= $slug === $activeCat ? '' : ' hidden' ?>>
+                                    <li><a href="<?= e($url(['cat' => $slug, 'sub' => '', 'page' => 1])) ?>" <?= $cat === $slug && $sub === '' ? 'aria-current="page"' : '' ?>>All<span class="sr-only"> <?= e($c['name']) ?></span></a></li>
+                                    <?php foreach ($c['subs'] as $sslug => $sc): ?>
+                                        <li><a href="<?= e($url(['cat' => $slug, 'sub' => $sslug, 'page' => 1])) ?>" <?= $cat === $slug && $sub === $sslug ? 'aria-current="page"' : '' ?>><?= e($sc['name']) ?></a></li>
+                                    <?php endforeach; ?>
+                                </ul>
                             <?php endforeach; ?>
-                        </ul>
+                        </div>
                     </details>
                 </li>
             <?php endforeach; ?>
@@ -350,32 +392,25 @@ $facetList = function (string $param, string $current, string $anyLabel, string 
     <form method="get" action="./" class="filter-bar" id="browse-filters" tabindex="-1">
         <?php if ($cat !== ''): ?><input type="hidden" name="cat" value="<?= e($cat) ?>"><?php endif; ?>
         <?php if ($sub !== ''): ?><input type="hidden" name="sub" value="<?= e($sub) ?>"><?php endif; ?>
-        <div class="browse-search<?= $q !== '' ? ' has-query' : '' ?>" role="search">
-            <label class="sr-only" for="q">Search listings</label>
-            <svg class="browse-search-icon" aria-hidden="true" viewBox="0 0 24 24" width="20" height="20"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
-            <input id="q" class="browse-search-input" name="q" type="search" placeholder="Search, e.g. black boots" value="<?= e($q) ?>" autocomplete="off" enterkeyhint="search">
-            <?php if ($q !== ''): ?>
-                <a class="browse-search-clear" href="<?= e($url(['q' => '', 'page' => 1])) ?>" aria-label="Clear search">
-                    <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><path d="M6 6l12 12M18 6L6 18"/></svg>
-                </a>
-            <?php endif; ?>
-            <button type="submit" class="button browse-search-go">Search</button>
-        </div>
 
         <div class="filter-pills">
+            <?php // Fits me: one tap for only your sizes; stays on (on this device) until it's turned off. ?>
+            <?php if ($canFit): ?>
+                <?php if ($mightFit || $fitsRemembered): ?><input type="hidden" name="might_fit" value="<?= $mightFit ? '1' : '0' ?>"><?php endif; ?>
+                <a class="fits-toggle<?= $mightFit ? ' is-on' : '' ?>" href="<?= e($url(['might_fit' => $mightFit ? '0' : '1', 'page' => 1])) ?>"
+                   title="<?= $mightFit ? 'Showing only your sizes. Tap to show every size' : 'Show only things in the sizes saved on your account' ?>">
+                    <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><path d="M8 3 3 6l2 5 3-1v11h8V10l3 1 2-5-5-3a4 4 0 0 1-8 0z"/></svg>Fits me<span class="sr-only"><?= $mightFit ? ': on' : ': off' ?></span><?php if ($mightFit): ?><svg class="fits-check" aria-hidden="true" viewBox="0 0 24 24" width="14" height="14"><path d="m5 12 5 5 9-10"/></svg><?php endif; ?></a>
+            <?php elseif ($viewer && is_approved($viewer)): ?>
+                <a class="fits-toggle" href="account?section=sizes" title="Save your sizes to see only things that fit">Fits me: add your sizes</a>
+            <?php endif; ?>
             <?php
-            // Size: standard sizes (applies on choosing), plus "Might fit me".
+            // Size: standard sizes (applies on choosing), plus "Fits me".
             $sizePanel = $facetList('size', $size, 'Any size', '')
                 . '<label class="' . ($facets['size'] ? '' : 'sr-only') . '" for="size">' . ($facets['size'] ? 'All sizes' : 'Size') . '</label><select id="size" name="size" data-autosubmit><option value="">Any size</option>'
                 . size_options($size, CATEGORY_SIZE_TYPES[$cat] ?? [])
                 . ($size !== '' && !is_standard_size($size) ? '<option value="' . e($size) . '" selected>' . e($size) . '</option>' : '')
                 . '</select>';
-            if ($viewer && is_approved($viewer) && $sizeProfileSql !== '') {
-                $sizePanel .= '<label class="filter-option"><input type="checkbox" name="might_fit" value="1" data-autosubmit' . ($mightFit ? ' checked' : '') . '> Might fit me (my sizes)</label>';
-            } elseif ($viewer && is_approved($viewer)) {
-                $sizePanel .= '<p class="hint"><a href="account?section=sizes">Add your sizes</a> to use “Might fit me”.</p>';
-            }
-            echo $pill('size', 'Size', $size !== '' || $mightFit, $sizePanel);
+            echo $pill('size', 'Size', $size !== '', $sizePanel);
 
             /** The text box under a list: types to narrow the list, or Apply to search for anything. */
             $facetInput = fn (string $name, string $value, string $label, string $typeLabel, string $placeholder, string $extra = ''): string =>

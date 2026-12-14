@@ -6,7 +6,7 @@ declare(strict_types=1);
  * itself on hover, focus or tap. They're worked out from what has actually happened on the site,
  * so they can't be faked, and in the spirit of "good swaps": positive only, nothing to lose
  * publicly, no rankings, and nothing about who someone is. Members can hide any or all of them
- * (Account → Profile).
+ * (Account → Privacy & Data).
  */
 
 /** Every badge, in the order shown: key => [icon, tile colour]. Names and wording come from badge_rules(). */

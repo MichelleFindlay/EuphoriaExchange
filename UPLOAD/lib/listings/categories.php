@@ -101,6 +101,65 @@ function categories(): array
     ];
 }
 
+/**
+ * Browse menu sections: the tabs along the top, each with its categories down the left and
+ * the chosen category's subcategories on the right. A category left out here (or added later)
+ * appears under "More", so nothing goes missing from the menu.
+ */
+const CATEGORY_SECTIONS = [
+    'wear'   => ['name' => 'Clothing & shoes', 'cats' => ['clothing', 'shoes', 'accessories']],
+    'gear'   => ['name' => 'Gear & beauty', 'cats' => ['gear', 'beauty']],
+    'home'   => ['name' => 'Home & hobbies', 'cats' => ['home', 'tech', 'books']],
+    'skills' => ['name' => 'Skills & services', 'cats' => ['skills']],
+];
+
+/** Icons for the Browse menu (24x24 outline paths). */
+const CATEGORY_ICONS = [
+    'clothing'    => 'M8 3 3 6l2 5 3-1v11h8V10l3 1 2-5-5-3a4 4 0 0 1-8 0z',
+    'shoes'       => 'M3 17v-7l5 1 3-4 3 3c2 2 5 3 7 4v3zM3 20h18',
+    'gear'        => 'M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10z',
+    'beauty'      => 'M9 21v-9h6v9zM10 12V7l4-3v8',
+    'accessories' => 'M5 8h14l-1 12H6zM9 8V6a3 3 0 0 1 6 0v2',
+    'books'       => 'M4 4h6a2 2 0 0 1 2 2v14a2 2 0 0 0-2-2H4zM20 4h-6a2 2 0 0 0-2 2v14a2 2 0 0 1 2-2h6z',
+    'home'        => 'M3 11l9-7 9 7M5 10v10h14V10M10 20v-5h4v5',
+    'skills'      => 'm12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z',
+    'tech'        => 'M4 5h16v10H4zM2 19h20',
+];
+const CATEGORY_ICON_DEFAULT = 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z';
+
+/**
+ * The Browse menu's sections for these (enabled) categories: [slug => [name, cats => [slug => category]]].
+ * Empty sections are dropped; categories in no section go under "More".
+ */
+function category_sections(array $cats): array
+{
+    $sections = [];
+    $placed = [];
+    foreach (CATEGORY_SECTIONS as $slug => $section) {
+        $in = [];
+        foreach ($section['cats'] as $catSlug) {
+            if (isset($cats[$catSlug]) && !isset($placed[$catSlug])) {
+                $in[$catSlug] = $cats[$catSlug];
+                $placed[$catSlug] = true;
+            }
+        }
+        if ($in) {
+            $sections[$slug] = ['name' => $section['name'], 'cats' => $in];
+        }
+    }
+    $rest = array_diff_key($cats, $placed);
+    if ($rest) {
+        $sections['more'] = ['name' => 'More', 'cats' => $rest];
+    }
+    return $sections;
+}
+
+/** A Browse menu icon (decorative). */
+function category_icon_svg(string $path): string
+{
+    return '<svg class="mega-icon" aria-hidden="true" viewBox="0 0 24 24" width="22" height="22"><path d="' . e($path) . '"/></svg>';
+}
+
 /** Optional details shown for the selected category and subcategory. */
 function listing_detail_field_catalog(): array
 {

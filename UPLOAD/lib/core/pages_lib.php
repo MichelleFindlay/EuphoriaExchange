@@ -173,7 +173,7 @@ Our lawful basis under UK GDPR is our legitimate interest in running a safe comm
 - Signed-in members can see your profile, profile photo, display name, pronouns, profile text, follower and following lists, and listings.
 - Your manually entered general area appears on your profile only if you switch on that option. We don't collect GPS coordinates; listing meeting areas are shown with their listings.
 - Signed-in members can see your last-seen time only while you have that option enabled.
-- Your saved sizes are private to you and are used only when you choose the “Might fit me” filter.
+- Your saved sizes are private to you. They're used for the “Fits me” filter, for size alerts, and to tag listings “Your size” on your own screen; nobody else sees them.
 - Only site admins can see who RSVPed to an event or how many people are going; attendee lists aren't shown on public event pages.
 - Seller-confirmed donation amounts are self-reported and contribute to the public impact totals shown by charity.
 - Your email address is never shown to other members.
@@ -197,13 +197,13 @@ We don't use tracking or advertising cookies.
 
 ## How long we keep it
 
-We keep your account and listings until you delete them. You can delete your account at any time from your Account page, which also deletes its listings, photos and messages. Login security records are deleted automatically after a short time.
+We keep your account and listings until you delete them. You can delete your account at any time from Account → Privacy & Data, which also deletes its listings, photos and messages. Login security records are deleted automatically after a short time.
 
 Reports are kept for community-safety review; deleting an account removes its identity from the report record where possible. Moderation history is retained for accountability but target references are no longer linked to deleted accounts or listings. Favourites, saved searches, blocks, follows, profile photos, push subscriptions and meet-up proposals are deleted with your account. You can also remove a push subscription for an individual device from your Account page.
 
 ## Your rights
 
-You can download a copy of your data, correct it or delete your account at any time from your Account page. You can also ask us to see, correct or delete the information we hold about you, or object to how we use it, by emailing {contact_email}. If you're unhappy with how we've handled your data, you can complain to the Information Commissioner's Office: https://ico.org.uk
+You can download a copy of your data or delete your account at any time from Account → Privacy & Data, and correct it on your Account pages. You can also ask us to see, correct or delete the information we hold about you, or object to how we use it, by emailing {contact_email}. If you're unhappy with how we've handled your data, you can complain to the Information Commissioner's Office: https://ico.org.uk
 
 ## Changes
 
@@ -254,7 +254,7 @@ We provide the site as it is and do our best to keep it running and safe, but we
 
 ## Leaving
 
-You can stop using the site at any time, and delete your account from your Account page. If you need help, contact us at {contact_email}.
+You can stop using the site at any time, and delete your account from Account → Privacy & Data. If you need help, contact us at {contact_email}.
 
 ## Changes to these terms
 
@@ -326,7 +326,12 @@ Choose *+ New Listing*. Pick a category, give it a clear title and description, 
 - Some things must be new or unopened (underwear, makeup, skincare). Binders and gaffs must be washed first.
 - Tick the events or places you'll bring it to, so people can meet you there.
 - Clearing out? On My Listings, *Make a bundle* groups 2 to 20 of your listings into one deal ("All 5 for £20"). Each item stays listed on its own too.
-- *List another like this* starts a new listing with the same details, without the title or photos.
+- Sold something and have another? *List a similar item* (on the sold listing, or in My Listings) starts a new listing with the same category, size, details and wording, ready for new photos. *List another like this* (*Copy* in My Listings) does the same for any of your listings.
+- Once it has a title, a new listing saves itself as a draft about once a minute while you write, so you can carry on from another device. Photos are added when you save. *View drafts* beside the heading lists your drafts.
+- If you pick the same photo twice, or one that's already on the listing, we'll point it out, and only one copy is kept.
+- If you lower the price, the listing shows “was” and the old price for 30 days.
+- At a swap event? On your profile, *QR code* shows a code that people can scan with their phone camera to open your profile and follow you. *Share my profile* copies the link.
+- Holding something for someone? In your conversation with them, *Reserve* lets you choose how long: until tomorrow, for 3 days, until Saturday, for a week, or with no end date. It ends at 9pm on that day. Then the item is available to everyone again and you'll both get a notification, so nothing's held forever for someone who doesn't turn up.
 
 ### Where to meet
 
@@ -353,9 +358,9 @@ When listing a lift you'll be asked to confirm you understand this, and there's 
 
 ## Browsing and searching
 
-Browse by category, search by keyword, and use the filters for type, condition, price, area and more.
+Browse by category (the menu along the top: pick a section, then a category and what kind of thing), search by keyword, and use the filters for type, condition, price, area and more.
 
-- *Might fit me* shows listings in the sizes you've saved on Account → Sizes.
+- *Fits me* (at the start of the filters, and under the header search) shows only listings in the sizes you've saved on Account → Sizes. It stays on, on that device, until you tap it again. Listings in your sizes have a small *Your size* tag wherever you see them.
 - The heart saves a listing to your favourites.
 
 ### Saved searches and alerts
@@ -374,18 +379,32 @@ If the site has wanted posts switched on, you can post what you're looking for, 
 
 Message a lister from their listing. Conversations are private between the two of you.
 
-- Quick replies fill in the message box so you can check them before sending.
+- Quick replies fill in the message box so you can check them before sending. *+ Add your own* saves up to 6 of your own, such as “Still available, I can meet at the swap shop on Saturday”. They come first and only you see them.
+- *Make an offer* at the top of a conversation (on items for sale) sends your price. It shows in the chat as a card that the seller can accept, decline or answer with another price. Offers last 48 hours, and the card shows how long is left. You'll get a reminder 12 hours before one runs out.
+- *Snooze* hides a conversation until later today, tomorrow morning, Saturday or Monday, then brings it back as unread (or sooner if a new message arrives). Snoozed ones are under Messages → *Snoozed*.
+- The *Buying*, *Selling* and *Unread* buttons above your conversations show just those: chats about other people's items, about yours, or with something new. They stay when you open a conversation, and *Search* at the end of the row finds any message.
+- Around the time of an agreed meet-up, *On my way*, *Running 10 minutes late* and *I'm here, by the door* appear above the message box. One tap sends them, so you don't have to type while you're out.
 - *Add photos* sends up to 3 photos with a message, such as a label or a mark. Only the other person can see them.
 - Archive a conversation to tidy your inbox. A new message brings it back.
-- *Pin* keeps a conversation at the top of your inbox, *Mark unread* leaves it to come back to, and *Mute* stops notifications for it (messages still arrive and show as unread).
-- *Reply* under the other person's message quotes it in yours, and *React* adds a 👍, ❤️ or ✅ to it.
+- The pin beside a conversation in your list keeps it at the top of your inbox, and the envelope next to it marks it read or unread without opening it. *Mark unread* leaves it to come back to, and *Mute* stops notifications for it: messages still arrive and show in the list, but don't add to the unread number at the top of the page.
+- *Mark all read* (when anything is unread) clears everything at once. *Select* lets you tick several conversations, then mark them read or archive them together.
+- A reply you've started but not sent shows as “Draft: …” in your list (on this device), so you can find it again.
+- After you press send, you have 5 seconds to *Undo* before the message goes.
+- To send a photo, you can also paste it into the message box or drag it onto it.
+- A link to another listing on the site shows as a card with its photo, title and price.
+- *More → Add a private note* keeps a note on the conversation, such as “said they'd bring a bag”. Only you can see it.
+- *Reply* under the other person's message quotes it in yours, and *React* adds an emoji to it.
+- The star beside any message keeps it handy, such as an address or an agreed time. *Starred* at the top of the conversation shows just those. Only you can see your stars.
+- The pin beside the message box shares one of the site's events or places as a card, with when it's on, where it is and a map link.
 - You can delete a message you sent for a few minutes afterwards. The other person then sees “Message deleted”. **Deleting doesn't remove it from our records:** if the conversation is reported, moderators can still see what was sent, so deleting can't be used to hide harassment.
-- “Seen” under your latest message only shows if both of you have switched it on (Account → Profile). It's off unless you choose it.
+- “Seen” under your latest message only shows if both of you have switched it on (Account → Privacy & Data). It's off unless you choose it.
 - A gentle warning appears under messages that look like common scams (deposits, gift cards, moving to another app).
 
 ### Meet-up plans
 
-Use *Set meet-up plans* in a conversation to propose a date, time and public place, or one of the site's events. Both of you confirm when the exchange is done.
+Use the sparkly *Meet up* button at the top of a conversation (next to *Reserve* for sellers) to propose a date, time and public place, or one of the site's events. Both of you confirm when the exchange is done.
+
+Once a plan is agreed, *Add to calendar* saves it to your phone or computer's calendar. We remind you both the evening before (if it was arranged before then) and again a couple of hours before.
 
 ![A conversation with an accepted meet-up plan at the Winter Clothes Swap, with buttons to confirm the exchange is complete or cancel the plan](images/help/help-meetup-plans.svg)
 
@@ -403,7 +422,7 @@ Your display name, pronouns, general area, a short bio and a profile photo. Your
 
 ### Sizes
 
-Press every size that fits you. Press again to take one off. Your sizes are private: they're only used for *Might fit me* and size alerts.
+Press every size that fits you. Press again to take one off. Your sizes are private: they're only used for *Fits me* and size alerts.
 
 ![Size buttons grouped by sizing system, with M and UK 14 pressed](images/help/help-size-buttons.svg)
 
@@ -434,7 +453,7 @@ If you're busy typing and the site would sign you out, it keeps you signed in; i
 
 ## Taking a break
 
-On your Profile page or My Listings, *Pause all my listings* hides them from everyone and stops new conversations. Conversations you've already started carry on. You can add an away message ("Back on the 20th") for people you're already talking to.
+On *Away Mode* (in the menu under your profile picture) or My Listings, *Pause all my listings* hides them from everyone and stops new conversations. Conversations you've already started carry on. You can add an away message ("Back on the 20th") for people you're already talking to, and tick *Also reply automatically* so anyone who messages you gets it back as an "Automatic reply" (once per conversation).
 
 ## Staying safe
 
@@ -442,6 +461,7 @@ On your Profile page or My Listings, *Pause all my listings* hides them from eve
 - Never pay a deposit, use gift cards, or move the conversation to another app.
 - Brand-new accounts can't share contact details, links or photos for their first few days.
 - Use *Report* on any listing, message or member that worries you, and *Block* to stop someone contacting you.
+- Links to other websites open a warning page first (apart from a few the site team trusts), so you always know when you're leaving. Nobody should need you to go elsewhere to buy, swap, pay or chat.
 - The red *Exit site* button (or pressing Esc twice) leaves the site straight away.
 
 ## Discord verification
@@ -450,7 +470,7 @@ If the site uses Discord verification, you can *Verify with Discord* while you'r
 
 ## Your data
 
-*Download my data* (on your Profile page) gives you a copy of everything we hold about you. *Delete your account* removes your account, listings, photos and messages for good. See the privacy policy for more.
+*Download my data* (Account → *Privacy & Data*) gives you a copy of everything we hold about you. *Delete your account* removes your account, listings, photos and messages for good. See the privacy policy for more.
 
 ## Still stuck?
 
@@ -488,7 +508,7 @@ Choose a type of thing, like clothes or shoes.
 
 You can tell us your sizes.
 
-Then *Might fit me* shows things in your size.
+Then *Fits me* shows things in your size.
 
 ![Size buttons with M and UK 14 pressed](images/help/help-size-buttons.svg)
 

@@ -4,15 +4,18 @@ require __DIR__ . '/bootstrap.php';
 
 /*
  * A member's own account, as separate pages (account?section=…, see ACCOUNT_SECTIONS):
- * profile (with taking a break, downloading your data and deleting the account), sizes,
+ * profile, sizes, Away Mode (taking a break),
  * muted words and blocked members, notifications, password, and security (two-factor
- * sign-in, signed-in devices and Discord). The email address is on the profile page.
+ * sign-in, signed-in devices and Discord), and Privacy & Data (what other members see, downloading
+ * your data and deleting the account). The email address is on the profile page.
  */
 
 /** Which page each form belongs to, so errors re-show there and saving returns there. */
 const ACCOUNT_ACTION_SECTIONS = [
-    'profile' => 'profile', 'email' => 'profile', 'pause' => 'profile', 'unpause' => 'profile', 'away_message' => 'profile', 'delete' => 'profile',
+    'profile' => 'profile', 'email' => 'profile',
+    'privacy' => 'privacy', 'delete' => 'privacy',
     'sizes' => 'sizes',
+    'pause' => 'away', 'unpause' => 'away', 'away_message' => 'away',
     'muted' => 'muted',
     'push_preferences' => 'notifications', 'email_preferences' => 'notifications', 'discreet' => 'notifications',
     'discord_dm' => 'notifications', 'discord_dm_test' => 'notifications',
@@ -74,21 +77,7 @@ if (is_post()) {
                 'pronouns'     => input($_POST, 'pronouns', 30),
                 'area'         => input($_POST, 'area', 100),
                 'profile_text' => input($_POST, 'profile_text', 500),
-                'profile_area_visible' => !empty($_POST['profile_area_visible']) ? 1 : 0,
-                'show_last_seen' => !empty($_POST['show_last_seen']) ? 1 : 0,
-                'read_receipts' => !empty($_POST['read_receipts']) ? 1 : 0,
-            ] + $profile;
-            // Badges: the ones on the form that aren't ticked are hidden; ones not on the form keep
-            // their setting (they weren't earned then). "Hide all" hides every badge, now and later.
-            $onForm = array_intersect(explode(',', input($_POST, 'badge_keys', 255)), array_keys(PROFILE_BADGES));
-            $shown = is_array($_POST['show_badges'] ?? null) ? array_intersect($_POST['show_badges'], $onForm) : [];
-            $keepHidden = array_diff(hidden_badges($user), $onForm, ['all']);
-            $hiddenBadges = !empty($_POST['hide_all_badges'])
-                ? 'all'
-                : implode(',', array_values(array_unique([...$keepHidden, ...array_diff($onForm, $shown)])));
-            if (!feature_on('badges')) {
-                $hiddenBadges = (string) ($user['hidden_badges'] ?? ''); // not on the form: keep what they chose
-            } // sizes are saved on their own page
+            ] + $profile; // what's shown (area, last seen, "Seen", badges) is saved on Privacy & Data, sizes on their own page
             $removeProfilePhoto = !empty($_POST['remove_profile_photo']);
             if ($profile['display_name'] === '') {
                 $errors['profile']['display_name'] = 'Tell people what to call you.';
@@ -106,13 +95,9 @@ if (is_post()) {
                 $profilePhoto = $newProfilePhoto ?? ($removeProfilePhoto ? null : $oldProfilePhoto);
                 try {
                     db()->prepare(
-                        'UPDATE users SET display_name = ?, pronouns = ?, area = ?, profile_text = ?, profile_photo = ?,
-                            profile_area_visible = ?, show_last_seen = ?, read_receipts = ?, hidden_badges = ?,
-                            last_seen_at = CASE WHEN ? = 1 THEN UTC_TIMESTAMP() ELSE NULL END WHERE id = ?'
+                        'UPDATE users SET display_name = ?, pronouns = ?, area = ?, profile_text = ?, profile_photo = ? WHERE id = ?'
                     )->execute([
-                        $profile['display_name'], $profile['pronouns'], $profile['area'], $profile['profile_text'],
-                        $profilePhoto, $profile['profile_area_visible'], $profile['show_last_seen'], $profile['read_receipts'], mb_substr($hiddenBadges, 0, 255),
-                        $profile['show_last_seen'], $uid,
+                        $profile['display_name'], $profile['pronouns'], $profile['area'], $profile['profile_text'], $profilePhoto, $uid,
                     ]);
                 } catch (PDOException $ex) {
                     if ($newProfilePhoto !== null) {
@@ -131,6 +116,34 @@ if (is_post()) {
             }
             break;
 
+        case 'privacy':
+            // What other members see: your area, last seen (and typing), "Seen", and badges.
+            $profile = [
+                'profile_area_visible' => !empty($_POST['profile_area_visible']) ? 1 : 0,
+                'show_last_seen' => !empty($_POST['show_last_seen']) ? 1 : 0,
+                'read_receipts' => feature_on('read_receipts') ? (!empty($_POST['read_receipts']) ? 1 : 0) : (int) ($user['read_receipts'] ?? 0),
+            ] + $profile;
+            // Badges: the ones on the form that aren't ticked are hidden; ones not on the form keep
+            // their setting (they weren't earned then). "Hide all" hides every badge, now and later.
+            $onForm = array_intersect(explode(',', input($_POST, 'badge_keys', 255)), array_keys(PROFILE_BADGES));
+            $shown = is_array($_POST['show_badges'] ?? null) ? array_intersect($_POST['show_badges'], $onForm) : [];
+            $keepHidden = array_diff(hidden_badges($user), $onForm, ['all']);
+            $hiddenBadges = !empty($_POST['hide_all_badges'])
+                ? 'all'
+                : implode(',', array_values(array_unique([...$keepHidden, ...array_diff($onForm, $shown)])));
+            if (!feature_on('badges')) {
+                $hiddenBadges = (string) ($user['hidden_badges'] ?? ''); // not on the form: keep what they chose
+            }
+            db()->prepare(
+                'UPDATE users SET profile_area_visible = ?, show_last_seen = ?, read_receipts = ?, hidden_badges = ?,
+                    last_seen_at = CASE WHEN ? = 1 THEN UTC_TIMESTAMP() ELSE NULL END WHERE id = ?'
+            )->execute([
+                $profile['profile_area_visible'], $profile['show_last_seen'], $profile['read_receipts'], mb_substr($hiddenBadges, 0, 255),
+                $profile['show_last_seen'], $uid,
+            ]);
+            flash('success', 'Your privacy choices are saved.');
+            redirect(account_url('privacy', 'privacy-choices'));
+
         case 'sizes':
             $sizes = [
                 'size_clothing' => submitted_size_profile($_POST, 'size_clothing'),
@@ -139,7 +152,7 @@ if (is_post()) {
             ];
             db()->prepare('UPDATE users SET size_clothing = ?, size_shoes = ?, size_gear = ? WHERE id = ?')
                 ->execute([...array_values($sizes), $uid]);
-            flash('success', array_filter($sizes) ? 'Your sizes are saved. “Might fit me” on the browse page uses them.' : 'Saved. You haven\'t chosen any sizes.');
+            flash('success', array_filter($sizes) ? 'Your sizes are saved. “Fits me” on the browse page uses them.' : 'Saved. You haven\'t chosen any sizes.');
             redirect(account_url('sizes'));
 
         case 'email':
@@ -190,6 +203,7 @@ if (is_post()) {
             set_listings_paused($uid, $action === 'pause');
             if ($action === 'pause' && array_key_exists('away_message', $_POST)) {
                 set_away_message($uid, input($_POST, 'away_message', AWAY_MESSAGE_MAX));
+                set_away_autoreply($uid, !empty($_POST['away_autoreply'])); // answer new messages with it
             }
             $backOn = $action === 'pause' ? parse_away_until(input($_POST, 'away_until', 10), site_today()) : null;
             if ($action === 'pause') {
@@ -200,11 +214,12 @@ if (is_post()) {
                     . ($backOn ? 'They\'ll come back by themselves on ' . date('l j F', strtotime($backOn)) . '.' : 'Take all the time you need.')
                 : 'Welcome back. Your listings are visible again.');
             $return = input($_POST, 'return', 200);
-            redirect($return !== '' ? safe_next($return) : 'account#pause');
+            redirect($return !== '' ? safe_next($return) : account_url('away', 'pause'));
 
         case 'away_message':
             $away = input($_POST, 'away_message', AWAY_MESSAGE_MAX);
             set_away_message($uid, $away);
+            set_away_autoreply($uid, !empty($_POST['away_autoreply']));
             $typedDate = input($_POST, 'away_until', 10);
             $backOn = parse_away_until($typedDate, site_today());
             if (array_key_exists('away_until', $_POST) && listings_paused($user)) {
@@ -215,7 +230,7 @@ if (is_post()) {
                 : ($away !== '' || $backOn
                     ? 'Saved. People you\'re already talking to will see it in your conversations.'
                     : 'Away message removed.'));
-            redirect('account#pause');
+            redirect(account_url('away', 'pause'));
 
         case 'signout_device':
             $label = device_session_revoke($uid, (int) ($_POST['session_id'] ?? 0));
@@ -407,6 +422,17 @@ render_header($section === 'profile' ? 'Your account' : ACCOUNT_SECTIONS[$sectio
         <h2>Profile <?= help_tip('Profile', 'What other signed-in members see on your profile. Only your display name is required; everything else is optional.', 'profile') ?></h2>
         <p class="hint">This is what other members see. Your username (@<?= e($user['username']) ?>) can't be changed.</p>
 
+        <label for="profile_photo">Profile photo <span class="hint">JPEG, PNG, WebP or GIF; JPEG/PNG/WebP stills are resized to 1600px and compressed, GIFs and animations are preserved</span></label>
+        <?php if ($user['profile_photo']): ?>
+            <div class="profile-photo-preview">
+                <img src="<?= e(profile_photo_url($uid, $user['profile_photo'])) ?>" alt="Your current profile photo">
+                <label class="check"><input type="checkbox" name="remove_profile_photo" value="1" <?= $removeProfilePhoto ? 'checked' : '' ?>> Remove this photo</label>
+            </div>
+        <?php endif; ?>
+        <input id="profile_photo" name="profile_photo" type="file" accept="image/jpeg,image/png,image/webp,image/gif">
+        <?= field_error($errors['profile'], 'profile_photo') ?>
+        <p class="hint">For privacy, avoid photos that reveal your address or contain embedded location data.</p>
+
         <label for="display_name">Display name</label>
         <input id="display_name" name="display_name" maxlength="50" value="<?= e($profile['display_name']) ?>" autocomplete="nickname" required>
         <?= field_error($errors['profile'], 'display_name') ?>
@@ -420,54 +446,7 @@ render_header($section === 'profile' ? 'Your account' : ACCOUNT_SECTIONS[$sectio
         <label for="profile_text">About you <span class="hint">optional, up to 500 characters; don't add private contact details or an exact address</span></label>
         <textarea id="profile_text" name="profile_text" rows="4" maxlength="500"><?= e($profile['profile_text']) ?></textarea>
 
-        <label for="profile_photo">Profile photo <span class="hint">JPEG, PNG, WebP or GIF; JPEG/PNG/WebP stills are resized to 1600px and compressed, GIFs and animations are preserved</span></label>
-        <?php if ($user['profile_photo']): ?>
-            <div class="profile-photo-preview">
-                <img src="<?= e(profile_photo_url($uid, $user['profile_photo'])) ?>" alt="Your current profile photo">
-                <label class="check"><input type="checkbox" name="remove_profile_photo" value="1" <?= $removeProfilePhoto ? 'checked' : '' ?>> Remove this photo</label>
-            </div>
-        <?php endif; ?>
-        <input id="profile_photo" name="profile_photo" type="file" accept="image/jpeg,image/png,image/webp,image/gif">
-        <?= field_error($errors['profile'], 'profile_photo') ?>
-            <p class="hint">For privacy, avoid photos that reveal your address or contain embedded location data.</p>
-        <p class="hint">Your profile is visible to signed-in members only.</p>
-
-        <label class="check">
-            <input type="checkbox" name="profile_area_visible" value="1" <?= $profile['profile_area_visible'] ? 'checked' : '' ?>>
-            Show my general area on my profile
-        </label>
-        <p class="hint">This uses the town or neighbourhood above, never your precise location. It is hidden unless you opt in.</p>
-        <label class="check">
-            <input type="checkbox" name="show_last_seen" value="1" <?= $profile['show_last_seen'] ? 'checked' : '' ?>>
-            Show my last seen time to signed-in members
-        </label>
-        <p class="hint">This also shows roughly how quickly you usually reply, such as “Usually replies within a few hours”, once you've replied to a few messages (no exact times are shown), and lets people you're talking to see when you're typing.</p>
-        <?php if (feature_on('read_receipts')): ?>
-        <label class="check">
-            <input type="checkbox" name="read_receipts" value="1" <?= $profile['read_receipts'] ? 'checked' : '' ?>>
-            Show “Seen” on messages
-        </label>
-        <p class="hint">Off unless you switch it on. When both you and the person you're talking to have it on, you each see “Seen” under your latest message once the other has read it. If either of you has it off, neither sees it.</p>
-        <?php else: ?><input type="hidden" name="read_receipts" value="<?= $profile['read_receipts'] ? '1' : '' ?>"><?php endif; ?>
-
-        <?php if (feature_on('badges')): $earnedBadges = array_diff_key(badge_rules(badge_facts($user)), array_flip(site_disabled_badges())); $hiddenNow = hidden_badges($user); ?>
-        <fieldset class="badge-settings">
-            <legend>Badges on your profile <?= help_tip('Badges', 'Small icons by your name, earned from things like good swaps, keeping meet-ups and giving things away. They\'re never taken away publicly, and you can hide any of them.') ?></legend>
-            <?php if (!$earnedBadges): ?>
-                <p class="hint">You haven't earned any yet. They come from things like good swaps, keeping your meet-ups, giving things away and describing your photos.</p>
-            <?php else: ?>
-                <input type="hidden" name="badge_keys" value="<?= e(implode(',', array_keys($earnedBadges))) ?>">
-                <?php foreach ($earnedBadges as $key => [$name, $text]): ?>
-                    <label class="check badge-choice">
-                        <input type="checkbox" name="show_badges[]" value="<?= e($key) ?>" <?= in_array($key, $hiddenNow, true) ? '' : 'checked' ?>>
-                        <span class="pbadge pbadge-<?= e(PROFILE_BADGES[$key][1]) ?>" aria-hidden="true"><span class="pbadge-icon"><?= PROFILE_BADGES[$key][0] ?></span></span>
-                        <span><strong><?= e($name) ?></strong> <span class="hint"><?= e($text) ?></span></span>
-                    </label>
-                <?php endforeach; ?>
-            <?php endif; ?>
-            <label class="check"><input type="checkbox" name="hide_all_badges" value="1" <?= in_array('all', $hiddenNow, true) ? 'checked' : '' ?>> Hide all my badges, including ones I earn later</label>
-        </fieldset>
-        <?php endif; ?>
+        <p class="hint">Your profile is visible to signed-in members only. What else it shows (your area, last seen, badges) is on <a href="<?= e(account_url('privacy')) ?>">Privacy &amp; Data</a>.</p>
 
         <div class="form-actions">
             <button type="submit" class="button">Save profile</button>
@@ -498,82 +477,14 @@ render_header($section === 'profile' ? 'Your account' : ACCOUNT_SECTIONS[$sectio
 
         <button type="submit" class="button">Change email</button>
     </form>
-
-    <form method="post" class="admin-panel" id="pause">
-        <?= csrf_field() ?>
-        <?php if (listings_paused($user)): ?>
-            <input type="hidden" name="action" value="unpause">
-            <h2>Take a break <span class="tag">Paused</span> <?= help_tip('Take a break', 'Hides all your listings and stops new conversations until you come back. Conversations you\'ve already started carry on.', 'taking-a-break') ?></h2>
-            <p>Your listings have been paused since <?= e(date('j F Y', strtotime($user['listings_paused_at'] . ' UTC'))) ?>. Other members can't see them or start new conversations about them, and you won't get “still available?” reminders.<?php if (($backLabel = away_until_label($user)) !== ''): ?> <strong><?= e($backLabel) ?></strong>: they'll come back by themselves that morning.<?php endif; ?></p>
-            <button type="submit" class="button">Bring my listings back</button>
-        <?php else: ?>
-            <input type="hidden" name="action" value="pause">
-            <h2>Take a break <?= help_tip('Take a break', 'Hides all your listings and stops new conversations until you come back. Conversations you\'ve already started carry on.', 'taking-a-break') ?></h2>
-            <p>Away for a while, or not up to dealing with messages? Pause all your listings in one go. They're hidden from everyone else and nobody can start a new conversation about them. Everything stays exactly as it is, ready for when you come back.</p>
-            <p class="hint">Conversations you've already started carry on as normal.</p>
-            <label for="away_message">Away message <span class="hint">optional, e.g. “Back on the 20th”; up to <?= AWAY_MESSAGE_MAX ?> characters</span></label>
-            <input id="away_message" name="away_message" maxlength="<?= AWAY_MESSAGE_MAX ?>" value="<?= e($user['away_message'] ?? '') ?>" aria-describedby="away-message-help">
-            <p class="hint" id="away-message-help">Shown to people you're already talking to, at the top of your conversations, while you're taking a break.</p>
-            <label for="away_until">Back on <span class="hint">optional; your listings come back by themselves that morning</span></label>
-            <input id="away_until" name="away_until" type="date" value="<?= e((string) ($user['away_until'] ?? '')) ?>"
-                   min="<?= e((new DateTimeImmutable(site_today()))->modify('+1 day')->format('Y-m-d')) ?>" max="<?= e((new DateTimeImmutable(site_today()))->modify('+' . AWAY_UNTIL_MAX_DAYS . ' days')->format('Y-m-d')) ?>">
-            <button type="submit" class="button ghost">Pause all my listings</button>
-        <?php endif; ?>
-    </form>
-    <?php if (listings_paused($user)): ?>
-        <form method="post" class="admin-panel" id="away-message-form">
-            <?= csrf_field() ?>
-            <input type="hidden" name="action" value="away_message">
-            <label for="away_message">Away message <span class="hint">optional, e.g. “Back on the 20th”; up to <?= AWAY_MESSAGE_MAX ?> characters</span></label>
-            <input id="away_message" name="away_message" maxlength="<?= AWAY_MESSAGE_MAX ?>" value="<?= e($user['away_message'] ?? '') ?>" aria-describedby="away-message-help">
-            <p class="hint" id="away-message-help">Shown to people you're already talking to, at the top of your conversations, while you're taking a break. Leave it empty to show none.</p>
-            <label for="away_until">Back on <span class="hint">optional; your listings come back by themselves that morning</span></label>
-            <input id="away_until" name="away_until" type="date" value="<?= e((string) ($user['away_until'] ?? '')) ?>"
-                   min="<?= e((new DateTimeImmutable(site_today()))->modify('+1 day')->format('Y-m-d')) ?>" max="<?= e((new DateTimeImmutable(site_today()))->modify('+' . AWAY_UNTIL_MAX_DAYS . ' days')->format('Y-m-d')) ?>">
-            <button type="submit" class="button small">Save</button>
-        </form>
-    <?php endif; ?>
-
-    <form method="post" action="download-data" class="admin-panel" id="download">
-        <?= csrf_field() ?>
-        <h2>Download my data <?= help_tip('Download my data', 'A ZIP file of everything we hold about you, readable on any computer. Other members appear by display name only.', 'your-data') ?></h2>
-        <p>Get a copy of everything we hold about you: your account and preferences, listings and photos, wanted posts, messages, meet-up plans, saved searches and more. It comes as a ZIP file you can open on any computer.</p>
-        <p class="hint">Other members appear by display name only. Security details like your password are never included.</p>
-        <div class="inline-confirm">
-            <label class="sr-only" for="download_password">Current password</label>
-            <input id="download_password" name="current_password" type="password" autocomplete="current-password" placeholder="Current password" required>
-            <button type="submit" class="button small">Download my data</button>
-        </div>
-    </form>
-
-    <form method="post" class="admin-panel danger-zone" id="delete" novalidate
-          data-confirm="Delete your account for good? This can't be undone.">
-        <?= csrf_field() ?>
-        <input type="hidden" name="action" value="delete">
-        <h2>Delete your account <?= help_tip('Delete your account', 'Removes your account, listings, photos and messages for good. It can\'t be undone.', 'your-data') ?></h2>
-        <p>This permanently deletes your account, <strong>all your listings and photos</strong>, and <strong>all your messages</strong>. It can't be undone.</p>
-        <?php if ($isLastAdmin): ?>
-            <p class="field-error">You're the only admin. Make someone else an admin in the Members tab before deleting your account.</p>
-        <?php else: ?>
-            <label for="confirm_username">Type your username (<?= e($user['username']) ?>) to confirm</label>
-            <input id="confirm_username" name="confirm_username" maxlength="30" autocomplete="off">
-            <?= field_error($errors['delete'], 'confirm_username') ?>
-
-            <label for="delete_password">Current password</label>
-            <input id="delete_password" name="current_password" type="password" autocomplete="current-password">
-            <?= field_error($errors['delete'], 'current_password') ?>
-
-            <button type="submit" class="button danger">Delete my account</button>
-        <?php endif; ?>
-    </form>
     <?php endif; ?>
 
     <?php if ($section === 'sizes'): ?>
     <form method="post" class="admin-panel" id="sizes">
         <?= csrf_field() ?>
         <input type="hidden" name="action" value="sizes">
-        <h2>My sizes <?= help_tip('My sizes', 'Private to you. Used for “Might fit me” on Browse and for size alerts. Press a size to choose it, press again to take it off.', 'sizes') ?></h2>
-        <p class="hint">Private to you. “Might fit me” on the browse page uses these to show listings in your sizes.</p>
+        <h2>My sizes <?= help_tip('My sizes', 'Private to you. Used for “Fits me” on Browse and for size alerts. Press a size to choose it, press again to take it off.', 'sizes') ?></h2>
+        <p class="hint">Private to you. “Fits me” on the browse page uses these to show listings in your sizes.</p>
         <?= size_profile_picker('size_clothing', (string) $profile['size_clothing'], CATEGORY_SIZE_TYPES['clothing'], 'Clothing sizes') ?>
         <?= size_profile_picker('size_shoes', (string) $profile['size_shoes'], CATEGORY_SIZE_TYPES['shoes'], 'Footwear sizes') ?>
         <?= size_profile_picker('size_gear', (string) $profile['size_gear'], CATEGORY_SIZE_TYPES['gear'], 'Gender-affirming gear sizes') ?>
@@ -639,6 +550,47 @@ render_header($section === 'profile' ? 'Your account' : ACCOUNT_SECTIONS[$sectio
             </ul>
         <?php endif; ?>
     </section>
+    <?php endif; ?>
+
+    <?php if ($section === 'away'): // Away Mode: take a break, with an away message and automatic reply ?>
+    <form method="post" class="admin-panel" id="pause">
+        <?= csrf_field() ?>
+        <?php if (listings_paused($user)): ?>
+            <input type="hidden" name="action" value="unpause">
+            <h2>Take a break <span class="tag">Paused</span> <?= help_tip('Take a break', 'Hides all your listings and stops new conversations until you come back. Conversations you\'ve already started carry on.', 'taking-a-break') ?></h2>
+            <p>Your listings have been paused since <?= e(date('j F Y', strtotime($user['listings_paused_at'] . ' UTC'))) ?>. Other members can't see them or start new conversations about them, and you won't get “still available?” reminders.<?php if (($backLabel = away_until_label($user)) !== ''): ?> <strong><?= e($backLabel) ?></strong>: they'll come back by themselves that morning.<?php endif; ?></p>
+            <button type="submit" class="button">Bring my listings back</button>
+        <?php else: ?>
+            <input type="hidden" name="action" value="pause">
+            <h2>Take a break <?= help_tip('Take a break', 'Hides all your listings and stops new conversations until you come back. Conversations you\'ve already started carry on.', 'taking-a-break') ?></h2>
+            <p>Away for a while, or not up to dealing with messages? Pause all your listings in one go. They're hidden from everyone else and nobody can start a new conversation about them. Everything stays exactly as it is, ready for when you come back.</p>
+            <p class="hint">Conversations you've already started carry on as normal.</p>
+            <label for="away_message">Away message <span class="hint">optional, e.g. “Back on the 20th”; up to <?= AWAY_MESSAGE_MAX ?> characters</span></label>
+            <input id="away_message" name="away_message" maxlength="<?= AWAY_MESSAGE_MAX ?>" value="<?= e($user['away_message'] ?? '') ?>" aria-describedby="away-message-help">
+            <p class="hint" id="away-message-help">Shown to people you're already talking to, at the top of your conversations, while you're taking a break.</p>
+            <label class="check"><input type="checkbox" name="away_autoreply" value="1" <?= !empty($user['away_autoreply']) || !listings_paused($user) ? 'checked' : '' ?>>
+                Also reply automatically: anyone who messages you gets it back as an “Automatic reply” (once per conversation)</label>
+            <label for="away_until">Back on <span class="hint">optional; your listings come back by themselves that morning</span></label>
+            <input id="away_until" name="away_until" type="date" value="<?= e((string) ($user['away_until'] ?? '')) ?>"
+                   min="<?= e((new DateTimeImmutable(site_today()))->modify('+1 day')->format('Y-m-d')) ?>" max="<?= e((new DateTimeImmutable(site_today()))->modify('+' . AWAY_UNTIL_MAX_DAYS . ' days')->format('Y-m-d')) ?>">
+            <button type="submit" class="button ghost">Pause all my listings</button>
+        <?php endif; ?>
+    </form>
+    <?php if (listings_paused($user)): ?>
+        <form method="post" class="admin-panel" id="away-message-form">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="away_message">
+            <label for="away_message">Away message <span class="hint">optional, e.g. “Back on the 20th”; up to <?= AWAY_MESSAGE_MAX ?> characters</span></label>
+            <input id="away_message" name="away_message" maxlength="<?= AWAY_MESSAGE_MAX ?>" value="<?= e($user['away_message'] ?? '') ?>" aria-describedby="away-message-help">
+            <p class="hint" id="away-message-help">Shown to people you're already talking to, at the top of your conversations, while you're taking a break. Leave it empty to show none.</p>
+            <label class="check"><input type="checkbox" name="away_autoreply" value="1" <?= !empty($user['away_autoreply']) ? 'checked' : '' ?>>
+                Also reply automatically: anyone who messages you gets it back as an “Automatic reply” (once per conversation)</label>
+            <label for="away_until">Back on <span class="hint">optional; your listings come back by themselves that morning</span></label>
+            <input id="away_until" name="away_until" type="date" value="<?= e((string) ($user['away_until'] ?? '')) ?>"
+                   min="<?= e((new DateTimeImmutable(site_today()))->modify('+1 day')->format('Y-m-d')) ?>" max="<?= e((new DateTimeImmutable(site_today()))->modify('+' . AWAY_UNTIL_MAX_DAYS . ' days')->format('Y-m-d')) ?>">
+            <button type="submit" class="button small">Save</button>
+        </form>
+    <?php endif; ?>
     <?php endif; ?>
 
     <?php if ($section === 'muted'): ?>
@@ -967,6 +919,85 @@ render_header($section === 'profile' ? 'Your account' : ACCOUNT_SECTIONS[$sectio
             <p class="hint">We keep only your Discord username and ID, never your Discord login, and only admins see them.</p>
         </section>
     <?php endif; ?>
+    <?php endif; ?>
+
+    <?php if ($section === 'privacy'): // Privacy & Data: what others see, a copy of everything, or deleting the account ?>
+    <form method="post" class="admin-panel" id="privacy-choices">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="privacy">
+        <h2>What other members see <?= help_tip('What other members see', 'Choose what is shown on your profile and in conversations. Your area, last seen and “Seen” are off unless you switch them on; badges can be hidden.', 'profile') ?></h2>
+        <label class="check">
+            <input type="checkbox" name="profile_area_visible" value="1" <?= $profile['profile_area_visible'] ? 'checked' : '' ?>>
+            Show my general area on my profile
+        </label>
+        <p class="hint">This uses the general area on your <a href="account">Profile</a>, never your precise location. It is hidden unless you opt in.</p>
+        <label class="check">
+            <input type="checkbox" name="show_last_seen" value="1" <?= $profile['show_last_seen'] ? 'checked' : '' ?>>
+            Show my last seen time to signed-in members
+        </label>
+        <p class="hint">This also shows roughly how quickly you usually reply, such as “Usually replies within a few hours”, once you've replied to a few messages (no exact times are shown), and lets people you're talking to see when you're typing.</p>
+        <?php if (feature_on('read_receipts')): ?>
+        <label class="check">
+            <input type="checkbox" name="read_receipts" value="1" <?= $profile['read_receipts'] ? 'checked' : '' ?>>
+            Show “Seen” on messages
+        </label>
+        <p class="hint">Off unless you switch it on. When both you and the person you're talking to have it on, you each see “Seen” under your latest message once the other has read it. If either of you has it off, neither sees it.</p>
+        <?php else: ?><input type="hidden" name="read_receipts" value="<?= $profile['read_receipts'] ? '1' : '' ?>"><?php endif; ?>
+
+        <?php if (feature_on('badges')): $earnedBadges = array_diff_key(badge_rules(badge_facts($user)), array_flip(site_disabled_badges())); $hiddenNow = hidden_badges($user); ?>
+        <fieldset class="badge-settings">
+            <legend>Badges on your profile <?= help_tip('Badges', 'Small icons by your name, earned from things like good swaps, keeping meet-ups and giving things away. They\'re never taken away publicly, and you can hide any of them.') ?></legend>
+            <?php if (!$earnedBadges): ?>
+                <p class="hint">You haven't earned any yet. They come from things like good swaps, keeping your meet-ups, giving things away and describing your photos.</p>
+            <?php else: ?>
+                <input type="hidden" name="badge_keys" value="<?= e(implode(',', array_keys($earnedBadges))) ?>">
+                <?php foreach ($earnedBadges as $key => [$name, $text]): ?>
+                    <label class="check badge-choice">
+                        <input type="checkbox" name="show_badges[]" value="<?= e($key) ?>" <?= in_array($key, $hiddenNow, true) ? '' : 'checked' ?>>
+                        <span class="pbadge pbadge-<?= e(PROFILE_BADGES[$key][1]) ?>" aria-hidden="true"><span class="pbadge-icon"><?= PROFILE_BADGES[$key][0] ?></span></span>
+                        <span><strong><?= e($name) ?></strong> <span class="hint"><?= e($text) ?></span></span>
+                    </label>
+                <?php endforeach; ?>
+            <?php endif; ?>
+            <label class="check"><input type="checkbox" name="hide_all_badges" value="1" <?= in_array('all', $hiddenNow, true) ? 'checked' : '' ?>> Hide all my badges, including ones I earn later</label>
+        </fieldset>
+        <?php endif; ?>
+
+        <button type="submit" class="button">Save privacy choices</button>
+    </form>
+
+    <form method="post" action="download-data" class="admin-panel" id="download">
+        <?= csrf_field() ?>
+        <h2>Download my data <?= help_tip('Download my data', 'A ZIP file of everything we hold about you, readable on any computer. Other members appear by display name only.', 'your-data') ?></h2>
+        <p>Get a copy of everything we hold about you: your account and preferences, listings and photos, wanted posts, messages, meet-up plans, saved searches and more. It comes as a ZIP file you can open on any computer.</p>
+        <p class="hint">Other members appear by display name only. Security details like your password are never included.</p>
+        <div class="inline-confirm">
+            <label class="sr-only" for="download_password">Current password</label>
+            <input id="download_password" name="current_password" type="password" autocomplete="current-password" placeholder="Current password" required>
+            <button type="submit" class="button small">Download my data</button>
+        </div>
+    </form>
+
+    <form method="post" class="admin-panel danger-zone" id="delete" novalidate
+          data-confirm="Delete your account for good? This can't be undone.">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="delete">
+        <h2>Delete your account <?= help_tip('Delete your account', 'Removes your account, listings, photos and messages for good. It can\'t be undone.', 'your-data') ?></h2>
+        <p>This permanently deletes your account, <strong>all your listings and photos</strong>, and <strong>all your messages</strong>. It can't be undone.</p>
+        <?php if ($isLastAdmin): ?>
+            <p class="field-error">You're the only admin. Make someone else an admin in the Members tab before deleting your account.</p>
+        <?php else: ?>
+            <label for="confirm_username">Type your username (<?= e($user['username']) ?>) to confirm</label>
+            <input id="confirm_username" name="confirm_username" maxlength="30" autocomplete="off">
+            <?= field_error($errors['delete'], 'confirm_username') ?>
+
+            <label for="delete_password">Current password</label>
+            <input id="delete_password" name="current_password" type="password" autocomplete="current-password">
+            <?= field_error($errors['delete'], 'current_password') ?>
+
+            <button type="submit" class="button danger">Delete my account</button>
+        <?php endif; ?>
+    </form>
     <?php endif; ?>
 </section>
 <?php render_footer();

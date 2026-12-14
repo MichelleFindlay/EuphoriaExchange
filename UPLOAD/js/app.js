@@ -202,7 +202,7 @@
         rejected: ['unavailable', 'This item is no longer available. Your conversation remains available.']
       };
       var state = labels[item.status];
-      if (!state && item.reserved) state = ['reserved', 'This item is reserved right now. Your conversation remains available.'];
+      if (!state && item.reserved) state = ['reserved', item.reserved_text || 'This item is reserved right now. Your conversation remains available.'];
       tag.hidden = !state;
       tag.textContent = state ? state[0] : '';
       notice.hidden = !state;
@@ -347,19 +347,85 @@
       if (item.status === 'pending' || item.status === 'rejected') return ' (unavailable)';
       return item.reserved ? ' (reserved)' : '';
     };
+    // The pin button on a conversation in the list (posts to conversation-action, then comes back here).
+    var pinForm = function (item) {
+      var form = document.createElement('form');
+      form.method = 'post';
+      form.action = 'conversation-action';
+      form.className = 'inbox-pin';
+      [['csrf', messageInbox.dataset.csrf], ['listing_id', item.listing_id], ['with_id', item.other_id],
+        ['return', messageInbox.dataset.return || 'messages']].forEach(function (pair) {
+        var input = document.createElement('input');
+        input.type = 'hidden';
+        input.name = pair[0];
+        input.value = String(pair[1]);
+        form.appendChild(input);
+      });
+      var button = document.createElement('button');
+      button.className = 'inbox-pin-button' + (item.pinned ? ' is-on' : '');
+      button.name = 'action';
+      button.value = item.pinned ? 'unpin' : 'pin';
+      button.setAttribute('aria-pressed', item.pinned ? 'true' : 'false');
+      button.title = item.pinned ? 'Unpin' : 'Pin to the top';
+      button.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" focusable="false" width="14" height="14"><path d="M9 3h6l-1 6 4 4H6l4-4-1-6zM12 13v8"/></svg>';
+      var label = document.createElement('span');
+      label.className = 'sr-only';
+      label.textContent = (item.pinned ? 'Unpin' : 'Pin') + ' the conversation with ' + item.display_name;
+      button.appendChild(label);
+      form.appendChild(button);
+      // Mark as read / unread (only something they sent can be unread), as inbox_read_svg() in messages.php.
+      if (item.unread || item.sender_id !== Number(messageInbox.dataset.me)) {
+        var read = document.createElement('button');
+        read.className = 'inbox-pin-button inbox-read-button';
+        read.name = 'action';
+        read.value = item.unread ? 'read' : 'unread';
+        read.title = item.unread ? 'Mark as read' : 'Mark as unread';
+        read.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" focusable="false" width="14" height="14"><path d="'
+          + (item.unread ? 'M3 10l9-6 9 6v10H3zM3 10l9 6 9-6' : 'M3 6h13M3 6v12h18v-7M3 6l9 7 4-3M19 7.5a2.5 2.5 0 1 0 0-.01') + '"/></svg>';
+        var readLabel = document.createElement('span');
+        readLabel.className = 'sr-only';
+        readLabel.textContent = (item.unread ? 'Mark the conversation with ' + item.display_name + ' as read' : 'Mark the conversation with ' + item.display_name + ' as unread');
+        read.appendChild(readLabel);
+        form.appendChild(read);
+      }
+      return form;
+    };
     var renderInbox = function (data) {
       var snapshot = data.threads.map(function (item) {
-        return [item.listing_id, item.other_id, item.last_id, item.unread, item.status, item.reserved ? 1 : 0, item.pinned ? 1 : 0].join(':');
+        return [item.listing_id, item.other_id, item.last_id, item.unread, item.status, item.reserved ? 1 : 0, item.pinned ? 1 : 0, item.muted ? 1 : 0].join(':');
       }).join('|');
       if (messageInbox.dataset.snapshot === snapshot) return;
+      // Keep what's ticked (Select) across the redraw.
+      var ticked = {};
+      messageInbox.querySelectorAll('.inbox-check input:checked').forEach(function (box) { ticked[box.value] = true; });
+      var listView = messageInbox.dataset.view;
+      var listKeep = (listView === 'archived' || listView === 'snoozed' ? '&view=' + listView : '')
+        + (messageInbox.dataset.filter ? '&filter=' + encodeURIComponent(messageInbox.dataset.filter) : '');
       while (messageInbox.firstChild) messageInbox.removeChild(messageInbox.firstChild);
       data.threads.forEach(function (item) {
         var row = document.createElement('li');
         var active = item.listing_id === Number(messageInbox.dataset.activeListingId)
           && item.other_id === Number(messageInbox.dataset.activeOtherId);
-        row.className = (item.unread ? 'unread ' : '') + (active ? 'active ' : '') + (item.pinned ? 'pinned' : '');
+        row.className = (item.unread ? 'unread ' : '') + (active ? 'active ' : '') + (item.pinned ? 'pinned ' : '') + (item.muted ? 'muted' : '');
+        row.dataset.listing = String(item.listing_id);
+        row.dataset.with = String(item.other_id);
+        // The tick box for Select, as render_message_inbox() draws it (part of the #inbox-bulk form).
+        var check = document.createElement('label');
+        check.className = 'inbox-check';
+        var box = document.createElement('input');
+        box.type = 'checkbox';
+        box.name = 'conv[]';
+        box.setAttribute('form', 'inbox-bulk');
+        box.value = item.listing_id + '-' + item.other_id;
+        box.checked = !!ticked[box.value];
+        var boxLabel = document.createElement('span');
+        boxLabel.className = 'sr-only';
+        boxLabel.textContent = 'Select the conversation with ' + item.display_name;
+        check.appendChild(box);
+        check.appendChild(boxLabel);
+        row.appendChild(check);
         var link = document.createElement('a');
-        link.href = 'messages?listing=' + item.listing_id + '&with=' + item.other_id;
+        link.href = 'messages?listing=' + item.listing_id + '&with=' + item.other_id + listKeep; // keep the folder/filter
         if (active) link.setAttribute('aria-current', 'page');
         var avatar = document.createElement('span');
         avatar.className = 'message-avatar' + (item.photo ? ' message-thumb' : '');
@@ -385,9 +451,17 @@
           who.appendChild(pin);
         }
         who.appendChild(document.createTextNode(item.display_name));
+        if (item.muted) { // same as mute_svg() in messages.php
+          var muteMark = document.createElement('span');
+          muteMark.className = 'mute-mark';
+          muteMark.title = 'Muted';
+          muteMark.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" focusable="false" width="14" height="14"><path d="M11 5 6 9H2v6h4l5 4zM23 9l-6 6M17 9l6 6"/></svg><span class="sr-only">(muted)</span>';
+          who.appendChild(document.createTextNode(' '));
+          who.appendChild(muteMark);
+        }
         if (item.unread) {
           var badge = document.createElement('span');
-          badge.className = 'badge';
+          badge.className = 'badge' + (item.muted ? ' is-muted' : '');
           badge.textContent = String(item.unread);
           who.appendChild(document.createTextNode(' '));
           who.appendChild(badge);
@@ -408,13 +482,87 @@
         link.appendChild(details);
         link.appendChild(when);
         row.appendChild(link);
+        if (messageInbox.dataset.view !== 'archived') row.appendChild(pinForm(item)); // as render_message_inbox() draws it
         messageInbox.appendChild(row);
       });
       messageInbox.hidden = data.threads.length === 0;
       messageInbox.dataset.snapshot = snapshot;
       var empty = document.getElementById('messages-empty');
       if (empty) empty.hidden = data.threads.length !== 0;
+      markInboxDrafts();
+      updateBulkCount();
     };
+    // "Draft: …" in place of the preview for a conversation with a reply typed but not sent
+    // (the composer keeps it in this browser's storage; see the drafts code below). Not the
+    // conversation that's open: its draft is right there in the box.
+    var markInboxDrafts = function () {
+      if (!messageInbox) return;
+      var store = null;
+      try { store = window.localStorage; } catch (e) { return; }
+      var me = messageInbox.dataset.me;
+      messageInbox.querySelectorAll('li[data-listing]').forEach(function (row) {
+        if (row.classList.contains('active')) return;
+        var preview = row.querySelector('.preview');
+        if (!preview || preview.querySelector('.draft-mark')) return;
+        var text = '';
+        try {
+          var saved = JSON.parse(store.getItem('ee-draft:message:' + me + ':l' + row.dataset.listing + 'w' + row.dataset.with) || 'null');
+          text = saved && saved.fields && typeof saved.fields.body === 'string' ? saved.fields.body.replace(/\s+/g, ' ').trim() : '';
+        } catch (e) { text = ''; }
+        if (text === '') return;
+        preview.textContent = '';
+        var mark = document.createElement('span');
+        mark.className = 'draft-mark';
+        mark.textContent = 'Draft: ';
+        preview.appendChild(mark);
+        preview.appendChild(document.createTextNode(text.length > 80 ? text.slice(0, 79) + '\u2026' : text));
+        row.classList.add('has-draft');
+      });
+    };
+    // Select: tick several conversations, then Mark read / Archive them together (#inbox-bulk).
+    var inboxBulkForm = document.getElementById('inbox-bulk');
+    var updateBulkCount = function () {
+      var count = document.getElementById('inbox-bulk-count');
+      if (!count || !messageInbox) return;
+      var n = messageInbox.querySelectorAll('.inbox-check input:checked').length;
+      count.textContent = n === 0 ? 'Tick conversations' : n + ' selected';
+      inboxBulkForm.querySelectorAll('button[name="action"]').forEach(function (b) { b.disabled = n === 0; });
+    };
+    if (messageInbox && inboxBulkForm) {
+      var selectToggle = document.querySelector('.inbox-select-toggle');
+      var setSelecting = function (on) {
+        messageInbox.classList.toggle('is-selecting', on);
+        inboxBulkForm.hidden = !on;
+        if (selectToggle) {
+          selectToggle.setAttribute('aria-pressed', on ? 'true' : 'false');
+          var selectLabel = selectToggle.querySelector('.inbox-select-label');
+          if (selectLabel) selectLabel.textContent = on ? 'Done' : 'Select';
+        }
+        if (!on) messageInbox.querySelectorAll('.inbox-check input:checked').forEach(function (b) { b.checked = false; });
+        updateBulkCount();
+      };
+      if (selectToggle) {
+        selectToggle.addEventListener('click', function (ev) {
+          ev.preventDefault(); // no reload needed with JavaScript (the link is for without it)
+          setSelecting(!messageInbox.classList.contains('is-selecting'));
+        });
+      }
+      messageInbox.addEventListener('change', function (ev) {
+        if (ev.target.closest && ev.target.closest('.inbox-check')) updateBulkCount();
+      });
+      // While selecting, tapping a conversation ticks it rather than opening it.
+      messageInbox.addEventListener('click', function (ev) {
+        if (!messageInbox.classList.contains('is-selecting')) return;
+        var link = ev.target.closest && ev.target.closest('li > a');
+        if (!link) return;
+        ev.preventDefault();
+        var tick = link.parentNode.querySelector('.inbox-check input');
+        if (tick) { tick.checked = !tick.checked; updateBulkCount(); }
+      });
+      updateBulkCount();
+    }
+    // After the drafts code has tidied (it forgets a reply once it's sent).
+    setTimeout(markInboxDrafts, 0);
     // "About the bundle" / "Also asking about" under a message (same markup as render_message_refs()).
     var refLink = function (item) {
       if (!item.url) return document.createTextNode(item.title);
@@ -543,7 +691,8 @@
       reply: 'M9 14 4 9l5-5M4 9h10a6 6 0 0 1 6 6v4',
       react: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01',
       'delete': 'M4 7h16M10 11v6M14 11v6M5 7l1 13h12l1-13M9 7V4h6v3',
-      report: 'M5 21V4h11l-1 4h5l-2 6H5'
+      report: 'M5 21V4h11l-1 4h5l-2 6H5',
+      star: 'M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z'
     };
     var toolContent = function (el, icon, name) { // the icon, plus its name for screen readers
       el.title = name;
@@ -613,6 +762,19 @@
       menu.appendChild(form);
       if (reactionsOn) tools.appendChild(menu);
       }
+      var star = document.createElement('form'); // star it to find again (render_star_tool() in PHP)
+      star.method = 'post';
+      star.action = 'message-action';
+      star.className = 'inline star-form';
+      hiddenFields(star, [['csrf', csrf], ['action', 'star'], ['message_id', String(message.id)]]);
+      var starButton = document.createElement('button');
+      starButton.type = 'submit';
+      starButton.className = 'bubble-tool star-tool';
+      starButton.setAttribute('aria-pressed', 'false');
+      toolContent(starButton, 'star', 'Star this message');
+      starButton.title = 'Star, to find it again';
+      star.appendChild(starButton);
+      tools.appendChild(star);
       if (message.can_delete) {
         var del = document.createElement('form');
         del.method = 'post';
@@ -671,6 +833,18 @@
       if (form.hasAttribute('data-delete-message')) {
         ev.preventDefault();
         messageAction(form).then(function () { markDeleted(row); }).catch(function (err) { window.alert(err.message); });
+      } else if (form.classList.contains('star-form')) {
+        ev.preventDefault();
+        messageAction(form).then(function (json) {
+          var on = !!json.starred;
+          var button = form.querySelector('.star-tool');
+          button.classList.toggle('is-on', on);
+          button.setAttribute('aria-pressed', on ? 'true' : 'false');
+          button.title = on ? 'Unstar' : 'Star, to find it again';
+          var label = button.querySelector('.sr-only');
+          if (label) label.textContent = on ? 'Unstar this message' : 'Star this message';
+          if (row) row.classList.toggle('is-starred', on);
+        }).catch(function () { /* left as it was */ });
       } else if (form.classList.contains('react-options')) {
         ev.preventDefault();
         var choice = ev.submitter ? ev.submitter.value : '';
@@ -706,9 +880,83 @@
       }
     }
 
+    /* An offer card (built by the site: render_offer_card() in lib/listings/offer_lib.php). */
+    var offerCardFrom = function (html) {
+      var t = document.createElement('template');
+      t.innerHTML = html; // the site's own escaped markup
+      return t.content.firstElementChild || document.createElement('div');
+    };
+    /* Offer cards whose offer has moved on (accepted, declined, countered, withdrawn, expired) are
+       replaced with their new state. Unchanged cards are left alone, so a half-typed price in
+       "Suggest another price" isn't lost. */
+    var updateOfferCards = function (cards) {
+      document.querySelectorAll('.offer-card[data-offer-id]').forEach(function (card) {
+        var fresh = cards[card.getAttribute('data-offer-id')];
+        if (fresh && fresh.status !== card.getAttribute('data-offer-status')) {
+          card.replaceWith(offerCardFrom(fresh.html));
+        }
+      });
+    };
+    // An event or place shared as a card (as render_meetup_card() in meetup_lib.php draws it).
+    var renderMeetupCard = function (c) {
+      var card = document.createElement('div');
+      card.className = 'meetup-card' + (c.gone ? ' is-gone' : '');
+      if (c.gone) {
+        card.textContent = '📍 This event or place is no longer listed.';
+        return card;
+      }
+      var pin = document.createElement('span');
+      pin.className = 'meetup-card-pin';
+      pin.setAttribute('aria-hidden', 'true');
+      pin.textContent = '📍';
+      card.appendChild(pin);
+      var text = document.createElement('div');
+      text.className = 'meetup-card-text';
+      var name = document.createElement('p');
+      name.className = 'meetup-card-name';
+      var strong = document.createElement('strong');
+      strong.textContent = c.name;
+      var tag = document.createElement('span');
+      tag.className = 'tag';
+      tag.textContent = c.kind;
+      name.appendChild(strong);
+      name.appendChild(document.createTextNode(' '));
+      name.appendChild(tag);
+      text.appendChild(name);
+      [['meetup-card-when', c.when], ['meetup-card-where', c.location]].forEach(function (line) {
+        if (!line[1]) return;
+        var p = document.createElement('p');
+        p.className = line[0];
+        p.textContent = line[1];
+        text.appendChild(p);
+      });
+      var links = document.createElement('p');
+      links.className = 'meetup-card-links';
+      if (c.map) {
+        var map = document.createElement('a');
+        map.href = c.map;
+        map.target = '_blank';
+        map.rel = 'noopener noreferrer';
+        map.textContent = 'Open map';
+        var mapNote = document.createElement('span');
+        mapNote.className = 'sr-only';
+        mapNote.textContent = ' (opens OpenStreetMap in a new tab)';
+        map.appendChild(mapNote);
+        links.appendChild(map);
+        links.appendChild(document.createTextNode(' · '));
+      }
+      var details = document.createElement('a');
+      details.href = c.link;
+      details.textContent = 'Details';
+      links.appendChild(details);
+      text.appendChild(links);
+      card.appendChild(text);
+      return card;
+    };
     var renderMessages = function (data) {
       if (messageThread) applyChanges(data.changes);
       if (!data.messages.length) return;
+      if (messageThread.dataset.starredOnly === '1') return; // showing starred ones only: new ones appear after Show all
       // Their message arrived, so they've finished typing.
       var fromThem = data.messages.some(function (m) { return m.sender_id !== Number(messageThread.dataset.userId); });
       var indicator = document.getElementById('typing-indicator');
@@ -752,12 +1000,26 @@
           quote.appendChild(document.createTextNode(' ' + message.reply.text));
           row.appendChild(quote);
         }
-        if (message.body !== '') {
+        if (message.body !== '' && !message.card_only && !message.offer_html) {
           var body = document.createElement('div');
           body.className = 'bubble-body';
-          body.textContent = message.body;
+          // Web addresses become links, as message_text_html() in PHP (other websites then go via the warning page).
+          message.body.split(/(https?:\/\/[^\s<>"]+)/i).forEach(function (part, i) {
+            if (i % 2 === 0) { if (part) body.appendChild(document.createTextNode(part)); return; }
+            var m = part.match(/^([\s\S]*?)([.,!?;:)\]]*)$/);
+            var a = document.createElement('a');
+            a.href = m[1];
+            a.target = '_blank';
+            a.rel = 'nofollow noopener noreferrer';
+            a.textContent = m[1];
+            body.appendChild(a);
+            if (m[2]) body.appendChild(document.createTextNode(m[2]));
+          });
           row.appendChild(body);
         }
+        if (message.offer_html) row.appendChild(offerCardFrom(message.offer_html));
+        if (message.link_cards_html) row.appendChild(offerCardFrom(message.link_cards_html)); // listings linked in it
+        if (message.meetup) row.appendChild(renderMeetupCard(message.meetup));
         var photos = renderMessagePhotos(message.photos, mine ? 'you' : messageThread.dataset.otherName);
         if (photos) row.appendChild(photos);
         var refs = renderMessageRefs(message.refs);
@@ -790,6 +1052,7 @@
       var payload = new URLSearchParams({ csrf: csrf });
       if (messageInbox && messageInbox.dataset.view) payload.set('view', messageInbox.dataset.view);
       if (messageInbox && messageInbox.dataset.sort) payload.set('sort', messageInbox.dataset.sort); // keep the chosen order
+      if (messageInbox && messageInbox.dataset.filter) payload.set('filter', messageInbox.dataset.filter); // ...and filter
       if (messageThread) {
         payload.set('listing', messageThread.dataset.listingId);
         payload.set('with', messageThread.dataset.withId);
@@ -814,16 +1077,19 @@
         if (messageThread) renderProposals(data.proposals || []);
         // Offers changed elsewhere (e.g. the other person answered): offer a refresh rather than
         // reloading straight away, so a half-typed message isn't lost.
+        if (data.offer_cards) updateOfferCards(data.offer_cards);
         var offerPanel = document.getElementById('offers');
-        if (offerPanel && typeof data.offers_snapshot === 'string'
+        if (offerPanel && offerPanel.querySelector('.offer-list') && typeof data.offers_snapshot === 'string'
             && data.offers_snapshot !== offerPanel.getAttribute('data-offers-snapshot')) {
           var notice = document.getElementById('offer-updated');
           if (notice) notice.hidden = false;
         }
-        if (messageInbox) renderInbox(data);
+        // The list beside a conversation isn't in a conversation's answer (only the inbox page's).
+        if (messageInbox && Array.isArray(data.threads)) renderInbox(data);
         updateUnreadBadge(data.unread_count);
         if (pollStatus) pollStatus.hidden = true;
-      }).catch(function () {
+      }).catch(function (err) {
+        if (window.console && console.warn) console.warn('Message check failed:', err); // for anyone looking into it
         if (pollStatus) {
           pollStatus.textContent = 'Could not check for new messages. Will try again in 30 seconds.';
           pollStatus.hidden = false;
@@ -1018,11 +1284,29 @@
     }
   }
 
-  // Browse category menus: click (or hover, with a mouse) to open a category's
-  // subcategories; one open at a time; click outside or press Esc to close.
-  var catMenus = document.querySelectorAll('.cat-menu');
+  // Browse category menu: click (or hover, with a mouse) a section tab to open it; one open at
+  // a time; click outside or press Esc to close. Inside, pointing at (or focusing) a category
+  // shows its subcategories; on a touch screen the first tap shows them, a second opens it.
+  var catMenus = document.querySelectorAll('.mega-tab');
   if (catMenus.length) {
     var canHover = window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+    catMenus.forEach(function (menu) {
+      var catLinks = menu.querySelectorAll('.mega-cat');
+      var showCat = function (link) {
+        var slug = link.getAttribute('data-mega-cat');
+        catLinks.forEach(function (other) { other.classList.toggle('is-active', other === link); });
+        menu.querySelectorAll('.mega-subs').forEach(function (list) {
+          list.hidden = list.getAttribute('data-mega-subs') !== slug;
+        });
+      };
+      catLinks.forEach(function (link) {
+        if (canHover) link.addEventListener('mouseenter', function () { showCat(link); });
+        link.addEventListener('focus', function () { if (canHover) showCat(link); });
+        link.addEventListener('click', function (ev) {
+          if (!canHover && !link.classList.contains('is-active')) { ev.preventDefault(); showCat(link); }
+        });
+      });
+    });
     var closeOthers = function (keep) {
       catMenus.forEach(function (m) { if (m !== keep) m.open = false; });
     };
@@ -1582,7 +1866,74 @@
       });
     }
     renumberNewPhotos();
+    flagDuplicatePhotos();
   }
+  // The same photo picked twice, or one that's already on the listing: a gentle note on its
+  // tile with a button to take it out. Compared by fingerprint (SHA-256, where the browser can),
+  // otherwise by name, size and date. The server leaves out any that still get through.
+  var dupeCheck = 0;
+  function photoFingerprint(file) {
+    var fallback = 'f:' + file.name + ':' + file.size + ':' + file.lastModified;
+    if (!window.crypto || !crypto.subtle || !file.arrayBuffer) return Promise.resolve([null, fallback]);
+    return file.arrayBuffer().then(function (buf) { return crypto.subtle.digest('SHA-256', buf); }).then(function (digest) {
+      var hex = Array.prototype.map.call(new Uint8Array(digest), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+      return [hex, fallback];
+    }).catch(function () { return [null, fallback]; });
+  }
+  function flagDuplicatePhotos() {
+    var box = document.getElementById('new-photo-alts');
+    var note = document.getElementById('photo-dupes');
+    if (!box || !note) return;
+    var run = ++dupeCheck;
+    var tiles = Array.prototype.slice.call(box.querySelectorAll('.photo-tile'));
+    Promise.all(tiles.map(function (tile) { return tile.eeFile ? photoFingerprint(tile.eeFile) : Promise.resolve([null, null]); })).then(function (prints) {
+      if (run !== dupeCheck) return; // picked again meanwhile
+      var known = {};
+      document.querySelectorAll('#photo-manager .photo-tile[data-hash]').forEach(function (t) {
+        var removing = t.querySelector('input[name="remove_photos[]"]');
+        if (!removing || !removing.checked) known[t.getAttribute('data-hash')] = 'on';
+      });
+      var count = 0;
+      tiles.forEach(function (tile, i) {
+        var old = tile.querySelector('.photo-dupe-flag');
+        if (old) old.remove();
+        var hash = prints[i][0];
+        var other = prints[i][1];
+        var already = (hash && known[hash]) || (other && known[other]);
+        if (hash) known[hash] = known[hash] || 'new';
+        if (other) known[other] = known[other] || 'new';
+        if (!already) return;
+        count++;
+        var flag = document.createElement('p');
+        flag.className = 'photo-dupe-flag';
+        flag.textContent = already === 'on' ? 'This looks like a photo that\'s already on the listing. ' : 'You\'ve picked this photo twice. ';
+        if (canReorderNew) {
+          var drop = document.createElement('button');
+          drop.type = 'button';
+          drop.className = 'button small ghost';
+          drop.textContent = 'Take it out';
+          drop.addEventListener('click', function () {
+            tile.remove();
+            syncNewPhotoFiles(null);
+            var left = box.querySelectorAll('.photo-tile').length;
+            box.hidden = left === 0;
+            flagDuplicatePhotos();
+            var countNote = document.getElementById('photos-note');
+            if (countNote) countNote.textContent = left ? left + (left === 1 ? ' photo' : ' photos') + ' selected.' : '';
+          });
+          flag.appendChild(drop);
+        }
+        tile.insertBefore(flag, tile.querySelector('label'));
+      });
+      note.hidden = count === 0;
+      note.textContent = count === 0 ? '' : (count === 1 ? 'One photo looks like a copy' : count + ' photos look like copies')
+        + '. Copies are left out when you save, so you can leave ' + (count === 1 ? 'it' : 'them') + ' or take ' + (count === 1 ? 'it' : 'them') + ' out now.';
+    });
+  }
+  // Ticking "Remove" on a photo that's already there changes what counts as a copy.
+  document.addEventListener('change', function (ev) {
+    if (ev.target.matches && ev.target.matches('#photo-manager input[name="remove_photos[]"]')) flagDuplicatePhotos();
+  });
   var canReorderNew = (function () {
     try { return !!new DataTransfer().items; } catch (e) { return false; }
   })();
@@ -1718,6 +2069,13 @@
     var save = function () {
       clearTimeout(timer);
       if (initial === null) return;
+      // Auto-save can turn a new listing into a saved draft, which gives the form a new key:
+      // move to it, and forget the "new listing" copy (the server has it now).
+      var currentKey = DRAFT_PREFIX + draftForm.getAttribute('data-draft');
+      if (currentKey !== key) {
+        try { storage.removeItem(key); } catch (e) { /* ignore */ }
+        key = currentKey;
+      }
       var fields = collect();
       var json = JSON.stringify(fields);
       try {
@@ -1775,6 +2133,87 @@
     draftForm.parentNode.insertBefore(notice, draftForm);
     initial = ''; // the restored copy counts as changed, so it keeps being saved
   });
+
+  // Listing form auto-save (listing-autosave.php): new listings and drafts are saved quietly
+  // as a draft about once a minute while they're being changed, and when the page is hidden.
+  // Photos aren't sent; they upload when the form itself is saved.
+  var autoForm = document.querySelector('form[data-autosave]');
+  if (autoForm && window.fetch && window.FormData) {
+    var autoStatus = document.getElementById('autosave-status');
+    var autoUrl = autoForm.getAttribute('data-autosave');
+    var draftId = parseInt(autoForm.getAttribute('data-draft-id'), 10) || 0;
+    var autoDirty = false;
+    var autoStopped = false;
+    var autoPending = null;
+    var autoTitle = autoForm.querySelector('#title');
+    var setAutoStatus = function (text) { if (autoStatus) autoStatus.textContent = text; };
+    var markDirty = function (ev) {
+      if (ev.target && ev.target.type === 'file') return;
+      autoDirty = true;
+    };
+    autoForm.addEventListener('input', markDirty);
+    autoForm.addEventListener('change', markDirty);
+
+    var autoBody = function () {
+      var data = new FormData(autoForm);
+      ['photos[]', 'new_photo_alt[]', 'move_photo', 'save_as', 'remove_photos[]', 'photo_rotate', 'photo_order[]'].forEach(function (n) { data.delete(n); });
+      data.set('draft_id', String(draftId));
+      return data;
+    };
+    var becameDraft = function (id) {
+      draftId = id;
+      autoForm.setAttribute('data-draft-id', String(id));
+      // The form now saves (and publishes) that draft, rather than making another listing.
+      autoForm.setAttribute('action', 'listing-form?id=' + id);
+      var base = autoForm.getAttribute('data-draft-base');
+      if (base) autoForm.setAttribute('data-draft', base + id);
+      if (window.history && history.replaceState) history.replaceState(history.state, '', 'listing-form?id=' + id);
+    };
+    var autoSave = function (keepalive) {
+      if (autoStopped || autoPending || !autoDirty) return autoPending;
+      if (!autoTitle || autoTitle.value.trim().length < 3) return null; // a draft needs a title
+      autoDirty = false;
+      setAutoStatus('Saving draft…');
+      autoPending = fetch(autoUrl, {
+        method: 'POST', body: autoBody(), credentials: 'same-origin', keepalive: !!keepalive,
+        headers: { Accept: 'application/json' }
+      }).then(function (res) { return res.json(); }).then(function (json) {
+        if (json && json.saved) {
+          if (!draftId && json.id) becameDraft(json.id);
+          var now = new Date();
+          setAutoStatus('Draft saved at ' + now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '. Photos are added when you save.');
+        } else if (json && json.stop) {
+          autoStopped = true;
+          setAutoStatus('');
+        } else {
+          setAutoStatus(json && json.error ? json.error : '');
+        }
+      }).catch(function () {
+        autoDirty = true; // try again next time
+        setAutoStatus('Couldn\'t save the draft just now. We\'ll try again.');
+      }).then(function () { autoPending = null; });
+      return autoPending;
+    };
+    var autoTimer = setInterval(function () { autoSave(false); }, 60000);
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'hidden') autoSave(true);
+    });
+    // Saving or publishing: wait for an auto-save that's on its way (so a new listing doesn't
+    // become two), then send the form to the draft it created.
+    var resubmitting = false;
+    autoForm.addEventListener('submit', function (ev) {
+      clearInterval(autoTimer);
+      autoStopped = true;
+      if (resubmitting || !autoPending) return;
+      ev.preventDefault();
+      var submitter = ev.submitter || null;
+      autoPending.then(function () {
+        resubmitting = true;
+        if (autoForm.requestSubmit) autoForm.requestSubmit(submitter && submitter.form === autoForm ? submitter : undefined);
+        else autoForm.submit();
+      });
+    }, true);
+  }
 
   // Announcements: dismiss without reloading (the server remembers it in a cookie, so the
   // plain form still works without JavaScript).
@@ -2004,6 +2443,21 @@
         var button = document.createElement('button');
         button.type = 'submit';
         button.className = 'notify-open';
+        if (item.icon && item.icon.length === 2) { // the same icon as the Notifications page (NOTIFICATION_ICONS)
+          var icon = document.createElement('span');
+          icon.className = 'notify-icon notify-icon-' + String(item.icon[0]).replace(/[^a-z]/g, '');
+          icon.setAttribute('aria-hidden', 'true');
+          var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          svg.setAttribute('viewBox', '0 0 24 24');
+          svg.setAttribute('width', '18');
+          svg.setAttribute('height', '18');
+          svg.setAttribute('focusable', 'false');
+          var path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          path.setAttribute('d', String(item.icon[1]));
+          svg.appendChild(path);
+          icon.appendChild(svg);
+          button.appendChild(icon);
+        }
         var title = document.createElement('strong');
         title.textContent = item.title;
         button.appendChild(title);
@@ -2113,7 +2567,8 @@
         method: 'POST',
         headers: { 'Accept': 'application/json' },
         body: new URLSearchParams({ csrf: tokenInput.value, name: box.getAttribute('data-preference'), value: box.open ? '0' : '1' }),
-        credentials: 'same-origin'
+        credentials: 'same-origin',
+        keepalive: true // still saved if a message is sent (and the page reloads) straight after
       }).catch(function () { /* offline: it just isn't remembered this time */ });
     });
   });
@@ -2682,6 +3137,29 @@
   });
 })();
 
+/* "Need a break?" on My Listings is folded away; a link to #pause opens it. */
+(function () {
+  var fold = document.querySelector('details.pause-fold');
+  if (!fold) return;
+  var openIfLinked = function () { if (window.location.hash === '#pause') fold.open = true; };
+  openIfLinked();
+  window.addEventListener('hashchange', openIfLinked);
+})();
+
+/* Profile QR code: closes on Escape or a click elsewhere; the link box selects itself for copying. */
+(function () {
+  var qr = document.querySelector('.profile-qr');
+  if (!qr) return;
+  document.addEventListener('click', function (ev) {
+    if (qr.open && !qr.contains(ev.target)) qr.open = false;
+  });
+  qr.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape' && qr.open) { qr.open = false; qr.querySelector('summary').focus(); }
+  });
+  var linkBox = qr.querySelector('.profile-link-copy input');
+  if (linkBox) linkBox.addEventListener('focus', function () { linkBox.select(); });
+})();
+
 /* Folding sections (Getting started, Recently viewed): <details> does the folding; this remembers
    which are folded on this device, in a cookie so the page arrives already folded next time. */
 (function () {
@@ -3115,6 +3593,29 @@
     closeOthers: function (name) { Object.keys(panels).forEach(function (k) { if (k !== name) panels[k](); }); }
   };
   form.classList.add('composer-js');
+  var row = form.querySelector('.composer-row');
+  // The photo and place panels float above the message box like the GIF picker, so the page
+  // doesn't grow; each gets a title and a close button. (Without JavaScript they open in place.)
+  var floatPanel = function (panel, title, onClose) {
+    panel.classList.add('composer-float');
+    if (row) row.insertBefore(panel, row.firstChild);
+    var head = document.createElement('div');
+    head.className = 'composer-float-head';
+    var h = document.createElement('strong');
+    h.textContent = title;
+    var x = document.createElement('button');
+    x.type = 'button';
+    x.className = 'composer-float-close';
+    x.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" focusable="false" width="18" height="18"><path d="M6 6l12 12M18 6 6 18"/></svg><span class="sr-only">Close</span>';
+    x.addEventListener('click', function () { onClose(); box.focus(); });
+    head.appendChild(h);
+    head.appendChild(x);
+    var summary = panel.querySelector('summary');
+    panel.insertBefore(head, summary ? summary.nextSibling : panel.firstChild);
+  };
+
+  // Photos, step by step: 1. choose them (several at once; each goes into one of the photo
+  // slots the server expects), 2. describe them, then add them to the message or send now.
   var photoToggle = document.getElementById('photo-toggle');
   var photoPanel = document.getElementById('photo-panel');
   if (photoToggle && photoPanel) {
@@ -3123,16 +3624,224 @@
       if (on) window.eeComposer.closeOthers('photo');
       photoPanel.open = on;
       photoToggle.setAttribute('aria-expanded', on ? 'true' : 'false');
+      if (on) photoStep('choose');
     };
-    photoToggle.addEventListener('click', function () { setPhotos(!photoPanel.open); });
-    window.eeComposer.register('photo', function () { setPhotos(false); });
-    if (photoPanel.open) photoToggle.setAttribute('aria-expanded', 'true');
+    floatPanel(photoPanel, 'Add photos', function () { setPhotos(false); });
+    photoPanel.classList.add('photo-steps');
+    var rows = Array.prototype.slice.call(photoPanel.querySelectorAll('.message-photo-row'));
+    var fileOf = function (r) { return r.querySelector('input[type="file"]'); };
+    var chosenRows = function () { return rows.filter(function (r) { var f = fileOf(r); return f.files && f.files.length; }); };
     var count = document.getElementById('photo-count');
-    photoPanel.addEventListener('change', function () {
-      var n = Array.prototype.filter.call(photoPanel.querySelectorAll('input[type="file"]'), function (i) { return i.files && i.files.length; }).length;
-      count.textContent = n ? String(n) : '';
-      count.hidden = !n;
+
+    // Step 1: a "Choose photos" button (picks several) and the chosen ones as thumbnails.
+    var choose = document.createElement('div');
+    choose.className = 'photo-step photo-step-choose';
+    var picker = document.createElement('input');
+    picker.type = 'file';
+    picker.multiple = true;
+    picker.accept = 'image/jpeg,image/png,image/webp,image/gif';
+    picker.className = 'sr-only';
+    picker.tabIndex = -1;
+    picker.setAttribute('aria-hidden', 'true');
+    var pick = document.createElement('button');
+    pick.type = 'button';
+    pick.className = 'photo-pick';
+    pick.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" focusable="false" width="28" height="28"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="m21 15-4.5-4.5L8 19"/></svg><span class="photo-pick-text">Choose photos</span>';
+    var thumbs = document.createElement('ul');
+    thumbs.className = 'photo-thumbs';
+    choose.appendChild(picker);
+    choose.appendChild(pick);
+    choose.appendChild(thumbs);
+    // Step 2: each chosen photo's description (the rows' own inputs), shown with its thumbnail.
+    var describe = document.createElement('div');
+    describe.className = 'photo-step photo-step-describe';
+    var describeHint = document.createElement('p');
+    describeHint.className = 'hint';
+    describeHint.textContent = 'Optional: a few words for people who use screen readers, e.g. “The care label, size 14”.';
+    describe.appendChild(describeHint);
+    rows.forEach(function (r) { describe.appendChild(r); });
+    var nav = document.createElement('div');
+    nav.className = 'photo-step-nav';
+    nav.innerHTML = '<button type="button" class="button small ghost photo-back">Back</button><span class="photo-progress" aria-live="polite"></span>'
+      + '<button type="button" class="button small photo-next">Next</button>'
+      + '<button type="button" class="button small ghost photo-done">Add to message</button>'
+      + '<button type="button" class="button small photo-send">Send now</button>';
+    var intro = photoPanel.querySelector(':scope > .hint');
+    photoPanel.appendChild(choose);
+    photoPanel.appendChild(describe);
+    photoPanel.appendChild(nav);
+    if (intro) photoPanel.insertBefore(intro, choose);
+
+    var readThumb = function (file, img) {
+      if (!window.FileReader || !/^image\//.test(file.type)) return;
+      var reader = new FileReader();
+      reader.onload = function () { img.src = reader.result; }; // a data: address (the page only loads images from this site or data:)
+      reader.readAsDataURL(file);
+    };
+    var refresh = function () {
+      var chosen = chosenRows();
+      count.textContent = chosen.length ? String(chosen.length) : '';
+      count.hidden = !chosen.length;
+      while (thumbs.firstChild) thumbs.removeChild(thumbs.firstChild);
+      chosen.forEach(function (r, i) {
+        var file = fileOf(r).files[0];
+        var li = document.createElement('li');
+        var img = document.createElement('img');
+        img.alt = '';
+        img.setAttribute('data-no-lightbox', '');
+        readThumb(file, img);
+        var remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'photo-thumb-remove';
+        remove.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" focusable="false" width="14" height="14"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+        var label = document.createElement('span');
+        label.className = 'sr-only';
+        label.textContent = 'Remove photo ' + (i + 1) + ' (' + file.name + ')';
+        remove.appendChild(label);
+        remove.addEventListener('click', function () {
+          fileOf(r).value = '';
+          r.querySelector('input:not([type="file"])').value = '';
+          refresh();
+          pick.focus();
+        });
+        li.appendChild(img);
+        li.appendChild(remove);
+        thumbs.appendChild(li);
+        // The thumbnail by its description too.
+        var rowImg = r.querySelector('.photo-row-thumb');
+        if (!rowImg) {
+          rowImg = document.createElement('img');
+          rowImg.className = 'photo-row-thumb';
+          rowImg.alt = '';
+          rowImg.setAttribute('data-no-lightbox', '');
+          var legend = r.querySelector('legend');
+          r.insertBefore(rowImg, legend ? legend.nextSibling : r.firstChild);
+        }
+        readThumb(file, rowImg);
+      });
+      rows.forEach(function (r) { r.classList.toggle('has-photo', chosen.indexOf(r) !== -1); });
+      var full = chosen.length >= rows.length;
+      pick.disabled = full;
+      pick.querySelector('.photo-pick-text').textContent = full ? 'That’s the most for one message'
+        : (chosen.length ? 'Add more photos' : 'Choose photos');
+      updateNav();
+    };
+    var step = 'choose';
+    var updateNav = function () {
+      var some = chosenRows().length > 0;
+      nav.querySelector('.photo-back').hidden = step === 'choose';
+      nav.querySelector('.photo-next').hidden = step !== 'choose';
+      nav.querySelector('.photo-next').disabled = !some;
+      nav.querySelector('.photo-done').hidden = step === 'choose';
+      nav.querySelector('.photo-send').hidden = step === 'choose';
+      nav.querySelector('.photo-progress').textContent = 'Step ' + (step === 'choose' ? 1 : 2) + ' of 2';
+    };
+    var photoStep = function (name) {
+      step = name;
+      photoPanel.setAttribute('data-step', name);
+      updateNav();
+    };
+    pick.addEventListener('click', function () {
+      // Where the browser can't put several files into separate slots, choose one at a time.
+      if (typeof DataTransfer !== 'function') {
+        var empty = rows.filter(function (r) { var f = fileOf(r); return !(f.files && f.files.length); })[0];
+        if (empty) fileOf(empty).click();
+        return;
+      }
+      picker.click();
     });
+    // Puts files (chosen, pasted or dropped) into the empty photo slots; returns how many fitted.
+    var addFiles = function (files) {
+      var added = 0;
+      Array.prototype.forEach.call(files, function (file) {
+        if (!/^image\//.test(file.type)) return;
+        var empty = rows.filter(function (r) { var f = fileOf(r); return !(f.files && f.files.length); })[0];
+        if (!empty) return;
+        try {
+          var dt = new DataTransfer();
+          dt.items.add(file);
+          fileOf(empty).files = dt.files;
+          added++;
+        } catch (e) { /* left for the one-at-a-time way */ }
+      });
+      refresh();
+      return added;
+    };
+    picker.addEventListener('change', function () {
+      addFiles(picker.files);
+      picker.value = '';
+    });
+    // Paste a photo into the message box, or drop one on the message area: the photo steps
+    // open with it already added.
+    var takeImages = function (files) {
+      if (typeof DataTransfer !== 'function') return false;
+      var images = Array.prototype.filter.call(files || [], function (f) { return /^image\//.test(f.type); });
+      if (!images.length) return false;
+      addFiles(images); // if every slot is full, the panel says so
+      setPhotos(true);
+      return true;
+    };
+    box.addEventListener('paste', function (ev) {
+      var files = ev.clipboardData && ev.clipboardData.files;
+      if (files && files.length && takeImages(files)) ev.preventDefault(); // text still pastes as normal
+    });
+    var dropZone = form;
+    var dragDepth = 0;
+    var hasFiles = function (ev) {
+      return ev.dataTransfer && Array.prototype.indexOf.call(ev.dataTransfer.types || [], 'Files') !== -1;
+    };
+    dropZone.addEventListener('dragenter', function (ev) {
+      if (!hasFiles(ev)) return;
+      dragDepth++;
+      form.classList.add('is-dropping');
+    });
+    dropZone.addEventListener('dragover', function (ev) {
+      if (!hasFiles(ev)) return;
+      ev.preventDefault();
+      ev.dataTransfer.dropEffect = 'copy';
+    });
+    dropZone.addEventListener('dragleave', function (ev) {
+      if (!hasFiles(ev)) return;
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (!dragDepth) form.classList.remove('is-dropping');
+    });
+    dropZone.addEventListener('drop', function (ev) {
+      if (!hasFiles(ev)) return;
+      ev.preventDefault();
+      dragDepth = 0;
+      form.classList.remove('is-dropping');
+      takeImages(ev.dataTransfer.files);
+    });
+    rows.forEach(function (r) { fileOf(r).addEventListener('change', refresh); });
+    nav.querySelector('.photo-next').addEventListener('click', function () {
+      photoStep('describe');
+      var first = chosenRows()[0];
+      if (first) first.querySelector('input:not([type="file"])').focus();
+    });
+    nav.querySelector('.photo-back').addEventListener('click', function () { photoStep('choose'); pick.focus(); });
+    nav.querySelector('.photo-done').addEventListener('click', function () { setPhotos(false); box.focus(); });
+    nav.querySelector('.photo-send').addEventListener('click', function () {
+      setPhotos(false);
+      if (form.requestSubmit) form.requestSubmit(send); else form.submit();
+    });
+    photoToggle.addEventListener('click', function () { setPhotos(!photoPanel.open); });
+    window.eeComposer.register('photo', function () { photoPanel.open = false; photoToggle.setAttribute('aria-expanded', 'false'); });
+    if (photoPanel.open) { photoToggle.setAttribute('aria-expanded', 'true'); photoStep('choose'); }
+    refresh();
+  }
+  // Share an event or place: the pin opens the list (each choice sends the message with a card).
+  var placeToggle = document.getElementById('place-toggle');
+  var placePanel = document.getElementById('place-panel');
+  if (placeToggle && placePanel) {
+    placeToggle.hidden = false;
+    var setPlaces = function (on) {
+      if (on) window.eeComposer.closeOthers('place');
+      placePanel.open = on;
+      placeToggle.setAttribute('aria-expanded', on ? 'true' : 'false');
+    };
+    floatPanel(placePanel, 'Share an event or place', function () { setPlaces(false); });
+    placeToggle.addEventListener('click', function () { setPlaces(!placePanel.open); });
+    window.eeComposer.register('place', function () { setPlaces(false); });
   }
   var emojiToggle = document.getElementById('emoji-toggle');
   var emojiPanel = document.getElementById('emoji-panel');
@@ -3165,13 +3874,17 @@
   }
   // Clicking or tabbing outside an open picker (emoji or GIFs) closes it.
   var outside = function (target) {
-    return !target.closest('.composer-panel, #emoji-toggle, #gif-toggle, .emoji-popover');
+    return !target.closest('.composer-panel, .composer-float, #emoji-toggle, #gif-toggle, #photo-toggle, #place-toggle, .emoji-popover');
   };
+  var anyOpen = function () {
+    return form.querySelector('.composer-panel:not([hidden])') || (photoPanel && photoPanel.open) || (placePanel && placePanel.open);
+  };
+  // (Clicks on the page only: choosing files opens the system's picker, which isn't a click outside.)
   document.addEventListener('click', function (ev) {
-    if (outside(ev.target) && form.querySelector('.composer-panel:not([hidden])')) window.eeComposer.closeOthers('photo');
+    if (ev.target.isConnected && outside(ev.target) && anyOpen()) window.eeComposer.closeOthers('');
   });
   document.addEventListener('focusin', function (ev) {
-    if (outside(ev.target) && ev.target !== box && form.querySelector('.composer-panel:not([hidden])')) window.eeComposer.closeOthers('photo');
+    if (outside(ev.target) && ev.target !== box && anyOpen()) window.eeComposer.closeOthers('');
   });
   box.addEventListener('keydown', function (ev) {
     if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) {
@@ -3193,7 +3906,7 @@
   }
   form.addEventListener('keydown', function (ev) {
     if (ev.key !== 'Escape') return;
-    if (form.querySelector('.composer-panel:not([hidden])') || (photoPanel && photoPanel.open)) {
+    if (form.querySelector('.composer-panel:not([hidden])') || (photoPanel && photoPanel.open) || (placePanel && placePanel.open)) {
       ev.stopPropagation();
       window.eeComposer.closeOthers('');
       box.focus();
@@ -3363,7 +4076,7 @@
       var other = sizeField.querySelector('.size-other');
       var size = select ? select.value : '';
       var hasSize = size !== '' && (size !== select.options[select.options.length - 1].value || (other && other.value.trim() !== ''));
-      tips.push({ done: hasSize, text: 'Add a size, so it shows up for people filtering by size or using “Might fit me”.' });
+      tips.push({ done: hasSize, text: 'Add a size, so it shows up for people filtering by size or using “Fits me”.' });
     }
     var brand = detailState(brandKeys);
     if (brand !== null) tips.push({ done: brand, text: 'Add the brand or maker. People can pick brands from a list on Browse.' });
@@ -4045,4 +4758,348 @@
       showBox(false);
     }
   }, 15000);
+})();
+
+/* "Meet up" in the conversation toolbar opens the meet-up plans in a popup, step by step:
+   1. where (one of the site's events, or somewhere else), 2. when and where (somewhere else only),
+   3. a note, with a summary, then send. Existing plans are shown first, with "Suggest a meet-up".
+   Without JavaScript (or without <dialog>), the link goes to the section on the page, where the
+   steps all show at once. */
+(function () {
+  var open = document.getElementById('meetup-open');
+  var plans = document.getElementById('meetup-plans');
+  var section = document.getElementById('meetup-proposals');
+  if (!open || !plans || !section) return;
+  var dialog = document.createElement('dialog');
+  if (typeof dialog.showModal !== 'function') {
+    open.addEventListener('click', function () { plans.open = true; });
+    return;
+  }
+  dialog.className = 'meetup-dialog';
+  dialog.setAttribute('aria-labelledby', 'meetup-plans-title');
+  var close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'meetup-dialog-close';
+  close.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" focusable="false" width="20" height="20"><path d="M6 6l12 12M18 6 6 18"/></svg><span class="sr-only">Close</span>';
+  dialog.appendChild(close);
+  dialog.appendChild(section); // the same section (and ids), so live updates to the plans still work
+  document.body.appendChild(dialog);
+  plans.hidden = true;
+  section.classList.add('is-stepped');
+  open.setAttribute('role', 'button');
+  open.setAttribute('aria-haspopup', 'dialog');
+
+  var form = document.getElementById('meetup-proposal-form');
+  var start = document.getElementById('meetup-start');
+  var startWrap = start && start.parentNode;
+  var steps = form ? Array.prototype.slice.call(form.querySelectorAll('.meetup-step')) : [];
+  var summary = document.getElementById('meetup-summary');
+  var nav = null;
+  var current = -1;
+
+  var chosen = function () {
+    var radio = form && form.querySelector('input[name="meetup_id"]:checked');
+    return radio ? radio : null;
+  };
+  var customChosen = function () {
+    var radio = chosen();
+    return !form.querySelector('input[name="meetup_id"]') || (radio && radio.value === '0');
+  };
+  // The steps that apply: "when and where" only for somewhere else.
+  var activeSteps = function () {
+    return steps.filter(function (step) { return step.dataset.customOnly !== '1' || customChosen(); });
+  };
+  var hasPlans = function () { return !!section.querySelector('.meetup-proposal'); };
+
+  var setRequired = function () {
+    ['proposal-time', 'proposal-location'].forEach(function (id) {
+      var field = document.getElementById(id);
+      if (field) field.required = !!customChosen();
+    });
+  };
+  var fillSummary = function () {
+    if (!summary) return;
+    var radio = chosen();
+    var text = '';
+    if (radio && radio.value !== '0') {
+      text = radio.getAttribute('data-summary') || '';
+    } else {
+      var when = document.getElementById('proposal-time');
+      var where = document.getElementById('proposal-location');
+      if (when && when.value) {
+        var d = new Date(when.value);
+        text = isNaN(d) ? when.value : d.toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+      }
+      if (where && where.value.trim()) text += (text ? ', ' : '') + where.value.trim();
+    }
+    summary.textContent = text ? 'You’re suggesting: ' + text : '';
+    summary.hidden = !text;
+  };
+
+  var buildNav = function () {
+    nav = document.createElement('div');
+    nav.className = 'meetup-step-nav';
+    var back = document.createElement('button');
+    back.type = 'button';
+    back.className = 'button ghost meetup-back';
+    back.textContent = 'Back';
+    var progress = document.createElement('p');
+    progress.className = 'meetup-progress';
+    progress.setAttribute('aria-live', 'polite');
+    var next = document.createElement('button');
+    next.type = 'button';
+    next.className = 'button meetup-next';
+    next.textContent = 'Next';
+    nav.appendChild(back);
+    nav.appendChild(progress);
+    nav.appendChild(next);
+    form.appendChild(nav);
+    back.addEventListener('click', function () {
+      if (current > 0) showStep(current - 1);
+      else if (hasPlans()) showPlans();
+    });
+    next.addEventListener('click', function () {
+      var step = activeSteps()[current];
+      var fields = step ? step.querySelectorAll('input, select, textarea') : [];
+      for (var i = 0; i < fields.length; i++) {
+        if (!fields[i].checkValidity()) { fields[i].reportValidity(); return; }
+      }
+      showStep(current + 1);
+    });
+  };
+
+  var showStep = function (index) {
+    if (!form) return;
+    setRequired();
+    var list = activeSteps();
+    index = Math.max(0, Math.min(index, list.length - 1));
+    current = index;
+    section.dataset.view = 'steps';
+    if (startWrap) startWrap.hidden = true;
+    steps.forEach(function (step) { step.hidden = step !== list[index]; });
+    if (!nav) buildNav();
+    nav.querySelector('.meetup-back').hidden = index === 0 && !hasPlans();
+    nav.querySelector('.meetup-next').hidden = index === list.length - 1;
+    nav.querySelector('.meetup-progress').textContent = 'Step ' + (index + 1) + ' of ' + list.length;
+    if (index === list.length - 1) fillSummary();
+    var legend = list[index].querySelector('legend');
+    if (legend) {
+      legend.tabIndex = -1;
+      legend.focus();
+    }
+  };
+  var showPlans = function () {
+    section.dataset.view = 'plans';
+    steps.forEach(function (step) { step.hidden = true; });
+    if (nav) nav.hidden = true;
+    if (startWrap) startWrap.hidden = false;
+    var title = document.getElementById('meetup-plans-title');
+    if (title) title.focus();
+  };
+  if (start) start.addEventListener('click', function () { if (nav) nav.hidden = false; showStep(0); });
+  if (form) {
+    form.addEventListener('change', function (event) {
+      if (event.target.name === 'meetup_id') setRequired();
+    });
+  }
+
+  var show = function () {
+    if (!dialog.open) dialog.showModal();
+    open.classList.add('is-open');
+    open.setAttribute('aria-expanded', 'true');
+    if (hasPlans() || !form) {
+      showPlans();
+    } else {
+      if (nav) nav.hidden = false;
+      showStep(0);
+    }
+  };
+  open.setAttribute('aria-expanded', 'false');
+  open.addEventListener('click', function (event) {
+    event.preventDefault();
+    show();
+  });
+  close.addEventListener('click', function () { dialog.close(); });
+  // A click on the dimmed background closes it too.
+  dialog.addEventListener('click', function (event) { if (event.target === dialog) dialog.close(); });
+  dialog.addEventListener('close', function () {
+    open.classList.remove('is-open');
+    open.setAttribute('aria-expanded', 'false');
+    open.focus();
+  });
+  // Esc closes the popup, not the whole site (the quick exit listens for Esc too).
+  dialog.addEventListener('keydown', function (event) { if (event.key === 'Escape') event.stopPropagation(); });
+  if (/^#meetup-(plans|proposals)$/.test(window.location.hash)) show();
+})();
+
+/* "Make an offer" in the conversation toolbar: the price box gets the cursor when it opens, and
+   the listing page's "Make an offer" link (…#make-offer) opens it straight away. */
+(function () {
+  var menu = document.getElementById('make-offer');
+  if (!menu) return;
+  var input = document.getElementById('tb-offer-amount');
+  menu.addEventListener('toggle', function () { if (menu.open && input) input.focus(); });
+  if (window.location.hash === '#make-offer') {
+    menu.open = true;
+    menu.scrollIntoView({ block: 'nearest' });
+  }
+})();
+
+// Search buttons (Messages, beside the filter chips; Browse, at the end of the category bar).
+// Opening one puts the cursor in the box; Esc or a click elsewhere closes it (unless something new has been typed).
+(function () {
+  document.querySelectorAll('.message-search-toggle, .browse-search-toggle').forEach(function (toggle) {
+    var box = toggle.querySelector('input[type=search]');
+    toggle.addEventListener('toggle', function () {
+      if (toggle.open && box) box.focus();
+    });
+    toggle.addEventListener('keydown', function (ev) {
+      if (ev.key !== 'Escape' || !toggle.open) return;
+      ev.stopPropagation(); // not the quick-exit double Esc
+      toggle.open = false;
+      toggle.querySelector('summary').focus();
+    });
+    document.addEventListener('click', function (ev) {
+      if (toggle.open && !toggle.contains(ev.target) && (!box || box.value.trim() === '' || box.value === box.defaultValue)) toggle.open = false;
+    });
+  });
+})();
+
+// Undo send: a message waits a few seconds in this browser before it goes, with an Undo button,
+// so nothing reaches the other member (and nobody is notified) if it's taken back. Without
+// JavaScript it sends straight away.
+(function () {
+  var form = document.querySelector('form.reply');
+  var box = form && form.querySelector('textarea[name="body"]');
+  if (!form || !box || !form.requestSubmit) return;
+  var UNDO_SECONDS = 5;
+  var passing = false;
+  var pending = null;
+  var hasContent = function (submitter) {
+    if (submitter && submitter.name && submitter.value) return true; // a quick reply or "On my way"
+    if (box.value.trim() !== '') return true;
+    var gif = form.querySelector('input[name="gif_id"]');
+    if (gif && gif.value) return true;
+    return Array.prototype.some.call(form.querySelectorAll('input[type="file"]'), function (f) { return f.files && f.files.length; });
+  };
+  var cancel = function () {
+    if (!pending) return;
+    clearInterval(pending.timer);
+    pending.bar.remove();
+    form.classList.remove('is-sending-soon');
+    pending = null;
+  };
+  document.addEventListener('submit', function (ev) {
+    if (ev.target !== form || ev.defaultPrevented) return;
+    if (passing) { passing = false; return; } // the countdown finished: send it
+    if (pending) { ev.preventDefault(); return; } // already counting down
+    var submitter = ev.submitter && ev.submitter.form === form ? ev.submitter : null;
+    if (!hasContent(submitter)) return; // nothing to send: let the server say so
+    ev.preventDefault();
+    var left = UNDO_SECONDS;
+    var bar = document.createElement('div');
+    bar.className = 'undo-send';
+    var text = document.createElement('span');
+    text.setAttribute('role', 'status');
+    var undo = document.createElement('button');
+    undo.type = 'button';
+    undo.className = 'button small';
+    undo.textContent = 'Undo';
+    var now = document.createElement('button');
+    now.type = 'button';
+    now.className = 'button small ghost';
+    now.textContent = 'Send now';
+    bar.appendChild(text);
+    bar.appendChild(undo);
+    bar.appendChild(now);
+    var row = form.querySelector('.composer-row');
+    form.insertBefore(bar, row || form.firstChild);
+    form.classList.add('is-sending-soon');
+    var go = function () {
+      cancel();
+      passing = true;
+      form.requestSubmit(submitter || undefined);
+    };
+    var tick = function () {
+      text.textContent = 'Sending in ' + left + '…';
+      if (left-- <= 0) go();
+    };
+    pending = { bar: bar, timer: setInterval(tick, 1000) };
+    text.textContent = 'Sending in ' + left + '…';
+    left--;
+    undo.addEventListener('click', function () {
+      cancel();
+      text.textContent = '';
+      box.focus();
+    });
+    now.addEventListener('click', go);
+  });
+  // Esc in the message box while it's waiting: the same as Undo.
+  box.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape' && pending) {
+      ev.stopPropagation(); // not the quick-exit double Esc
+      cancel();
+    }
+  });
+})();
+
+// Conversations: "Add a private note" in the More menu opens the note box here, no reload.
+(function () {
+  var note = document.getElementById('private-note');
+  if (!note) return;
+  var open = function () {
+    note.hidden = false;
+    note.open = true;
+    var more = document.querySelector('.tb-more');
+    if (more) more.open = false;
+    note.scrollIntoView({ block: 'nearest' });
+    var input = note.querySelector('textarea');
+    if (input) input.focus();
+  };
+  document.addEventListener('click', function (ev) {
+    var link = ev.target.closest && ev.target.closest('[data-open-note]');
+    if (!link) return;
+    ev.preventDefault();
+    open();
+  });
+  if (note.open) {
+    var input = note.querySelector('textarea');
+    if (input) input.focus();
+  }
+  // Esc closes it (and hides it again if there's no note yet).
+  note.addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Escape') return;
+    ev.stopPropagation(); // not the quick-exit double Esc
+    note.open = false;
+    if (note.querySelector('.private-note-edit').textContent.trim() === 'Add') note.hidden = true;
+  });
+})();
+
+// Links to other websites added after the page loaded (e.g. map links on meet-up cards that
+// arrive while a conversation is open) go through the warning page too, as route_external_links()
+// does for the page itself. Not the Exit site button, which must leave at once.
+(function () {
+  document.addEventListener('click', function (ev) {
+    if (ev.defaultPrevented || ev.button !== 0) return;
+    var link = ev.target.closest && ev.target.closest('a[href]');
+    if (!link || link.id === 'quick-exit' || link.hasAttribute('data-direct')) return;
+    var url;
+    try { url = new URL(link.href, window.location.href); } catch (e) { return; }
+    if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.hostname === window.location.hostname) return;
+    ev.preventDefault();
+    var warning = 'leaving?to=' + encodeURIComponent(url.href);
+    if (link.target === '_blank' || ev.ctrlKey || ev.metaKey || ev.shiftKey) {
+      window.open(warning, '_blank', 'noopener');
+    } else {
+      window.location.href = warning;
+    }
+  });
+  // "Stay on the site" goes back to the page the link was on, when there is one.
+  var back = document.querySelector('[data-leaving-back]');
+  if (back && window.history.length > 1 && document.referrer.indexOf(window.location.origin) === 0) {
+    back.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      window.history.back();
+    });
+  }
 })();

@@ -12,11 +12,39 @@ declare(strict_types=1);
  */
 
 const DEMO_PREFIX = 'demo_';
-const DEMO_SEED_VERSION = '6';      // bump to rebuild the demo data
+const DEMO_SEED_VERSION = '11';      // bump to rebuild the demo data
 const DEMO_RESEED_HOURS = 24;       // refresh daily so dates ("listed 3 hours ago") stay realistic
 
 /** Pages that still accept form submissions in the demo (they don't change anything that lasts). */
-const DEMO_ALLOWED_POSTS = ['demo', 'messages-poll', 'logout', 'announcement-dismiss', 'place-search', 'accessibility', 'session-ping', 'search-suggest', 'recently-viewed', 'unread-count', 'preference', 'typing']; // logging out simply leaves the demo; dismissing only sets a cookie
+const DEMO_ALLOWED_POSTS = ['demo', 'messages-poll', 'logout', 'announcement-dismiss', 'place-search', 'accessibility', 'session-ping', 'search-suggest', 'recently-viewed', 'unread-count', 'preference', 'typing', 'gif-search']; // GIF searches only read; logging out simply leaves the demo; dismissing only sets a cookie
+
+/**
+ * Settings the demo borrows from the real site rather than its own demo_settings: with a GIPHY key
+ * saved, the demo's GIF button works too (searches still go through this server). Demo visitors are
+ * never admins, so the key is never shown to them.
+ */
+const DEMO_SITE_SETTINGS = ['giphy_api_key', 'gif_rating', 'feature_gifs'];
+
+/** The demo's settings, with DEMO_SITE_SETTINGS taken from the real site (used by setting()). */
+function demo_with_site_settings(array $settings): array
+{
+    $pdo = db();
+    if (!$pdo instanceof DemoPDO) {
+        return $settings;
+    }
+    try {
+        $site = $pdo->siteSettings(DEMO_SITE_SETTINGS);
+    } catch (Throwable) {
+        return $settings;
+    }
+    foreach (DEMO_SITE_SETTINGS as $name) {
+        unset($settings[$name]);
+        if (isset($site[$name])) {
+            $settings[$name] = $site[$name];
+        }
+    }
+    return $settings;
+}
 
 function demo_active(): bool
 {
@@ -73,6 +101,14 @@ class DemoPDO extends PDO
     public function exec(string $statement): int|false
     {
         return parent::exec(demo_sql($statement));
+    }
+
+    /** Some of the real site's settings (not the demo's), read without the demo_ rewrite. */
+    public function siteSettings(array $names): array
+    {
+        $stmt = parent::prepare('SELECT name, value FROM settings WHERE name IN (' . implode(', ', array_fill(0, count($names), '?')) . ')');
+        $stmt->execute(array_values($names));
+        return $stmt->fetchAll(PDO::FETCH_KEY_PAIR);
     }
 
     /** Starts the transaction that will be thrown away when the page ends. */
@@ -153,6 +189,12 @@ function demo_ensure_seeded(DemoPDO $pdo): void
     }
     try {
         require_once __DIR__ . '/demo_seed.php';
+        // GIFs fetched for the last demo (stored as uploads); removed once the new demo is in place.
+        try {
+            $oldUploads = $pdo->query('SELECT file FROM message_photos')->fetchAll(PDO::FETCH_COLUMN);
+        } catch (Throwable) {
+            $oldUploads = [];
+        }
         $pdo->exec('SET FOREIGN_KEY_CHECKS = 0');
         foreach (demo_table_names() as $table) {
             $pdo->exec("DELETE FROM {$table}"); // rewritten to the demo_ table
@@ -169,9 +211,38 @@ function demo_ensure_seeded(DemoPDO $pdo): void
         $pdo->prepare('INSERT INTO settings (name, value) VALUES (?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value)')
             ->execute(['demo_seeded', DEMO_SEED_VERSION . '|' . time()]);
         setting(''); // the demo's settings were just rebuilt
+        foreach ($oldUploads as $file) {
+            delete_photo((string) $file); // only ever uploaded names, never the demo's own images
+        }
     } finally {
         $pdo->query("SELECT RELEASE_LOCK('euphoria-demo-seed')");
     }
+}
+
+/**
+ * GIFs for the demo's conversations: [key => [file, description]]. With a GIPHY key (borrowed from
+ * the real site, see DEMO_SITE_SETTINGS) it fetches real ones, stored like any GIF a member sends;
+ * otherwise, or if GIPHY can't be reached, the demo's own (images/demo/demo-gif-*.gif).
+ */
+function demo_gifs(): array
+{
+    $gifs = [
+        'party' => ['demo-gif-confetti.gif', 'GIF: confetti falling', 'yay celebrate'],
+        'hearts' => ['demo-gif-hearts.gif', 'GIF: a pink heart beating', 'love heart'],
+    ];
+    if (function_exists('gifs_ready') && gifs_ready()) {
+        foreach ($gifs as $key => [, , $search]) {
+            try {
+                $found = gif_search($search)[0] ?? null;
+                if ($found !== null) {
+                    $gifs[$key] = [store_gif_photo($found['id']), 'GIF' . ($found['title'] !== '' ? ': ' . $found['title'] : ''), $search];
+                }
+            } catch (Throwable) {
+                // keep the demo's own
+            }
+        }
+    }
+    return array_map(static fn (array $gif): array => [$gif[0], $gif[1]], $gifs);
 }
 
 /**

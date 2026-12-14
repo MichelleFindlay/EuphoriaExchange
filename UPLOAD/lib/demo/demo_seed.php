@@ -110,6 +110,11 @@ function demo_seed(PDO $pdo): void
     $L['wool'] = $listing($riley, 'tech', 'craft', 'Box of knitting wool and needles', 'free', null, 'good', '', 'Lots of colours, plus a few patterns.', 150, ['craft_quantity_material' => 'Wool, about 20 balls']);
     $L['ukulele'] = $listing($kit, 'tech', 'instruments', 'Soprano ukulele', 'sell', 1800, 'good', '', 'Holds tune well, comes with a soft case.', 65, ['make_model' => 'Mahalo', 'instrument_status' => 'Tested, new strings']);
     $L['sold'] = $listing($alex, 'clothing', 'tops', 'Striped Breton top', 'sell', 500, 'good', 'M', 'Sold at the last swap.', 400, [], ['status' => 'done']);
+    // A draft Alex is still writing (only Alex sees it: "View drafts" on the listing form).
+    $listing($alex, 'clothing', 'outerwear', 'Purple faux-fur coat', 'sell', 2000, 'good', 'UK 14', 'Really warm, one button a bit loose. Still deciding on the price.', 6, ['colour' => 'purple'], ['status' => 'draft']);
+    // Recent price drops ("was £30"), so the price history shows on cards and listings.
+    $pdo->prepare('UPDATE listings SET was_price_pence = ?, price_dropped_at = ? WHERE id = ?')->execute([3000, $ago(20), $L['wig']]);
+    $pdo->prepare('UPDATE listings SET was_price_pence = ?, price_dropped_at = ? WHERE id = ?')->execute([2500, $ago(70), $L['keyboard']]);
 
     // Photos: a built-in illustration for every example listing (images/demo/demo-<name>.svg).
     $setPhoto = $pdo->prepare('UPDATE listings SET photo = ? WHERE id = ?');
@@ -224,8 +229,19 @@ function demo_seed(PDO $pdo): void
     };
     // Alex asks Sam about the binder; a meet-up is planned and completed.
     $msg($L['binder'], $alex, $sam, 'Hi Sam! Is the binder still available? I could come to the swap shop.', 30);
-    $msg($L['binder'], $sam, $alex, 'Yes it is! See you at the First Saturday Swap Shop?', 29);
+    $samYes = $ins('messages', ['listing_id' => $L['binder'], 'sender_id' => $sam, 'recipient_id' => $alex,
+        'body' => 'Yes it is! See you at the First Saturday Swap Shop? I\'ll be by the door from 11.', 'created_at' => $ago(29), 'read_at' => $ago(28.9)]);
+    $ins('message_stars', ['user_id' => $alex, 'message_id' => $samYes, 'created_at' => $ago(28.9)]); // the agreed time, starred
+    $ins('message_reactions', ['message_id' => $samYes, 'user_id' => $alex, 'reaction' => '🙏', 'created_at' => $ago(28.9)]);
     $msg($L['binder'], $alex, $sam, 'Perfect, see you there. Thank you!', 28);
+    // GIFs (the GIF button by the message box): real ones from GIPHY when the site has a key, or the demo's own.
+    $gifs = demo_gifs();
+    $gifMessage = function (int $listingId, int $from, int $to, array $gif, float $hoursAgo) use ($ins, $ago): void {
+        $id = $ins('messages', ['listing_id' => $listingId, 'sender_id' => $from, 'recipient_id' => $to, 'body' => '',
+            'created_at' => $ago($hoursAgo), 'read_at' => $ago($hoursAgo - 0.1)]);
+        $ins('message_photos', ['message_id' => $id, 'file' => $gif[0], 'alt_text' => $gif[1], 'position' => 0]);
+    };
+    $gifMessage($L['binder'], $sam, $alex, $gifs['party'], 27.9);
     $proposal = $ins('meetup_proposals', ['listing_id' => $L['binder'], 'proposer_id' => $alex, 'recipient_id' => $sam, 'meetup_id' => $monthly,
         'meetup_name' => 'First Saturday Swap Shop', 'starts_at' => $ago(6), 'location' => 'Community centre, Stroud',
         'status' => 'completed', 'proposer_completed_at' => $ago(4), 'recipient_completed_at' => $ago(3), 'created_at' => $ago(28)]);
@@ -234,12 +250,17 @@ function demo_seed(PDO $pdo): void
     $msg($L['boots'], $jordan, $alex, 'Hi Alex, love these boots! Would you take £9?', 5, true);
     $first = $ins('listing_offers', ['listing_id' => $L['boots'], 'buyer_id' => $jordan, 'seller_id' => $alex, 'made_by' => 'buyer',
         'amount_pence' => 900, 'status' => 'countered', 'created_at' => $ago(5), 'responded_at' => $ago(4)]);
-    $msg($L['boots'], $jordan, $alex, 'Offer: Jordan offered £9 for “Black ankle boots” (asking £12).', 5);
-    $ins('listing_offers', ['listing_id' => $L['boots'], 'buyer_id' => $jordan, 'seller_id' => $alex, 'made_by' => 'seller',
+    // Each offer is shown as a card on its message (offer_id), where it's answered.
+    $ins('messages', ['listing_id' => $L['boots'], 'sender_id' => $jordan, 'recipient_id' => $alex, 'offer_id' => $first,
+        'body' => 'Offer: Jordan offered £9 for “Black ankle boots” (asking £12).', 'created_at' => $ago(5), 'read_at' => $ago(4.9)]);
+    $counter = $ins('listing_offers', ['listing_id' => $L['boots'], 'buyer_id' => $jordan, 'seller_id' => $alex, 'made_by' => 'seller',
         'amount_pence' => 1100, 'status' => 'pending', 'parent_id' => $first, 'created_at' => $ago(4)]);
-    $msg($L['boots'], $alex, $jordan, 'Counter-offer: Alex suggested £11 for “Black ankle boots” instead of £9.', 4);
+    $ins('messages', ['listing_id' => $L['boots'], 'sender_id' => $alex, 'recipient_id' => $jordan, 'offer_id' => $counter,
+        'body' => 'Counter-offer: Alex suggested £11 for “Black ankle boots” instead of £9.', 'created_at' => $ago(4), 'read_at' => $ago(3.9)]);
     // Someone pushing an unsafe payment, so the scam warning shows.
     $msg($L['jeans'], $kit, $alex, 'Hey, can you send a £5 deposit first by PayPal friends and family to hold them?', 2, false, 'deposit,unsafe_payment');
+    // ...with a link to another website: clicking it shows the "You're leaving" warning page.
+    $msg($L['jeans'], $kit, $alex, 'Or pay here, it\'s quicker: https://paypal-checkout.example/deposit?ref=jeans', 1.9, false, 'deposit,link');
 
     // Alex asks Riley about her party bundle (and her wig); they've met at the café, so
     // Alex sees the "How did your meet-up go?" check-in.
@@ -252,7 +273,13 @@ function demo_seed(PDO $pdo): void
         'body' => 'Hi Riley! I\'d love the whole bundle, and could I see the wig too?', 'listing_refs' => (string) $L['wig'],
         'bundle_id' => $bundle, 'created_at' => $ago(9), 'read_at' => $ago(8.5)]);
     $msg($L['dress'], $riley, $alex, 'Of course! Shall we meet at the café this afternoon?', 8);
+    // Riley shares the café as a card (the pin by the message box), and Alex has starred it.
+    $cafeCard = $ins('messages', ['listing_id' => $L['dress'], 'sender_id' => $riley, 'recipient_id' => $alex,
+        'body' => '📍 Friendly café meeting point', 'meetup_id' => $cafe, 'created_at' => $ago(7.9), 'read_at' => $ago(7.8)]);
+    $ins('message_stars', ['user_id' => $alex, 'message_id' => $cafeCard, 'created_at' => $ago(7.8)]);
+    $ins('message_reactions', ['message_id' => $cafeCard, 'user_id' => $alex, 'reaction' => '🎉', 'created_at' => $ago(7.8)]);
     $msg($L['dress'], $alex, $riley, 'Perfect, see you there.', 7.5);
+    $gifMessage($L['dress'], $riley, $alex, $gifs['hearts'], 7.45);
     $ins('meetup_proposals', ['listing_id' => $L['dress'], 'proposer_id' => $riley, 'recipient_id' => $alex, 'meetup_id' => $cafe,
         'meetup_name' => 'Friendly café meeting point', 'starts_at' => $ago(2), 'location' => 'Café near the bus station, Cheltenham',
         'status' => 'accepted', 'checkin_sent_at' => $ago(1), 'created_at' => $ago(7.5), 'updated_at' => $ago(7)]);
@@ -260,6 +287,20 @@ function demo_seed(PDO $pdo): void
     $msg($L['sold'], $sam, $alex, 'Is the Breton top still around?', 380);
     $msg($L['sold'], $alex, $sam, 'Sorry, it went at the swap!', 379);
     $ins('conversation_states', ['user_id' => $alex, 'listing_id' => $L['sold'], 'other_id' => $sam, 'archived' => 1, 'updated_at' => $ago(300)]);
+    // A conversation Alex has snoozed until tomorrow (Messages → Snoozed), about Alex's own boots (the Selling filter).
+    $msg($L['boots'], $sam, $alex, 'If Jordan doesn\'t take the boots, could I have first refusal?', 3);
+    $ins('conversation_states', ['user_id' => $alex, 'listing_id' => $L['boots'], 'other_id' => $sam, 'archived' => 0, 'updated_at' => $ago(2.5),
+        'snoozed_until' => $ahead(18), 'snoozed_at' => $ago(2.5)]);
+    // Alex's own quick replies, shown first under the message box (Quick replies → Edit your replies).
+    // Jordan links another of Alex's listings, which shows as a card; Alex keeps a private note.
+    $msg($L['boots'], $jordan, $alex, 'Also, is this still going? listing?id=' . $L['foundation'], 3.5);
+    $ins('conversation_states', ['user_id' => $alex, 'listing_id' => $L['boots'], 'other_id' => $jordan, 'archived' => 0,
+        'updated_at' => '2000-01-01 00:00:00', 'note' => 'Prefers Saturdays. Said they\'d bring a bag for the boots.']);
+    // Alex has muted Kit's pushy conversation: the unread count shows grey and isn't in the badge.
+    $ins('conversation_states', ['user_id' => $alex, 'listing_id' => $L['jeans'], 'other_id' => $kit, 'archived' => 0,
+        'updated_at' => '2000-01-01 00:00:00', 'muted' => 1]);
+    $ins('member_quick_replies', ['user_id' => $alex, 'body' => 'Still available! I can meet at the swap shop on Saturday.', 'created_at' => $ago(200)]);
+    $ins('member_quick_replies', ['user_id' => $alex, 'body' => 'I\'m on a break this week, back in touch soon.', 'created_at' => $ago(150)]);
 
     /* ---------- An announcement ---------- */
     $ins('announcements', ['body' => 'The Winter Clothes Swap is next Saturday at the community hall, with a changing room and free tea.',
@@ -286,6 +327,12 @@ function demo_seed(PDO $pdo): void
         ['wanted', 'Someone can help with your wanted post', 'Riley offered a wig with stand.', 'listing?id=' . $L['wig'], 24, true],
         ['listing_approved', 'Listing approved', 'Your listing “Voice practice buddy” is live.', 'listing?id=' . $L['voice'], 15, true],
         ['meetup_checkin', 'How did your meet-up go?', 'Did your meet-up about “Green wrap dress” go OK? Let us know privately.', 'messages?listing=' . $L['dress'] . '&with=' . $riley . '#checkin', 1, false],
+        ['price_drop', 'Price drop on a favourite', 'Shoulder-length auburn wig with stand: now £25 (was £30)', 'listing?id=' . $L['wig'], 20, false],
+        ['saved_search', 'New match for “Size UK 9 shoes”', 'Black ankle boots, UK 9', 'listing?id=' . $L['boots'], 3, true],
+        ['meetup_reminder', 'Meet-up reminder', 'The Winter Clothes Swap is on Saturday. You said you\'re going.', 'meetups', 30, true],
+        ['listing_sold', 'Marked as sold', 'Your “Striped Breton top” is marked as sold. Thanks for swapping!', 'listing?id=' . $L['sold'], 300, true],
+        ['report_update', 'Thanks for your report', 'A moderator looked at the message you reported and has dealt with it.', 'notifications', 60, true],
+        ['account_approved', 'Welcome to the exchange', 'Your account is ready. Have a look around, or list something.', 'listing-form', 2000, true],
     ] as [$type, $title, $body, $url, $hours, $read]) {
         $ins('notifications', ['user_id' => $alex, 'type' => $type, 'title' => $title, 'body' => $body, 'target_url' => $url,
             'created_at' => $ago($hours), 'read_at' => $read ? $ago($hours - 1) : null]);

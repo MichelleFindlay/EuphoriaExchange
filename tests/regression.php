@@ -27,6 +27,7 @@ require __DIR__ . '/../UPLOAD/lib/community/meetup_lib.php';
 require __DIR__ . '/../UPLOAD/lib/listings/saved_search_lib.php';
 require __DIR__ . '/../UPLOAD/lib/listings/size_lib.php';
 require __DIR__ . '/../UPLOAD/lib/listings/discovery_lib.php';
+require __DIR__ . '/../UPLOAD/lib/listings/offer_lib.php';
 require __DIR__ . '/../UPLOAD/lib/notify/push_lib.php';
 require __DIR__ . '/../UPLOAD/lib/notify/notification_lib.php';
 require __DIR__ . '/../UPLOAD/lib/core/image_meta_lib.php';
@@ -41,6 +42,7 @@ require __DIR__ . '/../UPLOAD/lib/members/discord_lib.php';
 require __DIR__ . '/../UPLOAD/lib/core/places_lib.php';
 require __DIR__ . '/../UPLOAD/lib/members/trust_lib.php';
 require __DIR__ . '/../UPLOAD/lib/members/badges_lib.php';
+require __DIR__ . '/../UPLOAD/lib/demo/demo_lib.php';
 
 $checks = 0;
 $assert = static function (bool $condition, string $message) use (&$checks): void {
@@ -844,4 +846,157 @@ $assert(str_contains($liftNotice, 'No money can change hands') && str_contains($
 $assert(lift_notice('skills', 'voice') === '' && lift_notice('skills', 'voice', true) === '', 'no lift notice on other categories');
 $assert(str_contains(lift_notice('skills', 'lifts', true), 'help#lifts-to-appointments'), 'the short lift reminder links to the help section');
 
+/* Price history: "was £12" after a drop, kept through further drops, cleared when it goes back up or after 30 days. */
+$now = '2026-12-14 12:00:00';
+$live = ['status' => 'active', 'kind' => 'sell', 'price_pence' => 1200, 'was_price_pence' => null, 'price_dropped_at' => null];
+$afterDrop = price_history_after($live, ['kind' => 'sell', 'price_pence' => 800], $now);
+$assert($afterDrop === [1200, $now], 'a price drop remembers the price before it');
+$dropped = ['price_pence' => 800, 'was_price_pence' => 1200, 'price_dropped_at' => $now] + $live;
+$assert(price_history_after($dropped, ['kind' => 'sell', 'price_pence' => 600], $now) === [1200, $now], 'a second drop keeps the first, higher price');
+$assert(price_history_after($dropped, ['kind' => 'sell', 'price_pence' => 800], $now) === [1200, $now], 'saving without changing the price keeps the drop');
+$assert(price_history_after($dropped, ['kind' => 'sell', 'price_pence' => 1500], $now) === [null, null]
+    && price_history_after($dropped, ['kind' => 'swap', 'price_pence' => null], $now) === [null, null]
+    && price_history_after(['status' => 'draft'] + $live, ['kind' => 'sell', 'price_pence' => 500], $now) === [null, null],
+    'going back up, no longer selling, or a draft: no price history');
+$assert(listing_was_price($dropped, $now) === 1200 && listing_was_price($dropped, '2027-01-20 12:00:00') === null
+    && listing_was_price(['was_price_pence' => 700] + $dropped, $now) === null,
+    '"was" shows for 30 days, and only when it was higher');
+
+/* Duplicate photos: the same file twice, or one already on the listing, is left out. */
+$photoDir = sys_get_temp_dir() . '/ee-dupe-' . bin2hex(random_bytes(4));
+mkdir($photoDir);
+file_put_contents("$photoDir/a", 'photo-a');
+file_put_contents("$photoDir/b", 'photo-b');
+file_put_contents("$photoDir/a2", 'photo-a');
+[$keptUploads, $keptHashes, $skippedNames, $keptIdx] = without_duplicate_photos([
+    ['name' => 'a.jpg', 'tmp_name' => "$photoDir/a"], ['name' => 'b.jpg', 'tmp_name' => "$photoDir/b"],
+    ['name' => 'a-again.jpg', 'tmp_name' => "$photoDir/a2"],
+], []);
+[, , $skippedKnown] = without_duplicate_photos([['name' => 'b.jpg', 'tmp_name' => "$photoDir/b"]], [hash('sha256', 'photo-b'), null]);
+array_map('unlink', glob("$photoDir/*"));
+rmdir($photoDir);
+$assert(count($keptUploads) === 2 && $skippedNames === ['a-again.jpg'] && $keptIdx === [0, 1] && $keptHashes[0] === hash('sha256', 'photo-a')
+    && $skippedKnown === ['b.jpg'], 'a photo picked twice, or already on the listing, is only kept once');
+
+/* Event and place cards in conversations, and the star tool. */
+$place = ['id' => 7, 'kind' => 'place', 'name' => 'Pride <Café>', 'location' => 'Westgate St, Gloucester', 'schedule_note' => 'Most days'];
+$cardHtml = render_meetup_card($place);
+$assert(meetup_card_text($place) === '📍 Pride <Café>' && str_contains($cardHtml, 'Pride &lt;Café&gt;')
+    && str_contains($cardHtml, 'https://www.openstreetmap.org/search?query=Westgate%20St%2C%20Gloucester') && str_contains($cardHtml, 'meetups#event-7')
+    && str_contains(render_meetup_card(null), 'no longer listed') && meetup_map_url('  ') === '',
+    'a shared event or place shows its name (escaped), a map link and its details link');
+$assert(isset(MESSAGE_TOOL_ICONS['star']) && str_contains((string) file_get_contents(dirname(__DIR__) . '/UPLOAD/js/app.js'), "star: '" . MESSAGE_TOOL_ICONS['star'] . "'"),
+    'the star icon is the same in PHP and app.js');
+// Inbox filters, snooze and meet-up day replies (lib/community/conversation_lib.php).
+$filterThreads = [['user_id' => 7, 'unread' => 0], ['user_id' => 9, 'unread' => 2], ['user_id' => 7, 'unread' => 1]];
+$assert(count(filter_inbox_threads($filterThreads, 'selling', 7)) === 2 && count(filter_inbox_threads($filterThreads, 'buying', 7)) === 1
+    && count(filter_inbox_threads($filterThreads, 'unread', 7)) === 2 && count(filter_inbox_threads($filterThreads, '', 7)) === 3,
+    'the inbox filters pick out selling, buying and unread conversations');
+$snoozeFrom = new DateTimeImmutable('2026-12-16 14:00', site_tz()); // a Wednesday afternoon
+$assert(snooze_until('later', $snoozeFrom) === $snoozeFrom->modify('+3 hours')->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s')
+    && snooze_until('tomorrow', $snoozeFrom) === (new DateTimeImmutable('2026-12-17 09:00', site_tz()))->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s')
+    && snooze_until('saturday', $snoozeFrom) === (new DateTimeImmutable('2026-12-19 09:00', site_tz()))->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s')
+    && snooze_until('nonsense', $snoozeFrom) === null,
+    'snooze times are later today, 9am tomorrow and 9am Saturday (site time)');
+$assert(conversation_is_snoozed(['snoozed_until' => '2026-12-20 09:00:00', 'snoozed_at' => '2026-12-16 14:00:00', 'created_at' => '2026-12-16 13:00:00'], '2026-12-17 10:00:00')
+    && !conversation_is_snoozed(['snoozed_until' => '2026-12-20 09:00:00', 'snoozed_at' => '2026-12-16 14:00:00', 'created_at' => '2026-12-16 15:00:00'], '2026-12-17 10:00:00')
+    && !conversation_is_snoozed(['snoozed_until' => '2026-12-17 09:00:00', 'snoozed_at' => '2026-12-16 14:00:00', 'created_at' => '2026-12-16 13:00:00'], '2026-12-17 10:00:00'),
+    'a snoozed conversation stays hidden until its time, unless a new message arrives');
+$meetAt = strtotime('2026-12-19 11:00:00 UTC');
+$meetPlan = [['status' => 'accepted', 'starts_at' => '2026-12-19 11:00:00']];
+$assert(meetup_due_now($meetPlan, $meetAt - 3600) !== null && meetup_due_now($meetPlan, $meetAt + 7200) !== null
+    && meetup_due_now($meetPlan, $meetAt - 5 * 3600) === null && meetup_due_now([['status' => 'pending', 'starts_at' => '2026-12-19 11:00:00']], $meetAt) === null,
+    '"On my way" shows only around an agreed meet-up\'s time');
+$assert(quick_reply_text('omw', false) === 'On my way' && quick_reply_text('mine-5', false) === '', 'meet-up day replies are quick replies, and "mine-" ones need the member');
+$assert(photo_url('demo-gif-hearts.gif') === 'images/demo/demo-gif-hearts.gif' && photo_url('demo-gif-x.php') === 'photo?file=demo-gif-x.php',
+    "the demo's own GIFs are served from images/demo, and nothing else is");
+foreach (['demo-gif-hearts.gif', 'demo-gif-confetti.gif'] as $demoGif) {
+    $assert(str_starts_with((string) @file_get_contents(dirname(__DIR__) . '/UPLOAD/images/demo/' . $demoGif), 'GIF89a'), "the demo GIF {$demoGif} is there");
+}
+$assert(in_array('gif-search', DEMO_ALLOWED_POSTS, true) && in_array('giphy_api_key', DEMO_SITE_SETTINGS, true),
+    'GIF searches work in the demo, with the site\'s GIPHY key');
+$assert(array_diff(MEMBER_NOTIFICATION_TYPES, array_keys(NOTIFICATION_ICONS)) === [],
+    'every kind of notification has its own icon');
+$assert(str_contains(notification_icon('listing_sold'), 'notify-icon-good') && str_contains(notification_icon('listing_sold'), 'aria-hidden="true"'),
+    'a notification icon has its tone and is hidden from screen readers');
+$assert(notification_icon_parts('no_such_type') === NOTIFICATION_ICON_DEFAULT, 'an unknown notification type falls back to the bell');
+$assert(message_listing_link_ids('Is this still going? listing?id=12 and https://swap.example/listing?id=30', 'swap.example') === [12, 30]
+    && message_listing_link_ids('see https://other.example/listing?id=4', 'swap.example') === []
+    && message_listing_link_ids('my-listings?id=5, wanted?id=6, listings?id=7', 'swap.example') === []
+    && message_listing_link_ids('https://SWAP.example:8443/sub/listing.php?ref=x&id=9 listing?id=9', 'swap.example') === [9],
+    'links to this site\'s listings become cards (once each); other sites and pages don\'t');
+$assert(strip_listing_links('Also, is this still going? listing?id=13', 'swap.example', [13]) === 'Also, is this still going?'
+    && strip_listing_links('Like https://swap.example/listing?id=13&from=x, nice', 'swap.example', [13]) === 'Like, nice'
+    && strip_listing_links('listing?id=13', 'swap.example', [13]) === '' && strip_listing_links('listing?id=13.', 'swap.example', [13]) === ''
+    && strip_listing_links('See listing?id=14 and https://other.example/listing?id=13', 'swap.example', [13]) === 'See listing?id=14 and https://other.example/listing?id=13',
+    'a listing link shown as a card is taken out of the text; other links stay');
+$assert(count(message_listing_link_ids('listing?id=1 listing?id=2 listing?id=3 listing?id=4', 'swap.example')) === MESSAGE_LINK_CARDS_MAX,
+    'a message shows at most a few listing cards');
+$assert(meetup_eve_reminder_at('2026-12-19 11:00:00')->getTimestamp() === (new DateTimeImmutable('2026-12-18 18:00', site_tz()))->getTimestamp(),
+    'the evening-before meet-up reminder is due at 6pm (site time) the day before');
+$assert(str_starts_with(AWAY_AUTOREPLY_PREFIX, 'Automatic reply') && CONVERSATION_NOTE_MAX === 500 && BULK_CONVERSATIONS_MAX > 0,
+    'away replies are labelled as automatic, and notes and bulk changes have limits');
+$assert(message_text_html('Pay here: https://pay.example/x?a=1&b=<2>. Thanks') === 'Pay here: <a href="https://pay.example/x?a=1&amp;b=" target="_blank" rel="nofollow noopener noreferrer">https://pay.example/x?a=1&amp;b=</a>&lt;2&gt;. Thanks'
+    && message_text_html('<b>hi</b> ftp://x.example') === '&lt;b&gt;hi&lt;/b&gt; ftp://x.example',
+    'web addresses in messages become links, everything else stays escaped text');
+[$trustedPatterns, $trustedRefused] = parse_trusted_links("https://NHS.uk/\n*.gov.uk, example.org/help/\nfiles.example/*.pdf\n*\n*.com\n*.co.uk\nnot a site");
+$assert($trustedPatterns === ['nhs.uk', '*.gov.uk', 'example.org/help/', 'files.example/*.pdf'] && $trustedRefused === ['*', '*.com', '*.co.uk', 'not', 'a', 'site'],
+    'trusted websites are cleaned up, and too-broad or broken entries are refused');
+$assert(url_is_trusted('https://www.nhs.uk/conditions/', $trustedPatterns) && url_is_trusted('https://nhs.uk', $trustedPatterns)
+    && !url_is_trusted('https://fake-nhs.uk/', $trustedPatterns) && !url_is_trusted('https://nhs.uk.evil.example/', $trustedPatterns),
+    'a trusted website matches itself and www., not look-alikes');
+$assert(url_is_trusted('https://gov.uk/x', $trustedPatterns) && url_is_trusted('https://a.b.gov.uk/', $trustedPatterns) && !url_is_trusted('https://notgov.uk/', $trustedPatterns),
+    '"*." trusts a website and all its subdomains, nothing else');
+$assert(url_is_trusted('https://example.org/help/page', $trustedPatterns) && !url_is_trusted('https://example.org/shop', $trustedPatterns)
+    && url_is_trusted('http://files.example/docs/a.pdf', $trustedPatterns) && !url_is_trusted('http://files.example/a.exe', $trustedPatterns)
+    && !url_is_trusted('https://user@example.org/help/', $trustedPatterns) && !url_is_trusted('javascript:alert(1)', $trustedPatterns),
+    'a trusted path only covers pages under it, and * in a path matches anything');
+$_SERVER['HTTP_HOST'] = 'swap.example';
+$routed = route_external_links('<a href="https://other.example/x?a=1&amp;b=2">x</a> <a href="https://swap.example/listing?id=1">us</a> '
+    . '<a class="exit-button" id="quick-exit" href="https://www.bbc.co.uk/weather">Exit</a> <a href="listing?id=2">in</a> <a href="https://discord.gg/abc" data-direct>join</a>');
+$assert(str_contains($routed, 'href="leaving?to=https%3A%2F%2Fother.example%2Fx%3Fa%3D1%26b%3D2"') && str_contains($routed, 'href="https://swap.example/listing?id=1"')
+    && str_contains($routed, 'href="https://www.bbc.co.uk/weather"') && str_contains($routed, 'href="listing?id=2"') && str_contains($routed, 'href="https://discord.gg/abc"'),
+    'links to other websites go through the warning page; the site\'s own links, Exit site and marked links don\'t');
+
+$reserveNow = new DateTimeImmutable('2026-12-14 10:00', site_tz()); // a Monday
+$reserveAt = static fn (?string $utc): string => $utc === null ? '' : (new DateTimeImmutable($utc, new DateTimeZone('UTC')))->setTimezone(site_tz())->format('Y-m-d H:i');
+$assert($reserveAt(reserve_until('tomorrow', $reserveNow)) === '2026-12-15 21:00' && $reserveAt(reserve_until('3days', $reserveNow)) === '2026-12-17 21:00'
+    && $reserveAt(reserve_until('saturday', $reserveNow)) === '2026-12-19 21:00' && $reserveAt(reserve_until('week', $reserveNow)) === '2026-12-21 21:00'
+    && reserve_until('', $reserveNow) === null && reserve_until('forever', $reserveNow) === null,
+    'a reservation ends at 9pm (site time) on the chosen day; no choice means no end');
+$assert($reserveAt(reserve_until('saturday', new DateTimeImmutable('2026-12-19 10:00', site_tz()))) === '2026-12-26 21:00'
+    && reserve_option_day('saturday', $reserveNow) === 'Sat 19 Dec' && count(RESERVE_OPTIONS) === 4,
+    '"Until Saturday" on a Saturday means next Saturday, and the menu shows the day');
+$reservedListing = ['reserved' => 1, 'reserved_for' => 7, 'reserved_until' => reserve_until('saturday', $reserveNow)];
+$assert(reservation_until_label($reservedListing) === 'until Sat 19 Dec' && reservation_until_label(['reserved' => 0, 'reserved_until' => '2026-12-19 21:00:00']) === ''
+    && str_starts_with(reservation_notice($reservedListing, 7), 'This item is reserved for you until Sat 19 Dec (9pm)')
+    && str_starts_with(reservation_notice($reservedListing, 8), 'This item is reserved right now until Sat 19 Dec')
+    && reservation_notice(['reserved' => 1], 8) === 'This item is reserved right now. Your conversation remains available.'
+    && reservation_notice(['reserved' => 0], 7) === '',
+    'a conversation says who it\'s reserved for and when that ends');
+$offerMade = ['created_at' => '2026-12-14 10:00:00'];
+$offerAt = static fn (string $utc): int => strtotime($utc . ' UTC');
+$assert(offer_expires_at($offerMade) === $offerAt('2026-12-16 10:00:00') && OFFER_REMINDER_HOURS < OFFER_EXPIRY_HOURS
+    && offer_expiry_label($offerMade, $offerAt('2026-12-14 10:00:30')) === 'Expires in 2 days'
+    && offer_expiry_label($offerMade, $offerAt('2026-12-15 08:00:00')) === 'Expires in 1 day'
+    && offer_expiry_label($offerMade, $offerAt('2026-12-15 15:00:00')) === 'Expires in 19 hours'
+    && offer_expiry_label($offerMade, $offerAt('2026-12-16 09:00:00')) === 'Expires in 1 hour'
+    && offer_expiry_label($offerMade, $offerAt('2026-12-16 09:40:10')) === 'Expires in 20 minutes'
+    && offer_expiry_label($offerMade, $offerAt('2026-12-16 10:00:00')) === 'Expired',
+    'a waiting offer says how long it has left');
+$menuSections = category_sections(categories());
+$menuCats = array_merge(...array_map(fn ($section) => array_keys($section['cats']), array_values($menuSections)));
+$assert(count($menuCats) === count(categories()) && !array_diff(array_keys(categories()), $menuCats) && !isset($menuSections['more']),
+    'every category is in exactly one Browse menu section');
+$assert(array_keys(category_sections(['clothing' => categories()['clothing'], 'new-thing' => ['name' => 'New', 'subs' => ['x' => ['name' => 'X']]]])) === ['wear', 'more'],
+    'empty Browse menu sections are left out, and a new category shows under More');
+$fitter = ['size_clothing' => 'UK 14, M', 'size_shoes' => 'UK 7', 'size_gear' => ''];
+$assert(size_profile_terms($fitter) === [[['clothing', 'accessories'], ['UK 14', 'M']], [['shoes'], ['UK 7']]],
+    'saved sizes are split into terms, clothing covering accessories');
+$assert(listing_fits_sizes(['category' => 'clothing', 'size' => 'uk 14 (fits 12-14)'], $fitter) && listing_fits_sizes(['category' => 'accessories', 'size' => 'M'], $fitter)
+    && listing_fits_sizes(['category' => 'shoes', 'size' => 'UK 7'], $fitter) && !listing_fits_sizes(['category' => 'shoes', 'size' => 'UK 7.5'], $fitter)
+    && !listing_fits_sizes(['category' => 'clothing', 'size' => 'UK 140'], $fitter) && !listing_fits_sizes(['category' => 'clothing', 'size' => 'XM'], $fitter)
+    && !listing_fits_sizes(['category' => 'shoes', 'size' => 'UK 14'], $fitter) && !listing_fits_sizes(['category' => 'clothing', 'size' => ''], $fitter)
+    && !listing_fits_sizes(['category' => 'clothing', 'size' => 'UK 14'], ['size_clothing' => '']),
+    '"Your size" matches a whole saved size in the right categories, like Fits me');
 fwrite(STDOUT, "Passed {$checks} regression checks.\n");

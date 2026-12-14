@@ -492,6 +492,13 @@ form .button[type=submit] { margin-top: 20px; }
 .message-sidebar { overflow: hidden; }
 .message-sidebar-title { margin: 0; padding: 14px 16px; font-size: 1.1rem; border-bottom: 1px solid var(--border); }
 .message-list-scroll { max-height: min(72vh, 760px); overflow-y: auto; overscroll-behavior: contain; }
+/* Beside a conversation, the list fills the whole height of its panel (as tall as the conversation)
+   and scrolls inside it, rather than stopping at a fixed height with a gap below. contain: size
+   stops the list itself from making the row taller; it's never shorter than before. */
+@media (min-width: 761px) {
+    .conversation-workspace .message-sidebar { display: flex; flex-direction: column; }
+    .conversation-workspace .message-list-scroll { flex: 1 1 auto; max-height: none; min-height: min(72vh, 760px); contain: size; }
+}
 .message-inbox-empty { margin: 12px; }
 .inbox { list-style: none; margin: 0; padding: 0; background: transparent; overflow: hidden; }
 .inbox li + li { border-top: 1px solid var(--border); }
@@ -1028,6 +1035,15 @@ html.a11y-contrast .heart { background: #fff; color: #a0173e; outline: 2px solid
 .card-make { font-size: .82rem; color: var(--muted); }
 .card-title { font-size: .92rem; font-weight: 600; }
 .card-condition { font-size: .82rem; color: var(--muted); }
+.fits-toggle {
+    display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 999px; font-size: .95rem;
+    border: 1px solid var(--border); background: var(--surface); color: var(--text); text-decoration: none; font-weight: 600; white-space: nowrap;
+}
+.fits-toggle:hover { border-color: var(--blue-text); }
+.fits-toggle svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.fits-toggle.is-on { background: var(--blue-text); border-color: var(--blue-text); color: var(--surface); }
+.search-fits-me { margin: 10px 4px 0; font-size: .9rem; }
+.fit-tag { display: inline-block; margin-left: 4px; padding: 0 7px; border-radius: 999px; font-size: .72rem; font-weight: 700; line-height: 1.6; background: var(--blue-soft); color: var(--blue-text); white-space: nowrap; }
 .card-price { margin-top: 4px; font-size: .98rem; font-weight: 700; }
 .card-price-free, .card-price-swap, .card-price-time { color: var(--accent); }
 .card-wrap .donation-tag { align-self: flex-start; margin-top: 4px; }
@@ -1061,9 +1077,9 @@ html.a11y-contrast .heart { outline: 2px solid #000; }
 .browse-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
 .browse-head h1 { margin: 0 0 6px; font-size: 1.6rem; }
 .save-search-form { margin: 0; }
-.save-search-button { display: inline-flex; align-items: center; gap: 8px; border-radius: 8px; border-color: var(--border); color: var(--text); }
+.save-search-button { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
 .save-search-button svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
-.filter-bar { border-top: 1px solid var(--border); padding-top: 14px; margin-top: 8px; }
+.filter-bar { padding-top: 4px; margin-top: 4px; } /* the category menu bar above has the dividing line */
 /* Search: one rounded field with the icon, a clear button and Search inside it. */
 .browse-search {
     display: flex; align-items: center; gap: 4px; margin-bottom: 14px; max-width: 40rem;
@@ -1185,7 +1201,9 @@ html.a11y-contrast .search-suggest { border-width: 2px; }
 /* Phones: filter panels open as a sheet at the bottom of the screen. */
 @media (max-width: 600px) {
     .browse-head h1 { font-size: 1.35rem; }
-    .save-search-form, .save-search-button { width: 100%; justify-content: center; }
+    .browse-head-tools { width: 100%; justify-content: flex-end; }
+    .save-search-form { flex: 1; }
+    .save-search-button { flex: 1; justify-content: center; }
     .filter-pill > summary { padding: 6px 10px 6px 12px; font-size: .9rem; }
     .browse-search { padding-left: 12px; }
     .browse-search .button.browse-search-go { padding: 8px 14px; }
@@ -1219,39 +1237,90 @@ html.a11y-contrast .search-suggest { border-width: 2px; }
 .subcategory-row a:hover { background: var(--surface-2); color: var(--text); }
 .subcategory-row a[aria-current] { background: var(--blue-soft); color: var(--text); font-weight: 600; }
 
-/* Browse category menus: a wrapping row of category buttons, each opening its subcategories. */
-.category-menus { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; overflow: visible; }
-.category-menus > li { position: relative; }
-.cat-menu-all, .cat-menu > summary {
-    display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px 7px 14px; border-radius: 999px;
-    border: 1px solid var(--border); background: var(--surface); color: var(--text); text-decoration: none;
-    font-weight: 600; font-size: .92rem; white-space: nowrap; cursor: pointer; user-select: none;
+/* Browse category menu: a tab per section along the top (underlined when open or current); each
+   opens a panel with its categories down the left and the chosen one's subcategories on the right. */
+.mega-nav { position: relative; margin: 6px 0 10px; border-bottom: 1px solid var(--border); }
+.mega-tabs {
+    list-style: none; margin: 0; padding: 0; display: flex; gap: 2px;
+    overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch;
 }
-.cat-menu-all { padding-right: 14px; }
-.cat-menu > summary { list-style: none; }
-.cat-menu > summary::-webkit-details-marker { display: none; }
-.cat-menu > summary svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s; }
-.cat-menu[open] > summary svg { transform: rotate(180deg); }
-.cat-menu-all:hover, .cat-menu > summary:hover { border-color: var(--muted); }
-.cat-menu-all[aria-current], .cat-menu.is-current > summary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
-.cat-menu-all[aria-current] .count, .cat-menu.is-current > summary .count { color: inherit; opacity: .85; }
-.cat-menu > summary:focus-visible, .cat-menu-all:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
-.cat-menu-panel {
-    list-style: none; margin: 0; padding: 6px; position: absolute; top: calc(100% + 6px); left: 0; z-index: 60;
-    min-width: 230px; max-width: min(320px, calc(100vw - 32px)); max-height: 60vh; overflow-y: auto;
-    background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, .18);
+.mega-tabs::-webkit-scrollbar { display: none; }
+.mega-tabs > li { flex: none; }
+.mega-nav { display: flex; align-items: center; gap: 8px; }
+.mega-tabs { flex: 1 1 auto; min-width: 0; }
+/* Search: a button at the right of the menu bar, opening the search box under it. */
+.browse-search-toggle { flex: none; }
+.browse-search-toggle > summary { list-style: none; display: inline-flex; align-items: center; gap: 6px; margin: 0; cursor: pointer; white-space: nowrap; }
+.browse-search-toggle > summary::-webkit-details-marker { display: none; }
+.browse-search-toggle > summary svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.browse-search-toggle.has-query > summary { border-color: var(--blue-text); background: var(--blue-soft); }
+.browse-search-label { max-width: 14rem; overflow: hidden; text-overflow: ellipsis; }
+.browse-search-panel {
+    position: absolute; right: 0; top: calc(100% + 6px); z-index: 61; width: min(36rem, calc(100vw - 24px));
 }
-.category-menus > li:nth-last-child(-n+2) .cat-menu-panel { left: auto; right: 0; }
-.cat-menu-panel a { display: block; padding: 8px 10px; border-radius: 8px; color: var(--text); text-decoration: none; font-size: .93rem; }
-.cat-menu-panel a:hover { background: var(--surface-2); }
-.cat-menu-panel a[aria-current] { background: var(--blue-soft); font-weight: 600; }
-.cat-menu-panel li:first-child { border-bottom: 1px solid var(--border); margin-bottom: 4px; padding-bottom: 4px; }
-@media (max-width: 600px) {
-    .cat-menu-all, .cat-menu > summary { padding: 6px 10px 6px 12px; font-size: .88rem; }
-    .cat-menu-panel, .category-menus > li:nth-last-child(-n+2) .cat-menu-panel {
-        position: fixed; left: 12px; right: 12px; bottom: 12px; top: auto; max-width: none; max-height: 70vh;
-        border-radius: 16px; box-shadow: 0 -6px 30px rgba(0, 0, 0, .25);
+.browse-search-panel .browse-search { margin: 0; max-width: none; }
+.mega-all, .mega-tab > summary {
+    display: inline-flex; align-items: center; gap: 6px; padding: 10px 14px; margin-bottom: -1px;
+    border-bottom: 2px solid transparent; color: var(--muted); text-decoration: none;
+    font-size: .95rem; white-space: nowrap; cursor: pointer; user-select: none; list-style: none;
+}
+.mega-tab > summary::-webkit-details-marker { display: none; }
+.mega-all:hover, .mega-tab > summary:hover { color: var(--text); }
+.mega-all[aria-current], .mega-tab.is-current > summary, .mega-tab[open] > summary {
+    color: var(--text); border-bottom-color: var(--blue-text); font-weight: 600;
+}
+.mega-all .count { font-size: .8rem; }
+.mega-all:focus-visible, .mega-tab > summary:focus-visible { outline: 3px solid var(--blue); outline-offset: -3px; border-radius: 6px; }
+.mega-panel {
+    position: absolute; left: 0; right: 0; top: 100%; z-index: 60;
+    display: grid; grid-template-columns: minmax(200px, 280px) minmax(0, 1fr); gap: 0 24px;
+    padding: 16px; background: var(--surface); border: 1px solid var(--border); border-top: 0;
+    border-radius: 0 0 var(--radius) var(--radius); box-shadow: 0 14px 30px rgba(0, 0, 0, .14);
+    max-height: 70vh; overflow-y: auto;
+}
+.mega-cats { list-style: none; margin: 0; padding: 0 16px 0 0; border-right: 1px solid var(--border); }
+.mega-cat {
+    display: flex; align-items: center; gap: 12px; padding: 9px 8px; border-radius: 8px;
+    color: var(--text); text-decoration: none; font-size: .95rem;
+}
+.mega-cat:hover, .mega-cat.is-active { background: var(--surface-2); }
+.mega-cat.is-active .mega-cat-name { font-weight: 600; }
+.mega-cat .count { margin-left: auto; font-size: .8rem; }
+.mega-icon, .mega-chevron { flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.mega-icon { color: var(--blue-text); }
+.mega-chevron { color: var(--muted); visibility: hidden; }
+.mega-cat.is-active .mega-chevron { visibility: visible; }
+.mega-subs { list-style: none; margin: 0; padding: 0; columns: 2 200px; column-gap: 24px; align-self: start; }
+.mega-subs[hidden] { display: none; }
+.mega-subs li { break-inside: avoid; }
+.mega-subs a { display: block; padding: 9px 8px; border-radius: 8px; color: var(--muted); text-decoration: none; font-size: .95rem; }
+.mega-subs a:hover { background: var(--surface-2); color: var(--text); }
+.mega-subs a[aria-current] { color: var(--text); font-weight: 600; background: var(--blue-soft); }
+@media (max-width: 700px) {
+    /* Phones: the categories become a row of chips above a single column of subcategories. */
+    /* Phones: the tabs wrap (no sideways scrolling), and a section opens as a sheet at the bottom
+       of the screen, like the filter panels. */
+    .mega-nav { flex-wrap: wrap; align-items: flex-end; }
+    .mega-tabs { flex-wrap: wrap; overflow: visible; row-gap: 0; }
+    .mega-all, .mega-tab > summary { padding: 9px 10px; font-size: .9rem; }
+    .mega-panel {
+        position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); top: auto; z-index: 960;
+        grid-template-columns: minmax(0, 1fr); padding: 12px; max-height: 70vh; overflow-y: auto;
+        border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 -6px 30px rgba(0, 0, 0, .3);
     }
+    .mega-cats {
+        display: flex; gap: 6px; overflow-x: auto; padding: 0 0 10px; margin-bottom: 8px;
+        border-right: 0; border-bottom: 1px solid var(--border); scrollbar-width: thin;
+    }
+    .mega-cats li { flex: none; }
+    .mega-cat { gap: 6px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 999px; font-size: .88rem; white-space: nowrap; }
+    .mega-cat.is-active { border-color: var(--blue-text); background: var(--blue-soft); }
+    .mega-cat .mega-icon { width: 18px; height: 18px; }
+    .mega-cat .count, .mega-chevron { display: none; }
+    .mega-subs { columns: 1; }
+    .mega-subs a { padding: 10px 8px; }
+    .browse-search-label { display: none; }
+    .browse-search-toggle.has-query .browse-search-label { display: inline; max-width: 6rem; }
 }
 
 /* Offers in conversations */
@@ -1376,6 +1445,13 @@ html.a11y-contrast .announcement { border-width: 2px; border-left-width: 6px; }
 .pause-panel p { margin: 0; flex: 1 1 18rem; }
 .pause-panel .button { margin: 0; }
 .pause-panel.is-paused { background: var(--blue-soft); border-color: var(--blue); }
+.pause-fold { display: block; padding: 0; }
+.pause-fold > summary { display: flex; align-items: center; gap: 8px; padding: 12px 16px; cursor: pointer; list-style: none; }
+.pause-fold > summary::-webkit-details-marker { display: none; }
+.pause-fold > summary::after { content: ""; margin-left: auto; width: 8px; height: 8px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .15s; }
+.pause-fold[open] > summary::after { transform: rotate(-135deg); }
+.pause-fold > summary .meta { margin: 0; }
+.pause-fold > form { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 0 16px 12px; }
 .my-listing-status.status-paused { color: var(--blue-text); }
 
 /* Bundles */
@@ -1598,7 +1674,10 @@ html.a11y-motion .photo-tile img { transition: none; }
 }
 .notify-panel-head h2 { font-size: 1rem; margin: 0; }
 .notify-panel-head .link-button { font-size: .88rem; color: var(--accent); }
-.notify-panel-body { overflow-y: auto; overscroll-behavior: contain; }
+/* Only the list shrinks and scrolls; the heading and "See all" link keep their size, so a long
+   list never squeezes them into the panel's edge. */
+.notify-panel-head, .main-nav .notify-panel-all { flex-shrink: 0; }
+.notify-panel-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .notify-empty { margin: 0; padding: 16px 14px; }
 .notify-items { list-style: none; margin: 0; padding: 0; }
 .notify-item { border-bottom: 1px solid var(--border); }
@@ -1690,8 +1769,12 @@ html.a11y-contrast .notify-panel { border-width: 2px; }
 /* Log out at the foot of the menu, styled like the links above it (".main-nav form" would make it a flex row). */
 .main-nav .account-panel .account-panel-logout { display: block; min-height: 0; margin: 4px 0 0; padding-top: 4px; border-top: 1px solid var(--border); }
 .account-panel .account-panel-logout button {
-    display: block; width: 100%; margin: 0; padding: 9px 16px; border: 0; border-radius: 0; background: none;
+    display: flex; align-items: center; gap: .5em; width: 100%; margin: 0; padding: 9px 16px; border: 0; border-radius: 0; background: none;
     font: inherit; color: var(--text); text-align: left; cursor: pointer;
+}
+/* The sign-out arrow, as tall as the text beside it. */
+.main-nav .account-panel .account-panel-logout button svg {
+    flex: none; width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round;
 }
 .account-panel .account-panel-logout button:hover, .account-panel .account-panel-logout button:focus-visible { background: var(--surface-2); }
 html.a11y-targets .account-panel .account-panel-logout button { min-height: 44px; }
@@ -1736,7 +1819,15 @@ html.a11y-contrast .account-panel { border-width: 2px; }
 .size-alert-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; }
 .size-alert-form label { flex-basis: 100%; margin: 0; }
 .size-alert-form select { flex: 1 1 14rem; max-width: 100%; margin: 0; }
-.save-search-alert { margin: 0; font-size: .9rem; }
+/* Save search and Search: one row beside the heading, the same height. */
+.browse-head-tools { position: relative; display: flex; align-items: center; gap: 8px; margin-left: auto; align-self: center; }
+/* No extra space above any of them (submit buttons in forms normally get some), so they line up exactly. */
+.browse-head-tools .button[type=submit], .browse-head-tools .save-search-form,
+.browse-head-tools .browse-search-toggle, .browse-head-tools .browse-search-toggle > summary { margin: 0; }
+.browse-head-tools .save-search-form { display: flex; align-items: center; gap: 8px; }
+.browse-head-tools .button > svg { width: 1.1em; height: 1.1em; }
+.browse-head .save-search-form { flex-wrap: nowrap; align-items: center; align-self: center; }
+.browse-head .save-search-button, .browse-head-tools .browse-search-toggle > summary.button { box-sizing: border-box; height: 2.4rem; padding-top: 0; padding-bottom: 0; line-height: 1; }
 /* Listing form: how much of the area to show */
 .area-precision { margin-top: 8px; }
 /* Area privacy choices: two tidy option cards, the radio lined up with the title. */
@@ -1793,7 +1884,7 @@ html.a11y-contrast .help-tip-bubble { border-width: 2px; }
 
 /* Larger buttons: controls at least 44px, for tremor or limited dexterity (WCAG 2.5.5). */
 html.a11y-targets .button, html.a11y-targets button, html.a11y-targets .main-nav a,
-html.a11y-targets .filter-pill summary, html.a11y-targets .cat-menu summary, html.a11y-targets .account-tabs a,
+html.a11y-targets .filter-pill summary, html.a11y-targets .fits-toggle, html.a11y-targets .mega-tab > summary, html.a11y-targets .mega-cat, html.a11y-targets .mega-subs a, html.a11y-targets .account-tabs a,
 html.a11y-targets .account-panel a, html.a11y-targets .quick-reply { min-height: 44px; }
 html.a11y-targets .button, html.a11y-targets .account-tabs a { padding-inline: 18px; }
 html.a11y-targets .button.small { min-height: 44px; padding-block: 10px; }
@@ -2345,10 +2436,13 @@ html.a11y-hidephotos .gif-option img { visibility: hidden; }
    and a round send button. Panels (photos, GIFs, emoji) open above it. */
 .composer-panels > .composer-panel, .composer-panels > .message-photo-picker[open], .composer-panels .gif-chosen { margin-bottom: 8px; }
 form.composer-js .message-photo-picker > summary { display: none; } /* the photo button opens it instead */
-.composer-row { display: flex; align-items: flex-end; gap: 4px; }
+.composer-row { display: flex; align-items: flex-end; gap: 4px;
+    /* The height of the one-line message box (its line, its padding, the pill's padding and border).
+       The site's text grows on wider screens, so the buttons are sized from it rather than in pixels. */
+    --composer-size: calc(2.5em + 6px); }
 .composer-icon {
     position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center;
-    width: 40px; height: 40px; margin: 0; padding: 0; border: 0; border-radius: 50%;
+    width: 40px; height: 40px; margin: 0; padding: 0; border: 0; border-radius: 50%; font-size: inherit; /* so em sizes follow the text */
     background: transparent; color: var(--muted); cursor: pointer;
 }
 .composer-icon svg, .composer-send svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -2360,26 +2454,34 @@ form.composer-js .message-photo-picker > summary { display: none; } /* the photo
 }
 .composer-pill {
     flex: 1; min-width: 0; display: flex; align-items: flex-end; gap: 2px;
-    padding: 2px 2px 2px 14px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 22px;
+    padding: 2px 2px 2px 14px; background: var(--surface-2); border: 1px solid var(--border); border-radius: calc(var(--composer-size) / 2);
 }
 .composer-pill:focus-within { border-color: var(--accent); outline: 3px solid var(--blue); outline-offset: 1px; }
 .reply .composer-pill textarea {
-    flex: 1; min-width: 0; min-height: 24px; max-height: 160px; margin: 0; padding: 9px 0 !important;
+    flex: 1; min-width: 0; min-height: 1.4em; max-height: 160px; margin: 0; padding: .55em 0 !important;
     border: 0 !important; border-radius: 0; background: transparent !important; box-shadow: none; resize: none; line-height: 1.4;
 }
 .reply .composer-pill textarea:focus { outline: none; }
-.composer-emoji { width: 38px; height: 38px; }
+.composer-emoji { width: calc(var(--composer-size) - 6px); height: calc(var(--composer-size) - 6px); }
+.composer-emoji svg { width: 1.4em; height: 1.4em; }
 .composer-send {
-    flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; margin: 0; padding: 0;
+    flex: none; display: inline-flex; align-items: center; justify-content: center; margin: 0; padding: 0; font-size: inherit;
     border: 0; border-radius: 50%; background: var(--accent); color: var(--accent-text); cursor: pointer;
+    width: var(--composer-size); height: var(--composer-size);
 }
-.composer-send svg { stroke-width: 2.4; }
+.composer-send svg { width: 1.4em; height: 1.4em; }
+/* Send: a filled paper plane, with a short line cut through it in the button's colour. */
+.composer-send .send-plane { fill: currentColor; stroke: none; }
+.composer-send .send-line { stroke: var(--accent); stroke-width: 2.2; }
+/* Photo, place and GIF: as tall as the message box beside them. */
+.composer-row > .composer-icon { width: var(--composer-size); height: var(--composer-size); }
+.composer-row > .composer-icon svg { width: 1.6em; height: 1.6em; }
 .composer-send:hover { filter: brightness(1.08); }
 .composer-hint { margin: 4px 0 0 4px; font-size: .75rem; color: var(--muted); }
 .composer-hint kbd { font: inherit; font-weight: 600; padding: 0 4px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-2); }
 @media (pointer: coarse) { .composer-hint { display: none; } } /* no keyboard shortcut on touch screens */
-html.a11y-targets .composer-icon, html.a11y-targets .composer-emoji { width: 44px; height: 44px; }
-@media (forced-colors: active) { .composer-send, .composer-pill { border: 2px solid CanvasText; } }
+html.a11y-targets .composer-icon, html.a11y-targets .composer-emoji, html.a11y-targets .composer-send { min-width: 44px; min-height: 44px; }
+@media (forced-colors: active) { .composer-send, .composer-pill { border: 2px solid CanvasText; } .composer-send .send-line { stroke: ButtonFace; } }
 
 
 /* Quick replies now sit under the message box. */
@@ -2574,3 +2676,479 @@ html.a11y-contrast .form-card .form-row > input, html.a11y-contrast .form-card .
 .drafts-menu-panel .hint { display: block; font-size: .8rem; }
 .drafts-menu-panel > p { margin: 0; padding: 8px 10px; }
 .drafts-menu-foot { border-top: 1px solid var(--border); font-size: .9rem; }
+
+/* Listing form: auto-save note, and photos picked twice. */
+.autosave-status { flex-basis: 100%; margin: 0; min-height: 1.2em; }
+.photo-dupe-note { margin: 0; padding: 8px 12px !important; border-radius: 10px; background: var(--pink-soft); font-size: .9rem; }
+.photo-dupe-flag { margin: 6px 0; padding: 6px 8px; border-radius: 8px; background: var(--pink-soft); font-size: .85rem; line-height: 1.35; }
+.photo-dupe-flag .button { margin: 4px 0 0; }
+
+/* Price history: "£8 was £12" for a while after a drop. */
+.was-price, .card-was { font-weight: 400; color: var(--muted); }
+.was-price { margin-left: 8px; font-size: .9rem; }
+.card-was { margin-left: 6px; font-size: .82rem; }
+.was-price s, .card-was s { text-decoration-thickness: 1.5px; }
+
+/* Starred messages: a filled star, a small marker on the bubble, and the "Starred" view. */
+.star-tool.is-on, .star-tool.is-on:hover { color: var(--accent); }
+.star-tool.is-on svg path { fill: currentColor; }
+.bubble.is-starred .bubble-meta::before { content: "★ "; color: var(--accent); }
+.starred-banner a { margin-left: 6px; font-weight: 600; }
+
+/* An event or place shared in a conversation. */
+.meetup-card {
+    display: flex; gap: 10px; align-items: flex-start; margin: 4px 0 2px; padding: 10px 12px; max-width: 22rem;
+    border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 12px; background: var(--surface); text-align: left;
+}
+.bubble.mine .meetup-card { margin-left: auto; }
+.meetup-card.is-gone { color: var(--muted); border-left-color: var(--border); }
+.meetup-card-pin { font-size: 1.3rem; line-height: 1.2; }
+.meetup-card-text { min-width: 0; }
+.meetup-card-text p { margin: 0 0 2px; overflow-wrap: anywhere; }
+.meetup-card-when, .meetup-card-where { font-size: .9rem; }
+.meetup-card-where { color: var(--muted); }
+.meetup-card-links { margin-top: 4px !important; font-size: .9rem; font-weight: 600; }
+
+/* The message box's list of events and places to share. */
+.message-place-picker { margin: 6px 0 10px; }
+.message-place-picker summary { cursor: pointer; color: var(--muted); }
+form.composer-js .message-place-picker > summary { display: none; } /* the pin button opens it instead */
+.composer-panels > .message-place-picker[open] { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 10px 12px; box-shadow: var(--shadow); }
+.message-place-picker .hint { margin: 0 0 8px; }
+.place-options { display: grid; gap: 6px; max-height: 16rem; overflow-y: auto; }
+.place-option {
+    display: block; width: 100%; text-align: left; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px;
+    background: var(--surface); color: var(--text); font: inherit; cursor: pointer;
+}
+.place-option:hover, .place-option:focus-visible { border-color: var(--accent); background: var(--surface-2); }
+.place-option-name { display: block; font-weight: 600; }
+.place-option .hint { display: block; font-size: .82rem; }
+
+/* Notifications: an icon for each kind (NOTIFICATION_ICONS in lib/notify/notification_lib.php),
+   in a tinted circle on the left, coloured by group. */
+.notification-open, .notify-open { display: grid; grid-template-columns: 2.25rem minmax(0, 1fr); column-gap: 12px; align-content: start; }
+.notification-open > :not(.notify-icon), .notify-open > :not(.notify-icon):not(.notify-dot) { grid-column: 2; }
+.notify-icon {
+    grid-column: 1; grid-row: 1 / span 3; align-self: start;
+    display: inline-flex; align-items: center; justify-content: center; width: 2.25rem; height: 2.25rem; border-radius: 50%;
+}
+.notify-icon svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.notify-icon-message { background: var(--blue-soft); color: var(--blue-text); }
+.notify-icon-listing { background: var(--surface-2); color: var(--accent); border: 1px solid var(--border); }
+.notify-icon-meetup { background: var(--pink-soft); color: var(--text); }
+.notify-icon-good { background: var(--success-bg); color: var(--success-text); }
+.notify-icon-alert { background: var(--error-bg); color: var(--error-text); }
+.notify-item.is-unread .notify-icon-listing, .notification-item.is-unread .notify-icon-listing { background: var(--surface); }
+@media (forced-colors: active) { .notify-icon { border: 1px solid CanvasText; } }
+
+/* An offer in a conversation (render_offer_card() in lib/listings/offer_lib.php): the item, the
+   price against the asking price, where it's got to, and the buttons to answer it. */
+.offer-card {
+    margin: 4px 0 2px; padding: 12px; width: min(20rem, 100%);
+    border: 1px solid var(--border); border-radius: 12px; background: var(--surface); text-align: left;
+}
+.bubble.mine .offer-card { margin-left: auto; }
+.offer-card-head { display: flex; gap: 12px; align-items: flex-start; }
+.offer-card-thumb { flex: none; width: 3.5rem; height: 3.5rem; object-fit: cover; border-radius: 8px; background: var(--surface-2); }
+.offer-card-text { min-width: 0; }
+.offer-card-text p { margin: 0 0 2px; overflow-wrap: anywhere; }
+.offer-card-who { font-size: .9rem; color: var(--muted); }
+.offer-card-who strong { color: var(--text); }
+.offer-card-price { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+.offer-card-price .offer-amount { font-size: 1.25rem; }
+.offer-card-asking { color: var(--muted); }
+.offer-card-item { font-size: .9rem; }
+.offer-card-status { margin-top: 4px !important; }
+.offer-expiry { margin-left: 6px; font-size: .8rem; color: var(--muted); white-space: nowrap; }
+.offer-expiry.is-soon { color: var(--error-text); font-weight: 600; }
+.offer-card-accepted .offer-status-tag { background: var(--success-bg); color: var(--success-text); }
+.offer-card-declined .offer-status-tag, .offer-card-expired .offer-status-tag { background: var(--error-bg); color: var(--error-text); }
+.offer-card-declined, .offer-card-withdrawn, .offer-card-expired, .offer-card-countered { opacity: .8; }
+.offer-card-countered .offer-amount, .offer-card-withdrawn .offer-amount, .offer-card-expired .offer-amount { text-decoration: line-through; }
+.offer-card-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(6rem, 1fr)); gap: 8px; margin: 10px 0 0; }
+.offer-card-actions .button { width: 100%; margin: 0; }
+.offer-card-note { margin: 6px 0 0; font-size: .85rem; color: var(--muted); }
+.offer-card-counter { margin-top: 8px; }
+.offer-card-counter > summary { cursor: pointer; font-weight: 600; font-size: .9rem; color: var(--accent); }
+.offer-card-counter .offer-counter { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+.offer-card-counter .money-input { flex: 1; min-width: 0; }
+.offer-card-counter .button { margin: 0; }
+
+/* "Meet up" in the conversation toolbar: meant to stand out (meeting at a site event is the safe way
+   to swap). A gradient, a shimmer that sweeps across now and then, a twinkling sparkle and a soft
+   glow. All motion stops with Reduce motion or the device setting (see "Reduce motion" above). */
+.tb-meetup {
+    position: relative; overflow: hidden; isolation: isolate; text-decoration: none;
+    color: var(--accent-text); background: linear-gradient(120deg, var(--accent) 20%, var(--pink));
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--pink) 55%, transparent);
+    animation: meetup-glow 2.8s ease-in-out infinite;
+}
+.tb-meetup:hover, .tb-meetup.is-open { color: var(--accent-text); background: linear-gradient(120deg, var(--accent), var(--pink) 70%); }
+.tb-meetup::after { /* the shimmer */
+    content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+    background: linear-gradient(105deg, transparent 35%, rgba(255, 255, 255, .45) 50%, transparent 65%) no-repeat;
+    background-size: 250% 100%; background-position: 150% 0;
+    animation: meetup-shimmer 3.2s ease-in-out infinite;
+}
+.tb-meetup svg path { fill: currentColor; stroke: none; transform-box: fill-box; transform-origin: center; }
+.tb-meetup .spark-big { animation: meetup-twinkle 2.4s ease-in-out infinite; }
+.tb-meetup .spark-small { animation: meetup-twinkle 2.4s ease-in-out 1.2s infinite; }
+.tb-count {
+    min-width: 1.25rem; height: 1.25rem; padding: 0 5px; border-radius: 999px; font-size: .75rem; line-height: 1.25rem; text-align: center;
+    background: var(--surface); color: var(--text);
+}
+@keyframes meetup-shimmer { 0%, 55% { background-position: 150% 0; } 100% { background-position: -50% 0; } }
+@keyframes meetup-twinkle { 0%, 100% { transform: scale(1) rotate(0deg); opacity: 1; } 50% { transform: scale(.6) rotate(45deg); opacity: .55; } }
+@keyframes meetup-glow {
+    0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--pink) 0%, transparent); }
+    50% { box-shadow: 0 0 12px 2px color-mix(in srgb, var(--pink) 55%, transparent); }
+}
+@media (forced-colors: active) { .tb-meetup { border: 2px solid ButtonText; } .tb-meetup::after { display: none; } }
+/* With JavaScript the toolbar's Meet up opens the section, so its own button isn't needed. */
+#meetup-plans-title:focus, .meetup-step legend:focus { outline: none; }
+
+/* The meet-up steps (messages.php). Without JavaScript they show one after another on the page. */
+.meetup-step { margin: 0 0 14px; padding: 0; border: 0; min-width: 0; }
+.meetup-step legend { padding: 0; margin: 0 0 6px; font-size: 1.1rem; font-weight: 700; }
+.meetup-choices { display: grid; gap: 8px; margin: 8px 0; }
+.meetup-choice {
+    display: flex; align-items: flex-start; gap: 12px; margin: 0; padding: 12px 14px; cursor: pointer;
+    border: 1px solid var(--border); border-radius: 12px; background: var(--surface); font-weight: 400; line-height: 1.4;
+}
+.meetup-choice:hover { border-color: var(--accent); }
+.meetup-choice:has(input:checked) { border-color: var(--accent); background: var(--surface-2); box-shadow: 0 0 0 1px var(--accent); }
+.meetup-choice input { flex: none; width: 1.1em; height: 1.1em; margin: .15em 0 0; accent-color: var(--accent); }
+.meetup-choice-text { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.meetup-choice-text strong { font-weight: 600; }
+.meetup-choice .option-badge { flex: none; color: var(--accent); font-weight: 600; font-size: .72rem; }
+.meetup-summary { margin: 0 0 10px; padding: 10px 12px; border-left: 4px solid var(--accent); border-radius: 8px; background: var(--surface-2); }
+
+/* The Meet up popup (js/app.js moves the section into it). On phones it rises from the bottom. */
+.meetup-dialog {
+    width: min(34rem, calc(100vw - 24px)); max-height: min(88vh, 46rem); padding: 18px 20px 16px; overflow-y: auto;
+    border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text);
+    box-shadow: 0 18px 50px rgba(20, 12, 40, .35); overscroll-behavior: contain;
+}
+.meetup-dialog::backdrop { background: rgba(10, 8, 16, .6); }
+.meetup-dialog .meetup-proposal-panel { margin: 0; max-width: none; }
+.meetup-dialog h2 { margin-top: 0; padding-right: 44px; }
+.meetup-dialog-close {
+    position: sticky; top: 0; float: right; z-index: 2; display: inline-flex; align-items: center; justify-content: center;
+    width: 40px; height: 40px; margin: -6px -8px 0 0; padding: 0; border: 0; border-radius: 50%; background: var(--surface-2); color: var(--text); cursor: pointer;
+}
+.meetup-dialog-close svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.meetup-dialog-close:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+/* What's shown: the plans so far, or one step at a time. */
+.is-stepped[data-view="steps"] .meetup-proposal-list, .is-stepped[data-view="steps"] > .safety-note:last-child { display: none; }
+.is-stepped[data-view="plans"] .meetup-proposal-form { display: none; }
+.is-stepped .meetup-step { min-height: 10rem; }
+.meetup-step-nav {
+    position: sticky; bottom: -16px; display: flex; align-items: center; gap: 10px; margin: 6px -20px -16px; padding: 12px 20px;
+    border-top: 1px solid var(--border); background: var(--surface);
+}
+.meetup-step-nav .meetup-progress { flex: 1; margin: 0; text-align: center; font-size: .85rem; color: var(--muted); }
+.meetup-step-nav .button { margin: 0; }
+.meetup-step-nav .meetup-back[hidden] + .meetup-progress { text-align: left; }
+.meetup-start-wrap { margin: 12px 0 0; }
+@media (max-width: 600px) {
+    .meetup-dialog { width: 100vw; max-width: 100vw; max-height: 92vh; margin: auto 0 0; border-radius: var(--radius) var(--radius) 0 0; padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+}
+@media (prefers-reduced-motion: no-preference) {
+    html:not(.a11y-motion) .meetup-dialog[open] { animation: meetup-rise .22s ease-out; }
+}
+@keyframes meetup-rise { from { transform: translateY(16px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (forced-colors: active) { .meetup-dialog { border: 2px solid CanvasText; } .meetup-choice:has(input:checked) { border: 2px solid Highlight; } }
+
+/* Reserve in the conversation toolbar: colourful, so it's easy to find; solid once it's reserved. */
+.tb-reserve { background: linear-gradient(120deg, var(--blue-soft), var(--pink-soft)); color: var(--text); box-shadow: inset 0 0 0 1px var(--blue-text); }
+.tb-reserve svg { color: var(--blue-text); }
+.tb-reserve:hover { background: linear-gradient(120deg, var(--pink-soft), var(--blue-soft)); }
+.tb-reserve.is-on, .tb-reserve.is-on:hover { background: var(--blue-text); color: var(--surface); box-shadow: none; }
+.tb-reserve.is-on svg { color: currentColor; fill: currentColor; }
+@media (forced-colors: active) { .tb-reserve { border: 2px solid ButtonText; } }
+
+/* The photo and place panels, with JavaScript: they float above the message box like the GIF
+   picker (js/app.js moves them into .composer-row), so the page doesn't grow. */
+form.composer-js .composer-float {
+    position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 40; width: min(26rem, 100%); margin: 0;
+    max-height: min(70vh, 32rem); overflow-y: auto; overscroll-behavior: contain; padding: 0 12px 12px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow);
+}
+form.composer-js .composer-float:not([open]) { display: none; }
+.composer-float-head {
+    position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    margin: 0 -12px 8px; padding: 10px 12px 8px; background: var(--surface); border-bottom: 1px solid var(--border);
+}
+.composer-float-close {
+    display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; margin: 0; padding: 0;
+    border: 0; border-radius: 50%; background: var(--surface-2); color: var(--text); cursor: pointer;
+}
+.composer-float-close svg, .photo-thumb-remove svg { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+.composer-float-close:focus-visible, .photo-pick:focus-visible, .photo-thumb-remove:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+.composer-float .place-options { max-height: none; }
+
+/* Photos, step by step: choose, then describe. */
+.photo-steps[data-step="choose"] .photo-step-describe, .photo-steps[data-step="describe"] .photo-step-choose { display: none; }
+.photo-steps[data-step="describe"] > .hint { display: none; }
+.photo-pick {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 7rem; margin: 0;
+    border: 2px dashed var(--border); border-radius: 12px; background: var(--surface-2); color: var(--text); font: inherit; font-weight: 600; cursor: pointer;
+}
+.photo-pick:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.photo-pick:disabled { cursor: default; color: var(--muted); }
+.photo-pick svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.photo-thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(4.5rem, 1fr)); gap: 8px; margin: 10px 0 0; padding: 0; list-style: none; }
+.photo-thumbs:empty { display: none; }
+.photo-thumbs li { position: relative; aspect-ratio: 1; }
+.photo-thumbs img { width: 100%; height: 100%; object-fit: cover; border-radius: 8px; background: var(--surface-2); }
+.photo-thumb-remove {
+    position: absolute; top: 4px; right: 4px; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px;
+    margin: 0; padding: 0; border: 0; border-radius: 50%; background: var(--surface); color: var(--text); box-shadow: 0 1px 4px rgba(0, 0, 0, .3); cursor: pointer;
+}
+html.a11y-targets .photo-thumb-remove { width: 44px; height: 44px; top: 0; right: 0; }
+/* Describe: only the rows with a photo, each with its thumbnail; the file box itself is hidden. */
+.photo-steps .message-photo-row { display: none; }
+.photo-steps[data-step="describe"] .message-photo-row.has-photo {
+    display: grid; grid-template-columns: 3.5rem minmax(0, 1fr); column-gap: 10px; align-items: center; margin: 0 0 8px;
+}
+.photo-steps .message-photo-row legend { grid-column: 1 / -1; }
+.photo-steps .message-photo-row input[type="file"], .photo-steps .message-photo-row label[for^="message_photo_"]:not([for*="alt"]) { display: none; }
+.photo-steps .message-photo-row .photo-row-thumb { grid-row: span 2; width: 3.5rem; height: 3.5rem; object-fit: cover; border-radius: 8px; }
+.photo-steps .message-photo-row label, .photo-steps .message-photo-row input { grid-column: 2; margin: 0; }
+.photo-step-nav { position: sticky; bottom: -12px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px -12px -12px; padding: 10px 12px; border-top: 1px solid var(--border); background: var(--surface); }
+.photo-step-nav .button { margin: 0; }
+.photo-progress { flex: 1; font-size: .85rem; color: var(--muted); }
+@media (forced-colors: active) { form.composer-js .composer-float { border: 2px solid CanvasText; } }
+
+/* Make an offer in the conversation toolbar (buyers): an outlined button and a small price box. */
+.tb-offer-button { box-shadow: inset 0 0 0 1px var(--accent); color: var(--accent); }
+.tb-offer[open] > .tb-offer-button { background: var(--surface-2); }
+.tb-offer-form { width: min(20rem, 90vw); }
+.tb-offer-form label { display: block; margin: 0 0 6px; font-weight: 600; }
+.tb-offer-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.tb-offer-row .money-input { flex: 1; min-width: 0; }
+.tb-offer-row .money-input input { width: 100% !important; }
+.tb-offer-form .hint { margin: 0; font-size: .82rem; }
+
+/* Snooze: when each choice would bring it back, on the right. */
+.tb-snooze .tb-list button .meta, .tb-reserve-menu .tb-list button .meta { margin-left: auto; padding-left: 12px; font-size: .8rem; }
+.tb-panel-note { margin: 4px 10px 6px !important; font-size: .82rem; color: var(--muted); }
+
+/* "On my way" and friends, around an agreed meet-up's time: big, easy buttons above the message box. */
+.meetup-now {
+    margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--accent); border-radius: 12px;
+    background: linear-gradient(120deg, var(--surface-2), var(--pink-soft));
+}
+.meetup-now-label { margin: 0 0 8px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.meetup-now-label .meta { overflow-wrap: anywhere; }
+.meetup-now-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.meetup-now-button {
+    flex: 1 1 auto; min-height: 44px; margin: 0; padding: 8px 14px; border: 0; border-radius: 999px; cursor: pointer;
+    font: inherit; font-weight: 600; background: var(--accent); color: var(--accent-text);
+}
+.meetup-now-button:hover { filter: brightness(1.08); }
+.meetup-now-button:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+@media (forced-colors: active) { .meetup-now, .meetup-now-button { border: 2px solid ButtonText; } }
+
+/* Inbox filters: All, Buying, Selling, Unread. */
+.inbox-filters { display: flex; flex-wrap: wrap; gap: 6px; margin: -4px 0 12px; }
+.inbox-filter {
+    display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 4px 12px; border-radius: 999px;
+    border: 1px solid var(--border); background: var(--surface); color: var(--text); text-decoration: none; font-size: .9rem; font-weight: 600;
+}
+.inbox-filter:hover { border-color: var(--accent); color: var(--accent); }
+.inbox-filter[aria-current] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.inbox-filter .count { font-weight: 400; opacity: .85; }
+html.a11y-targets .inbox-filter { min-height: 44px; }
+
+/* A member's own quick replies: marked, first in the list, with a link to change them. */
+.quick-reply.is-mine { border-color: var(--accent); }
+.quick-reply-edit { font-size: .85rem; font-weight: 600; padding: 6px 4px; }
+.my-quick-replies { list-style: none; margin: 12px 0 18px; padding: 0; display: grid; gap: 8px; }
+.my-quick-replies li {
+    display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 10px 12px;
+    border: 1px solid var(--border); border-radius: 12px; background: var(--surface);
+}
+.my-quick-reply-text { min-width: 0; overflow-wrap: anywhere; }
+.my-quick-replies form { flex: none; margin: 0; }
+.my-quick-reply-add { max-width: 36rem; }
+
+/* Pin, on each conversation in the list (not the toolbar): under the time on the right. Pinned ones
+   show a filled pin; others show theirs on hover or keyboard focus (always on touch screens). */
+.inbox li { position: relative; }
+.inbox-pin { position: absolute; top: 2.2em; right: 6px; display: flex; flex-direction: column; align-items: center; gap: 2px; margin: 0; }
+.inbox-pin-button {
+    display: inline-flex; align-items: center; justify-content: center; width: 2.25em; height: 2.25em; margin: 0; padding: 0; font-size: inherit;
+    border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer; opacity: 0;
+}
+.inbox-pin-button svg { width: 1.2em; height: 1.2em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* Only on hover (or while tabbing through the row); touch screens, with no hover, always show them faintly. */
+.inbox li:hover .inbox-pin-button, .inbox li:focus-within .inbox-pin-button { opacity: 1; }
+.inbox-pin-button:hover { background: var(--surface); color: var(--accent); }
+.inbox-pin-button.is-on { color: var(--accent); }
+.inbox-pin-button.is-on svg { fill: currentColor; }
+.inbox li.unread .inbox-read-button { color: var(--accent); }
+.inbox-pin-button:focus-visible { outline: 3px solid var(--blue); outline-offset: 1px; }
+@media (hover: none) { .inbox-pin-button { opacity: .6; } }
+html.a11y-targets .inbox-pin-button { width: 44px; height: 44px; }
+/* Links in the conversation toolbar (Starred) look like its buttons. */
+a.tb-button { text-decoration: none; }
+/* The pin and envelope stack under the time, in its own column, so the text keeps its width;
+   a row is at least tall enough for both. */
+.inbox li:has(.inbox-pin) .when { min-width: 2.25em; text-align: right; }
+.inbox li:has(.inbox-pin) > a { min-height: calc(6.8em + 6px); }
+
+/* "Sold To" / "Given To": the last step for a seller, so it stands out as the finishing button:
+   solid green (done), a thicker tick and a soft ring; not animated, unlike Meet up. */
+.tb-sold > summary.tb-button, .tb-sold > summary.tb-button:hover {
+    font-weight: 700; /* same size and padding as the other toolbar buttons */
+    background: var(--success-text); color: var(--success-bg);
+    box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--success-bg) 35%, transparent);
+}
+.tb-sold > summary.tb-button:hover { filter: brightness(1.08); }
+.tb-sold > summary.tb-button svg { stroke-width: 3; }
+.tb-sold[open] > summary.tb-button { box-shadow: inset 0 0 0 2px var(--success-bg); }
+.tb-sold .tb-panel .button { background: var(--success-text); border-color: var(--success-text); color: var(--success-bg); }
+@media (forced-colors: active) { .tb-sold > summary.tb-button { border: 2px solid Highlight; } }
+
+/* The filter chips and the Search button share a row (inbox page and beside a conversation);
+   the search box drops down under the button. */
+.inbox-filter-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: -4px 0 12px; }
+.inbox-filter-row .inbox-filters { margin: 0; }
+.message-search-toggle { position: relative; }
+.message-search-toggle > summary { list-style: none; cursor: pointer; }
+.message-search-toggle > summary::-webkit-details-marker { display: none; }
+.message-search-toggle > summary svg { flex: none; }
+.message-search-toggle[open] > summary { border-color: var(--accent); color: var(--accent); }
+.message-search-toggle .message-search {
+    position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; margin: 0;
+    width: min(28rem, calc(100vw - 32px)); max-width: none; padding: 10px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .15);
+}
+/* On a phone the open conversation fills the screen; the bar is on the list it goes back to. */
+@media (max-width: 760px) {
+    .conversation-nav { display: none; }
+}
+
+/* Right of the filter chips: Mark all read, Select, Search. */
+.inbox-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
+.inbox-read-all { display: inline-flex; margin: 0; }
+button.inbox-filter, a.inbox-filter { font: inherit; font-size: .9rem; font-weight: 600; cursor: pointer; }
+.inbox-filter svg { flex: none; }
+.inbox-select-toggle[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+
+/* Select: tick boxes on each conversation, and a bar to act on the ticked ones. */
+.inbox .inbox-check { display: none; }
+.inbox.is-selecting .inbox-check {
+    display: flex; align-items: center; justify-content: center; position: absolute; z-index: 2;
+    left: 4px; top: 0; bottom: 0; width: 2.2em; cursor: pointer;
+}
+.inbox.is-selecting .inbox-check input { width: 1.25em; height: 1.25em; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.inbox.is-selecting li > a { padding-left: calc(12px + 2.2em); }
+.inbox.is-selecting .inbox-pin { display: none; }
+.inbox.is-selecting li:has(.inbox-check input:checked) > a { background: var(--blue-soft); }
+.inbox-bulk {
+    position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+    margin: 0; padding: 8px 12px; background: var(--surface); border-bottom: 1px solid var(--border);
+}
+.inbox-bulk[hidden] { display: none; }
+.inbox-bulk-count { font-weight: 600; font-size: .9rem; }
+.inbox-bulk-actions { display: flex; gap: 6px; margin-left: auto; }
+.inbox-bulk .button { margin: 0; }
+html.a11y-targets .inbox.is-selecting .inbox-check { width: 44px; }
+
+/* Muted conversations: a small mark, and a grey count that doesn't add to the badge in the menu. */
+.mute-mark { display: inline-flex; color: var(--muted); }
+.mute-mark svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.inbox .badge.is-muted { background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); }
+
+/* "Draft: …" for a reply typed but not sent. */
+.inbox .draft-mark { color: var(--accent); font-weight: 700; }
+.inbox li.has-draft .preview { font-style: italic; }
+
+/* Undo send: the few seconds before a message goes. */
+.undo-send {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 8px; padding: 8px 12px;
+    border-radius: var(--radius); background: var(--blue-soft); border: 1px solid var(--border); font-weight: 600;
+}
+.undo-send span { margin-right: auto; }
+.undo-send .button { margin: 0; }
+form.reply.is-sending-soon .composer-row { opacity: .6; }
+
+/* Dragging a photo over the message box. */
+form.reply.is-dropping .composer-row { outline: 3px dashed var(--accent); outline-offset: 4px; border-radius: var(--radius); }
+form.reply.is-dropping .composer-row::after {
+    content: "Drop to add the photo"; position: absolute; inset: 0; display: grid; place-items: center; z-index: 5;
+    background: color-mix(in srgb, var(--surface) 85%, transparent); color: var(--accent); font-weight: 700; pointer-events: none;
+}
+
+/* Another listing linked in a message: a small card with its photo, title and price. */
+.link-cards { display: grid; gap: 6px; margin: 4px 0 2px; width: min(20rem, 100%); }
+.bubble.mine .link-cards { margin-left: auto; }
+.link-card {
+    display: flex; gap: 10px; align-items: center; padding: 8px; text-align: left;
+    border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); text-decoration: none;
+}
+.link-card:hover { border-color: var(--accent); }
+.link-card-thumb { flex: none; width: 3.25rem; height: 3.25rem; border-radius: 8px; overflow: hidden; background: var(--surface-2); }
+.link-card-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.link-card-text { display: grid; gap: 2px; min-width: 0; }
+.link-card-title { font-weight: 600; overflow-wrap: anywhere; }
+.link-card-price { color: var(--accent); font-weight: 700; font-size: .92rem; }
+.link-card-state { color: var(--muted); font-size: .82rem; }
+
+/* A private note on a conversation (only its writer sees it). */
+.private-note { margin: 8px 0; border: 1px solid var(--pink); border-radius: var(--radius); background: var(--pink-soft); color: var(--text); }
+.private-note[hidden] { display: none; }
+.private-note > summary { display: flex; align-items: flex-start; gap: 10px; padding: 8px 12px; cursor: pointer; list-style: none; }
+.private-note > summary::-webkit-details-marker { display: none; }
+.private-note > summary svg { flex: none; margin-top: 2px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.private-note-body { flex: 1 1 auto; min-width: 0; }
+.private-note-body strong { margin-right: 6px; }
+.private-note-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.private-note-edit { flex: none; color: var(--accent); font-weight: 600; text-decoration: underline; }
+.private-note[open] .private-note-edit { display: none; }
+.private-note-form { padding: 0 12px 12px; }
+.private-note-form textarea { width: 100%; margin: 4px 0 8px; }
+.private-note-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.private-note-actions .button { margin: 0; }
+
+/* "You're leaving the site" (leaving.php). */
+.leaving-panel { max-width: 40rem; margin: 24px auto; text-align: left; }
+.leaving-icon { display: block; margin: 0 0 8px; fill: none; stroke: var(--danger); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.leaving-panel h1 { margin: 0 0 8px; }
+.leaving-host { font-size: 1.1rem; }
+.leaving-url {
+    margin: 8px 0 16px; padding: 8px 12px; border-radius: var(--radius); background: var(--surface-2);
+    font-family: ui-monospace, monospace; font-size: .9rem; overflow-wrap: anywhere; color: var(--muted);
+}
+.leaving-tips { margin: 0 0 18px; padding-left: 1.2em; display: grid; gap: 8px; }
+.leaving-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.leaving-actions .button { margin: 0; }
+
+/* Web addresses in messages (links to other websites open the "You're leaving" page first). */
+.bubble-body a { color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
+
+/* Share a profile: copy the link, or a QR code to show at a swap event. */
+.member-profile-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.profile-share { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }
+.profile-share .share-row { margin: 0; }
+.profile-share .button svg { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.profile-qr { position: relative; }
+.profile-qr > summary { list-style: none; display: inline-flex; align-items: center; gap: 6px; margin: 0; min-width: 0; cursor: pointer; }
+.profile-qr > summary::-webkit-details-marker { display: none; }
+.profile-qr-panel {
+    position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; width: min(290px, 86vw);
+    padding: 14px; text-align: center; background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); box-shadow: 0 10px 30px rgba(0, 0, 0, .18);
+}
+.profile-qr-panel .qr-box { margin: 0 0 8px; }
+.profile-qr-panel .meta { margin: 0 0 8px; text-align: left; }
+.profile-link-copy input { width: 100%; font-size: .85rem; }
+@media (max-width: 900px) {
+    .member-profile-actions { align-items: flex-start; }
+    .profile-share { justify-content: flex-start; }
+    /* Centred on the screen, so it's never cut off by the edge. */
+    .profile-qr-panel { position: fixed; top: 50%; left: 50%; right: auto; transform: translate(-50%, -50%); z-index: 1000; max-height: 90vh; overflow-y: auto; }
+}

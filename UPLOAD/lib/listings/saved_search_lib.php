@@ -300,7 +300,7 @@ function normalize_saved_search(array $source): array
         'price_min' => price_filter_pence(input($source, 'price_min', 12)),
         'price_max' => price_filter_pence(input($source, 'price_max', 12)),
         // "In my sizes": the member's sizes at the time of matching (Account → Sizes), so changing
-        // them changes what the search finds. Browse calls this "Might fit me" (might_fit=1).
+        // them changes what the search finds. Browse calls this "Fits me" (might_fit=1).
         'my_sizes' => !empty($source['my_sizes']) || input($source, 'might_fit', 1) === '1' ? 1 : 0,
     ];
 }
@@ -329,7 +329,7 @@ function decode_saved_search(string $json): ?array
     return $criteria;
 }
 
-/** The browse page address for a saved search (my_sizes is "Might fit me" there). */
+/** The browse page address for a saved search (my_sizes is "Fits me" there). */
 function saved_search_url(array $criteria): string
 {
     if (!empty($criteria['my_sizes'])) {

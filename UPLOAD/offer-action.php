@@ -16,7 +16,7 @@ $me = (int) $user['id'];
 $listingId = (int) ($_POST['listing_id'] ?? 0);
 $withId = (int) ($_POST['with_id'] ?? 0);
 $action = input($_POST, 'action', 20);
-$back = 'messages?listing=' . $listingId . '&with=' . $withId . '#offers';
+$back = 'messages?listing=' . $listingId . '&with=' . $withId . '#latest'; // the offer cards are in the conversation
 
 $stmt = db()->prepare('SELECT * FROM listings WHERE id = ?');
 $stmt->execute([$listingId]);
@@ -37,9 +37,9 @@ if (!$other || member_blocked_between($me, $withId)) {
     redirect($back);
 }
 
-/** Posts a line into the conversation and notifies the other person. */
-$tell = function (string $text) use ($listingId, $me, $withId, $other, $user, $listing): void {
-    send_message($listingId, $me, $withId, $text);
+/** Posts a line into the conversation (with an offer, shown as a card) and notifies the other person. */
+$tell = function (string $text, ?int $offerId = null) use ($listingId, $me, $withId, $other, $user, $listing): void {
+    send_message($listingId, $me, $withId, $text, $offerId);
     send_message_notification($other, $user, $listing);
 };
 $title = '“' . $listing['title'] . '”';
@@ -56,9 +56,8 @@ if ($action === 'make') {
         flash('error', $problem);
         redirect($back);
     }
-    create_offer($listing, $me, 'buyer', $pence);
-    $tell("Offer: {$user['display_name']} offered " . money($pence) . " for {$title} (asking " . money((int) $listing['price_pence']) . '). '
-        . 'Accept, decline or suggest another price in the Offers section.');
+    $newOffer = create_offer($listing, $me, 'buyer', $pence);
+    $tell("Offer: {$user['display_name']} offered " . money($pence) . " for {$title} (asking " . money((int) $listing['price_pence']) . ').', $newOffer);
     flash('success', 'Offer sent. ' . $other['display_name'] . ' can accept, decline or suggest another price.');
     redirect($back);
 }
@@ -114,9 +113,8 @@ switch ($action) {
         }
         db()->prepare("UPDATE listing_offers SET status = 'countered', responded_at = UTC_TIMESTAMP() WHERE id = ? AND status = 'pending'")
             ->execute([$offerId]);
-        create_offer($listing, $buyerId, $myRole, $pence, $offerId);
-        $tell("Counter-offer: {$user['display_name']} suggested " . money($pence) . " for {$title} instead of {$amount}. "
-            . 'Accept, decline or suggest another price in the Offers section.');
+        $newOffer = create_offer($listing, $buyerId, $myRole, $pence, $offerId);
+        $tell("Counter-offer: {$user['display_name']} suggested " . money($pence) . " for {$title} instead of {$amount}.", $newOffer);
         flash('success', 'Counter-offer sent.');
         break;
 
@@ -143,7 +141,8 @@ switch ($action) {
             flash('error', 'That offer has already been answered or withdrawn.');
             break;
         }
-        $pdo->prepare('UPDATE listings SET reserved = 1, updated_at = UTC_TIMESTAMP() WHERE id = ?')->execute([$listingId]);
+        // Held for the buyer, with no end date (the seller can choose one from Reserve).
+        $pdo->prepare('UPDATE listings SET reserved = 1, reserved_for = ?, reserved_until = NULL, updated_at = UTC_TIMESTAMP() WHERE id = ?')->execute([$buyerId, $listingId]);
         $stmt = $pdo->prepare("SELECT * FROM listing_offers WHERE listing_id = ? AND status = 'pending' AND buyer_id <> ?");
         $stmt->execute([$listingId, $buyerId]);
         $others = $stmt->fetchAll();
@@ -151,7 +150,7 @@ switch ($action) {
             ->execute([$listingId, $buyerId]);
         $pdo->commit();
 
-        $tell("Offer accepted: {$amount} for {$title}. The item is now reserved. Arrange where and when to meet in the Meet-up plans section.");
+        $tell("Offer accepted: {$amount} for {$title}. The item is now reserved. Arrange where and when to meet with Meet up at the top of the conversation.");
         // Let other buyers with pending offers know.
         foreach ($others as $o) {
             send_message($listingId, $sellerId, (int) $o['buyer_id'],

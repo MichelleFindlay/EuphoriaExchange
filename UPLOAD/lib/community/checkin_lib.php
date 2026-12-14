@@ -135,6 +135,66 @@ function meetup_reminder_scan(): int
     return $sent;
 }
 
+/** From what time (site time) the evening-before reminder goes. */
+const MEETUP_EVE_REMINDER_HOUR = 18;
+
+/**
+ * When the "Meet-up tomorrow" reminder for a plan starting at $startsAt (UTC) is due, in UTC:
+ * 6pm site time the day before. Plans agreed after then don't get one (they were just made).
+ */
+function meetup_eve_reminder_at(string $startsAt): DateTimeImmutable
+{
+    $start = (new DateTimeImmutable($startsAt, new DateTimeZone('UTC')))->setTimezone(site_tz());
+    return $start->modify('-1 day')->setTime(MEETUP_EVE_REMINDER_HOUR, 0)->setTimezone(new DateTimeZone('UTC'));
+}
+
+/**
+ * The evening before an agreed meet-up, both people get "Meet-up tomorrow" with the time, the
+ * place and a link to add it to their calendar. Once per plan; plans made that evening or
+ * later are left to the reminder shortly before. Returns how many plans.
+ */
+function meetup_eve_reminder_scan(?int $now = null): int
+{
+    $now = $now ?? time();
+    $stmt = db()->prepare(
+        "SELECT p.id, p.listing_id, p.proposer_id, p.recipient_id, p.starts_at, p.location, p.created_at, p.updated_at, l.title
+         FROM meetup_proposals p JOIN listings l ON l.id = p.listing_id
+         WHERE p.status = 'accepted' AND p.eve_reminder_sent_at IS NULL AND p.reminder_sent_at IS NULL
+           AND p.starts_at > ? AND p.starts_at <= ?
+         ORDER BY p.starts_at LIMIT 200"
+    );
+    $stmt->execute([gmdate('Y-m-d H:i:s', $now + MEETUP_REMINDER_MINUTES * 60), gmdate('Y-m-d H:i:s', $now + 36 * 3600)]);
+    $mark = db()->prepare('UPDATE meetup_proposals SET eve_reminder_sent_at = UTC_TIMESTAMP() WHERE id = ? AND eve_reminder_sent_at IS NULL');
+    $sent = 0;
+    foreach ($stmt->fetchAll() as $p) {
+        $due = meetup_eve_reminder_at((string) $p['starts_at'])->getTimestamp();
+        if ($now < $due) {
+            continue; // not this evening yet
+        }
+        $mark->execute([(int) $p['id']]);
+        // Agreed after the reminder time (the latest change to the plan is when it was accepted): no need.
+        if (!$mark->rowCount() || strtotime($p['updated_at'] . ' UTC') >= $due
+            || member_blocked_between((int) $p['proposer_id'], (int) $p['recipient_id'])) {
+            continue;
+        }
+        $sent++;
+        $when = meetup_proposal_when((string) $p['starts_at']);
+        $people = [(int) $p['proposer_id'] => (int) $p['recipient_id'], (int) $p['recipient_id'] => (int) $p['proposer_id']];
+        foreach ($people as $userId => $otherId) {
+            $url = 'messages?listing=' . (int) $p['listing_id'] . '&with=' . $otherId . '#meetup-proposals';
+            $body = "Your meet-up about “{$p['title']}” is tomorrow: {$when} at {$p['location']}. "
+                . 'Open the conversation to add it to your calendar, or let them know if plans change.';
+            try {
+                create_notification($userId, 'meetup_reminder', 'Meet-up tomorrow', $body, $url);
+                send_push_to_user($userId, 'Meet-up tomorrow', "{$when} at {$p['location']}.", $url, 'eve-reminder-' . (int) $p['id']);
+            } catch (Throwable $ex) {
+                error_log('Euphoria Exchange: evening meet-up reminder could not be sent for plan ' . (int) $p['id'] . ': ' . $ex->getMessage());
+            }
+        }
+    }
+    return $sent;
+}
+
 /** When cron isn't running, check every few minutes during normal browsing instead. */
 function maybe_run_checkin_scan(): void
 {
@@ -149,6 +209,9 @@ function maybe_run_checkin_scan(): void
         set_setting('checkin_scan_last', gmdate('Y-m-d H:i:s')); // first, so parallel page views don't all scan
         meetup_checkin_scan();
         meetup_reminder_scan();
+        meetup_eve_reminder_scan();
+        reservation_expiry_scan(); // reservations whose time is up: live again
+        offer_reminder_scan(); // offers about to run out
         purge_removed_listings(); // removals that can no longer be undone
     } catch (Throwable $ex) {
         error_log('Euphoria Exchange: meet-up check-in scan failed: ' . $ex->getMessage());

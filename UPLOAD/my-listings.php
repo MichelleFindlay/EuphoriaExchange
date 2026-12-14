@@ -100,25 +100,32 @@ render_header('My Listings');
 
 <?= render_checklist($user, 'my-listings') ?>
 
-<form method="post" action="account" class="pause-panel<?= $paused ? ' is-paused' : '' ?>" id="pause">
+<?php if ($paused): ?>
+<form method="post" action="account" class="pause-panel is-paused" id="pause">
     <?= csrf_field() ?>
     <input type="hidden" name="return" value="my-listings">
-    <?php if ($paused): ?>
-        <input type="hidden" name="action" value="unpause">
-        <p><strong>You're taking a break.</strong><?php if (($backLabel = away_until_label($user)) !== ''): ?> <?= e($backLabel) ?>: your listings come back by themselves that morning.<?php endif; ?> Your listings are hidden from everyone else and nobody can start a new conversation about them.
-            <?php if (($away = away_message($user)) !== ''): ?>Your away message: “<?= e($away) ?>” (<a href="account#away-message-form">change it</a>)<?php else: ?><a href="account#away-message-form">Add an away message</a> for people you're already talking to.<?php endif; ?></p>
-        <button type="submit" class="button">Bring my listings back</button>
-    <?php else: ?>
+    <input type="hidden" name="action" value="unpause">
+    <p><strong>You're taking a break.</strong><?php if (($backLabel = away_until_label($user)) !== ''): ?> <?= e($backLabel) ?>: your listings come back by themselves that morning.<?php endif; ?> Your listings are hidden from everyone else and nobody can start a new conversation about them.
+        <?php if (($away = away_message($user)) !== ''): ?>Your away message: “<?= e($away) ?>” (<a href="account?section=away#away-message-form">change it</a>)<?php else: ?><a href="account?section=away#away-message-form">Add an away message</a> for people you're already talking to.<?php endif; ?></p>
+    <button type="submit" class="button">Bring my listings back</button>
+</form>
+<?php else: // folded away until wanted ?>
+<details class="pause-panel pause-fold" id="pause">
+    <summary><strong>Need a break?</strong> <span class="meta">Pause all your listings</span></summary>
+    <form method="post" action="account">
+        <?= csrf_field() ?>
+        <input type="hidden" name="return" value="my-listings">
         <input type="hidden" name="action" value="pause">
-        <p><strong>Need a break?</strong> Hide all your listings at once and stop new conversations. Everything stays as it is for when you're back.</p>
+        <p>Hide all your listings at once and stop new conversations. Everything stays as it is for when you're back.</p>
         <p class="pause-until">
             <label for="pause-away-until">Back on <span class="hint">optional; they come back by themselves that morning</span></label>
             <input id="pause-away-until" name="away_until" type="date"
                    min="<?= e((new DateTimeImmutable(site_today()))->modify('+1 day')->format('Y-m-d')) ?>" max="<?= e((new DateTimeImmutable(site_today()))->modify('+' . AWAY_UNTIL_MAX_DAYS . ' days')->format('Y-m-d')) ?>">
         </p>
         <button type="submit" class="button ghost">Pause all my listings</button>
-    <?php endif; ?>
-</form>
+    </form>
+</details>
+<?php endif; ?>
 
 <section class="my-bundles" aria-labelledby="my-bundles-title">
     <div class="my-bundles-head">
@@ -208,7 +215,7 @@ render_header('My Listings');
                         <?php if ($listing['status'] === 'done' && $listing['sold_to_name'] !== null): ?>
                             <p class="meta">Sold to <?= e($listing['sold_to_name']) ?></p>
                         <?php endif; ?>
-                        <p class="price"><?= listing_price_label($listing) ?></p>
+                        <p class="price"><?= listing_price_label($listing) ?><?= listing_was_price_html($listing) ?></p>
                         <p class="meta"><?= e(subcategory_name($listing['category'], $listing['subcategory'])) ?> · <?= e(nice_date($listing['created_at'])) ?></p>
                         <?php $views = (int) ($listing['view_count'] ?? 0); $favs = (int) $listing['favourite_total']; ?>
                         <p class="my-listing-stats">
@@ -247,7 +254,11 @@ render_header('My Listings');
                         </form>
                     <?php endif; ?>
                     <a class="button small<?= $listing['status'] === 'draft' ? '' : ' ghost' ?>" href="listing-form?id=<?= (int) $listing['id'] ?>"><?= $listing['status'] === 'draft' ? 'Finish' : 'Edit' ?></a>
-                    <a class="button small ghost" href="listing-form?copy=<?= (int) $listing['id'] ?>" aria-label="List another like <?= e($listing['title']) ?>">Copy</a>
+                    <?php if ($listing['status'] === 'done'): // sold: the next one is the likely step ?>
+                        <a class="button small" href="listing-form?copy=<?= (int) $listing['id'] ?>" aria-label="List a similar item to <?= e($listing['title']) ?>">List a similar item</a>
+                    <?php else: ?>
+                        <a class="button small ghost" href="listing-form?copy=<?= (int) $listing['id'] ?>" aria-label="List another like <?= e($listing['title']) ?>">Copy</a>
+                    <?php endif; ?>
                 </div>
             </article>
         <?php endforeach; ?>

@@ -118,7 +118,7 @@ render_header($l['title']);
         <?php if ($l['status'] === 'done'): ?>
             <p class="flash flash-info">This listing has been marked as sold.</p>
         <?php elseif ($l['reserved']): ?>
-            <p class="flash flash-info">This item is reserved right now.</p>
+            <p class="flash flash-info">This item is reserved right now<?= ($reservedUntil = reservation_until_label($l)) !== '' ? ' ' . e($reservedUntil) : '' ?>.</p>
         <?php elseif ($isOwner && $l['status'] === 'active' && $l['availability_reminder_at']): ?>
             <p class="flash flash-info">Confirm availability within 7 days to keep this listing visible.</p>
         <?php elseif ($l['status'] === 'pending'): ?>
@@ -134,7 +134,7 @@ render_header($l['title']);
         <?php endif; ?>
         <span class="kind kind-<?= e($l['kind']) ?>"><?= e(LISTING_KINDS[$l['kind']]) ?></span>
         <h1><?= e($l['title']) ?></h1>
-        <p class="price big"><?= listing_price_label($l) ?></p>
+        <p class="price big"><?= listing_price_label($l) ?><?= listing_was_price_html($l) ?></p>
         <?php if ($l['status'] === 'active'): // Shown by app.js: the phone's share sheet, or copy the link. ?>
             <p class="share-row" hidden>
                 <button type="button" class="button small ghost share-button" data-share-url="<?= e(site_url('listing?id=' . (int) $l['id'])) ?>"
@@ -220,8 +220,13 @@ render_header($l['title']);
 
         <?php if ($isOwner): ?>
             <div class="owner-actions">
-                <a class="button" href="listing-form?id=<?= (int) $l['id'] ?>">Edit</a>
-                <a class="button ghost" href="listing-form?copy=<?= (int) $l['id'] ?>">List another like this</a>
+                <?php if ($l['status'] === 'done'): // sold: the next one is the likely step ?>
+                    <a class="button" href="listing-form?copy=<?= (int) $l['id'] ?>">List a similar item</a>
+                    <a class="button ghost" href="listing-form?id=<?= (int) $l['id'] ?>">Edit</a>
+                <?php else: ?>
+                    <a class="button" href="listing-form?id=<?= (int) $l['id'] ?>">Edit</a>
+                    <a class="button ghost" href="listing-form?copy=<?= (int) $l['id'] ?>">List another like this</a>
+                <?php endif; ?>
                 <form method="post" action="listing-action" class="inline">
                     <?= csrf_field() ?>
                     <input type="hidden" name="id" value="<?= (int) $l['id'] ?>">
@@ -276,7 +281,7 @@ render_header($l['title']);
                 <?= render_also_ask_picker(also_ask_candidates((int) $l['owner_id'], (int) $l['id'], $user), (string) $l['display_name'], 'listing') ?>
                 <button type="submit" class="button">Send message</button>
                 <?php if ($l['kind'] === 'sell' && $l['price_pence']): ?>
-                    <a class="button ghost" href="messages?listing=<?= (int) $l['id'] ?>&amp;with=<?= (int) $l['owner_id'] ?>#offers">Make an offer</a>
+                    <a class="button ghost" href="messages?listing=<?= (int) $l['id'] ?>&amp;with=<?= (int) $l['owner_id'] ?>#make-offer">Make an offer</a>
                 <?php endif; ?>
             </form>
             <p class="safety-note">Meet somewhere public and tell a friend where you're going. Never pay in advance or with gift cards. <a href="rules#safety">Safety tips</a></p>

@@ -101,16 +101,25 @@ switch ($action) {
         if ($listing['status'] !== 'active') {
             redirect($returnTo);
         }
-        db()->prepare("UPDATE listings SET reserved = 1, updated_at = CURRENT_TIMESTAMP,
-            availability_confirmed_at = UTC_TIMESTAMP(), availability_reminder_at = NULL
-            WHERE id = ? AND status = 'active'")->execute([$id]);
-        flash('success', 'Marked as reserved.');
+        // From a conversation: held for that member. "until" (Until tomorrow, Saturday…) makes it end by itself.
+        $reservedFor = str_starts_with($returnTo, 'messages?') ? $withId : null;
+        $until = reserve_until(input($_POST, 'until', 20));
+        reserve_listing($id, $reservedFor, $until);
+        $forName = '';
+        if ($reservedFor) {
+            $nameStmt = db()->prepare('SELECT display_name FROM users WHERE id = ?');
+            $nameStmt->execute([$reservedFor]);
+            $forName = (string) $nameStmt->fetchColumn();
+        }
+        $untilText = $until !== null ? (new DateTimeImmutable($until, new DateTimeZone('UTC')))->setTimezone(site_tz())->format('l j F, g:ia') : '';
+        flash('success', 'Reserved' . ($forName !== '' ? ' for ' . $forName : '')
+            . ($untilText !== '' ? " until {$untilText}. After that it's live again, and you'll both be told." : '.'));
         redirect($returnTo);
     case 'unreserve':
         if ($listing['status'] !== 'active') {
             redirect($returnTo);
         }
-        db()->prepare("UPDATE listings SET reserved = 0, updated_at = CURRENT_TIMESTAMP,
+        db()->prepare("UPDATE listings SET reserved = 0, reserved_for = NULL, reserved_until = NULL, updated_at = CURRENT_TIMESTAMP,
             availability_confirmed_at = UTC_TIMESTAMP(), availability_reminder_at = NULL
             WHERE id = ? AND status = 'active'")->execute([$id]);
         flash('success', 'Marked as available.');

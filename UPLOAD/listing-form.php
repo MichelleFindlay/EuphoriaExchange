@@ -18,7 +18,8 @@ if ($id) {
     }
 }
 
-// "List another like this": start a new listing from one of your own (without its title or photos).
+// "List a similar item" / "List another like this": start a new listing from one of your own, with its
+// category, size, details and wording, ready for new photos (photos are never copied).
 $copyFrom = null;
 if (!$existing && ($copyId = (int) ($_GET['copy'] ?? 0)) > 0) {
     $stmt = db()->prepare("SELECT * FROM listings WHERE id = ? AND user_id = ? AND status <> 'removed'");
@@ -37,7 +38,7 @@ if ($existing) {
 } elseif ($copyFrom) {
     $v = [
         'category' => $copyFrom['category'] . '/' . $copyFrom['subcategory'],
-        'title' => '', 'description' => $copyFrom['description'], 'kind' => $copyFrom['kind'],
+        'title' => $copyFrom['title'], 'description' => $copyFrom['description'], 'kind' => $copyFrom['kind'],
         'price' => $copyFrom['price_pence'] !== null ? number_format($copyFrom['price_pence'] / 100, 2, '.', '') : '',
         'swap_for' => $copyFrom['swap_for'], 'item_condition' => (string) $copyFrom['item_condition'],
         'washed' => 0, // binders and gaffs: confirm again for each item
@@ -126,6 +127,9 @@ if (is_post()) {
         $keptPhoto['alt_text'] = $keptAlts[(int) $keptPhoto['id']] ?? (string) $keptPhoto['alt_text'];
     }
     unset($keptPhoto);
+    // The same photo added twice (picked twice, or already on the listing): left out, and said so.
+    [$uploads, $uploadHashes, $duplicatePhotos, $keptUploadIndexes] = without_duplicate_photos($uploads, array_column($kept, 'source_hash'));
+    $newAlts = array_map(static fn (int $i): string => $newAlts[$i] ?? '', $keptUploadIndexes);
     $maxPhotos = site_limit('max_photos');
     if (count($kept) + count($uploads) > $maxPhotos) {
         $errors['photo'] = "You can have up to {$maxPhotos} photos on a listing"
@@ -196,6 +200,8 @@ if (is_post()) {
             if ($publishingDraft) {
                 $row['created_at'] = gmdate('Y-m-d H:i:s'); // listed now, not when the draft was started
             }
+            // "Was £12, now £8" for a while after the price goes down (lib/listings/discovery_lib.php).
+            [$row['was_price_pence'], $row['price_dropped_at']] = price_history_after($existing, $data);
             // Column names are the fixed keys built in code (validate_listing() and above), never form input.
             $set = implode(', ', array_map(static fn (string $column): string => $column . ' = ?', array_keys($row)));
             db()->prepare(
@@ -237,9 +243,13 @@ if (is_post()) {
         // Chosen cover first, then the other kept photos, then new uploads.
         $kept = order_kept_photos($kept, $photoOrder, $movePhoto);
         save_listing_photos($listingId, [
-            ...array_map(static fn (array $p): array => ['file' => $p['file'], 'alt' => $p['alt_text']], $kept),
-            ...array_map(static fn (string $file, int $i): array => ['file' => $file, 'alt' => $newAlts[$i] ?? ''], $newPhotos, array_keys($newPhotos)),
+            ...array_map(static fn (array $p): array => ['file' => $p['file'], 'alt' => $p['alt_text'], 'hash' => $p['source_hash'] ?? null], $kept),
+            ...array_map(static fn (string $file, int $i): array => ['file' => $file, 'alt' => $newAlts[$i] ?? '', 'hash' => $uploadHashes[$i] ?? null], $newPhotos, array_keys($newPhotos)),
         ]);
+        if ($duplicatePhotos) {
+            flash('info', (count($duplicatePhotos) === 1 ? 'One photo was the same as' : count($duplicatePhotos) . ' photos were the same as')
+                . ' another on this listing, so we only kept one copy (' . implode(', ', $duplicatePhotos) . ').');
+        }
         foreach ($removed as $p) {
             delete_photo($p['file']);
         }
@@ -250,7 +260,7 @@ if (is_post()) {
         chat_announce_listing($listingId); // to the community chat, if set up, once it's live
         // Listed in reply to a wanted post: offer it to that post straight away.
         $wantedId = (int) ($_POST['wanted_id'] ?? 0);
-        if (!$existing && !$asDraft && $wantedId && wanted_enabled()) {
+        if ((!$existing || $existing['status'] === 'draft') && !$asDraft && $wantedId && wanted_enabled()) { // a draft auto-saved from the wanted post counts too
             $problem = offer_for_wanted($wantedId, $listingId, $user);
             flash($problem === '' ? 'success' : 'info', $problem === ''
                 ? ($review ? 'It will be offered to the wanted post once it\'s approved.' : 'It\'s been offered to the wanted post, and they\'ve been told.')
@@ -353,7 +363,7 @@ render_header($isDraft ? 'Draft listing' : ($existing ? 'Edit listing' : 'New li
     <?php endif; ?>
 
     <?php if ($copyFrom && !is_post()): ?>
-        <div class="flash flash-info">We've copied the details from “<?= e($copyFrom['title']) ?>”. Give this one its own title and photos, and change anything that's different.<?= subcategory_rules($copyFrom['category'], $copyFrom['subcategory'])['washed'] ? ' Please confirm it\'s been washed again.' : '' ?></div>
+        <div class="flash flash-info">We've copied “<?= e($copyFrom['title']) ?>”: its category, size, details and wording. Add photos of this one, and change anything that's different.<?= subcategory_rules($copyFrom['category'], $copyFrom['subcategory'])['washed'] ? ' Please confirm it\'s been washed again.' : '' ?></div>
     <?php endif; ?>
 
     <?php if (listings_paused($user)): ?>
@@ -362,7 +372,9 @@ render_header($isDraft ? 'Draft listing' : ($existing ? 'Edit listing' : 'New li
 
     <form method="post" enctype="multipart/form-data" data-size-types="<?= e(json_encode(CATEGORY_SIZE_TYPES)) ?>" id="listing-form"
           data-rules="<?= e(json_encode($rulesMap, JSON_THROW_ON_ERROR)) ?>" novalidate
-          data-draft="<?= e($draftKey) ?>" <?= is_post() || $copyFrom ? '' : 'data-draft-restore' ?>>
+          data-draft="<?= e($draftKey) ?>" <?= is_post() || $copyFrom ? '' : 'data-draft-restore' ?>
+          <?php // New listings and drafts save themselves as a draft about once a minute (listing-autosave.php); live listings never do. ?>
+          <?= (!$existing || $isDraft) && !demo_active() ? 'data-autosave="listing-autosave" data-draft-id="' . ($isDraft ? (int) $existing['id'] : 0) . '" data-draft-base="' . e((demo_active() ? 'demolisting' : 'listing') . ':' . (int) $user['id'] . ':') . '"' : '' ?>>
         <?= csrf_field() ?>
         <?php // Pressing Enter in a field uses the first button in the form, so make that "save" rather than a photo arrow. ?>
         <button type="submit" class="sr-only" tabindex="-1" aria-hidden="true"><?= $existing && !$isDraft ? 'Save changes' : 'Publish listing' ?></button>
@@ -384,7 +396,7 @@ render_header($isDraft ? 'Draft listing' : ($existing ? 'Edit listing' : 'New li
                     <div class="photo-manager" id="photo-manager">
                         <?php foreach ($currentPhotos as $i => $p):
                             $altValue = is_post() && is_string($_POST['photo_alt'][$p['id']] ?? null) ? (string) $_POST['photo_alt'][$p['id']] : (string) $p['alt_text']; ?>
-                            <div class="photo-tile">
+                            <div class="photo-tile"<?= !empty($p['source_hash']) ? ' data-hash="' . e($p['source_hash']) . '"' : '' ?>>
                                 <img src="<?= e(photo_thumb_url($p['file'])) ?>" alt="<?= e(listing_photo_alt($p, $i, count($currentPhotos), (string) $v['title'])) ?>">
                                 <input type="hidden" name="photo_order[]" value="<?= (int) $p['id'] ?>">
                                 <p class="photo-position"><span class="photo-position-text">Photo <?= $i + 1 ?><?= $i === 0 ? ' (cover)' : '' ?></span></p>
@@ -420,6 +432,7 @@ render_header($isDraft ? 'Draft listing' : ($existing ? 'Edit listing' : 'New li
                            aria-describedby="photos-limits photo-alt-help">
                 </div>
                 <p class="hint" id="photos-note" aria-live="polite"></p>
+                <p class="photo-dupe-note" id="photo-dupes" role="status" hidden></p>
                 <div class="new-photo-alts" id="new-photo-alts" hidden></div>
                 <p class="hint" id="photo-alt-help">Describing your photos helps members who use screen readers, for example “Navy jumper laid flat, small bobbling on the cuffs”. <?= $currentPhotos ? 'You can describe each photo above.' : 'You can describe each one after picking them, or by editing the listing later.' ?></p>
                 <?= field_error($errors, 'photo') ?>
@@ -658,6 +671,7 @@ render_header($isDraft ? 'Draft listing' : ($existing ? 'Edit listing' : 'New li
                 <button type="submit" class="button ghost" name="save_as" value="draft" formnovalidate>Save as draft</button>
             <?php endif; ?>
             <?php if ($existing): ?><a class="button ghost" href="<?= $isDraft ? 'my-listings?filter=drafts' : 'listing?id=' . (int) $existing['id'] ?>">Cancel</a><?php endif; ?>
+            <p class="hint autosave-status" id="autosave-status" role="status" aria-live="polite"></p>
         </div>
     </form>
 </section>

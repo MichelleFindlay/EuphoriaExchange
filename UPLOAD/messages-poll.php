@@ -28,7 +28,7 @@ if ($listingId || $withId) {
         json_response(['error' => 'That conversation could not be found.'], 404);
     }
 
-    $stmt = db()->prepare('SELECT user_id, status, reserved FROM listings WHERE id = ?');
+    $stmt = db()->prepare('SELECT id, user_id, title, photo, price_pence, status, reserved, reserved_for, reserved_until FROM listings WHERE id = ?');
     $stmt->execute([$listingId]);
     $listing = $stmt->fetch();
     $ownerId = (int) ($listing['user_id'] ?? 0);
@@ -45,7 +45,7 @@ if ($listingId || $withId) {
     )->execute([$listingId, $withId, $me, $after]);
 
     $stmt = db()->prepare(
-        'SELECT id, sender_id, body, risk_flags, listing_refs, bundle_id, created_at, deleted_at, hidden_at, reply_to_id FROM messages
+        'SELECT id, sender_id, body, risk_flags, listing_refs, bundle_id, meetup_id, offer_id, created_at, deleted_at, hidden_at, reply_to_id FROM messages
          WHERE listing_id = ? AND id > ?
            AND ((sender_id = ? AND recipient_id = ?) OR (sender_id = ? AND recipient_id = ?))
          ORDER BY id LIMIT 100'
@@ -55,14 +55,33 @@ if ($listingId || $withId) {
     $refs = message_refs_for($rows, $me);
     $photos = message_photos_for(array_column($rows, 'id'));
     $replyTargets = reply_targets_for($rows);
+    $cards = meetup_cards_for($rows);
+    $linkCards = message_link_cards_for($rows, $me, $listingId);
+    // Offers, shown as cards (lib/listings/offer_lib.php): on new messages, and every card's latest
+    // state, so one answered elsewhere updates on the page.
+    $offerBuyerId = $ownerId === $me ? $withId : $me;
+    $offersById = thread_offers_by_id($listingId, $offerBuyerId);
+    $otherNameStmt = db()->prepare('SELECT display_name FROM users WHERE id = ?');
+    $otherNameStmt->execute([$withId]);
+    $offerView = ['listing' => $listing, 'role' => $offerBuyerId === $me ? 'buyer' : 'seller', 'with_id' => $withId,
+                  'other_name' => (string) $otherNameStmt->fetchColumn(), 'blocked' => member_blocked_between($me, $withId), 'csrf' => csrf_field()];
+    $offerCards = [];
+    foreach ($offersById as $offerId => $offer) {
+        $offerCards[(string) $offerId] = ['status' => (string) $offer['status'], 'html' => render_offer_card($offer, $offerView)];
+    }
     // A deleted message's text and photos never go to the two members (moderators still see them).
-    $messages = array_map(static function (array $message) use ($me, $refs, $photos, $replyTargets): array {
+    $messages = array_map(static function (array $message) use ($me, $refs, $photos, $replyTargets, $cards, $offerCards, $linkCards): array {
         $deleted = !empty($message['deleted_at']) || !empty($message['hidden_at']);
+        $hasCard = !$deleted && array_key_exists((int) $message['id'], $cards);
+        $card = $hasCard ? $cards[(int) $message['id']] : null;
         $target = $replyTargets[(int) ($message['reply_to_id'] ?? 0)] ?? null;
         return [
             'id' => (int) $message['id'],
             'sender_id' => (int) $message['sender_id'],
-            'body' => $deleted ? '' : $message['body'],
+            // Listing links shown as cards aren't repeated in the text.
+            'body' => $deleted ? '' : (isset($linkCards[(int) $message['id']])
+                ? strip_listing_links((string) $message['body'], message_site_host(), array_map('intval', array_column($linkCards[(int) $message['id']], 'id')))
+                : $message['body']),
             'deleted' => $deleted,
             'hidden' => !empty($message['hidden_at']),
             'warning' => !$deleted && (int) $message['sender_id'] !== $me ? message_risk_warning((string) $message['risk_flags']) : '',
@@ -70,8 +89,13 @@ if ($listingId || $withId) {
             'refs' => $deleted ? ['bundle' => null, 'listings' => []] : ($refs[(int) $message['id']] ?? ['bundle' => null, 'listings' => []]),
             'photos' => $deleted ? [] : message_photos_json($photos[(int) $message['id']] ?? []),
             'reply' => $target && !$deleted ? ['id' => (int) $target['id'], 'mine' => (int) $target['sender_id'] === $me,
-                'text' => !empty($target['deleted_at']) ? 'Message deleted' : mb_strimwidth(message_preview_text((string) $target['body']), 0, 80, '…')] : null,
+                'text' => !empty($target['deleted_at']) ? 'Message deleted' : mb_strimwidth(listing_link_preview(message_preview_text((string) $target['body'])), 0, 80, '…')] : null,
             'can_delete' => can_delete_message($message, $me),
+            // An event or place shared as a card; sent on its own, only the card is shown.
+            'meetup' => $hasCard ? meetup_card_json($card) : null,
+            'card_only' => $hasCard && $card && $message['body'] === meetup_card_text($card),
+            'link_cards_html' => $deleted ? '' : render_message_link_cards($linkCards[(int) $message['id']] ?? []),
+            'offer_html' => !$deleted && isset($offerCards[(string) (int) ($message['offer_id'] ?? 0)]) ? $offerCards[(string) (int) $message['offer_id']]['html'] : '',
         ];
     }, $rows);
 
@@ -117,17 +141,20 @@ if ($listingId || $withId) {
         'item_status' => [
             'status' => $listing['status'],
             'reserved' => (bool) $listing['reserved'],
+            'reserved_text' => reservation_notice($listing, $me),
         ],
         'messages' => $messages,
         'changes' => $changes,
         'proposals' => $proposals,
         'offers_snapshot' => offers_snapshot($listingId, (int) $listing['user_id'] === $me ? $withId : $me),
+        'offer_cards' => (object) $offerCards,
         'unread_count' => unread_count($me),
     ]);
 }
 
 // The inbox, or the archive when the page is showing it (see lib/community/conversation_lib.php).
-$archivedView = is_string($_POST['view'] ?? null) && $_POST['view'] === 'archived';
+$view = is_string($_POST['view'] ?? null) ? $_POST['view'] : '';
+$archivedView = $view === 'archived';
 $threads = array_map(static fn (array $thread): array => [
     'listing_id' => (int) $thread['listing_id'],
     'other_id' => (int) $thread['other_id'],
@@ -142,8 +169,10 @@ $threads = array_map(static fn (array $thread): array => [
     'user_id' => (int) $thread['user_id'],
     'display_name' => $thread['display_name'],
     'pinned' => !empty($thread['pinned_at']),
+    'muted' => !empty($thread['muted']),
     'photo' => (string) photo_thumb_url($thread['photo'] ?? null), // '' when it can't be shown to this member
-], sort_inbox_threads(message_threads_for_user($me, $archivedView), inbox_sort())); // the order the page shows
+], filter_inbox_threads(sort_inbox_threads($view === 'snoozed' ? snoozed_threads_for_user($me) : message_threads_for_user($me, $archivedView), inbox_sort()),
+    inbox_filter(), $me)); // the order and filter the page shows
 
 json_response([
     'mode' => 'inbox',

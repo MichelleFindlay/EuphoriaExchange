@@ -398,6 +398,76 @@ function meetup_when(array $m): string
     return implode(' · ', array_filter($parts, fn ($p) => $p !== ''));
 }
 
+/* ---------- Event and place cards in conversations ---------- */
+
+/** The text saved with a card sent on its own (shown in previews, notifications and searches). */
+function meetup_card_text(array $m): string
+{
+    return '📍 ' . $m['name'];
+}
+
+/** A map search for a place, on OpenStreetMap (no account or tracking needed). '' with no location. */
+function meetup_map_url(string $location): string
+{
+    $location = trim($location);
+    return $location === '' ? '' : 'https://www.openstreetmap.org/search?query=' . rawurlencode($location);
+}
+
+/** The events and places shared as cards in these messages: [message id => meetup row, or null if it's gone]. */
+function meetup_cards_for(array $messages): array
+{
+    $ids = array_values(array_unique(array_filter(array_map(static fn (array $m): int => (int) ($m['meetup_id'] ?? 0), $messages))));
+    $found = [];
+    if ($ids) {
+        $stmt = db()->prepare('SELECT * FROM meetups WHERE id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')');
+        $stmt->execute($ids);
+        foreach ($stmt->fetchAll() as $row) {
+            $found[(int) $row['id']] = $row;
+        }
+    }
+    $cards = [];
+    foreach ($messages as $m) {
+        if ((int) ($m['meetup_id'] ?? 0) > 0) {
+            $cards[(int) $m['id']] = $found[(int) $m['meetup_id']] ?? null;
+        }
+    }
+    return $cards;
+}
+
+/** A card's details for app.js (the same as render_meetup_card() shows), or ['gone' => true]. */
+function meetup_card_json(?array $m): array
+{
+    if (!$m) {
+        return ['gone' => true];
+    }
+    return [
+        'gone' => false,
+        'id' => (int) $m['id'],
+        'name' => (string) $m['name'],
+        'kind' => $m['kind'] === 'event' ? 'Event' : 'Place',
+        'when' => meetup_when($m),
+        'location' => (string) $m['location'],
+        'map' => meetup_map_url((string) $m['location']),
+        'link' => 'meetups#event-' . (int) $m['id'],
+    ];
+}
+
+/** An event or place shared in a conversation: name, when, where, and links to a map and the details. */
+function render_meetup_card(?array $m): string
+{
+    $c = meetup_card_json($m);
+    if ($c['gone']) {
+        return '<div class="meetup-card is-gone">📍 This event or place is no longer listed.</div>';
+    }
+    return '<div class="meetup-card"><span class="meetup-card-pin" aria-hidden="true">📍</span><div class="meetup-card-text">'
+        . '<p class="meetup-card-name"><strong>' . e($c['name']) . '</strong> <span class="tag">' . e($c['kind']) . '</span></p>'
+        . ($c['when'] !== '' ? '<p class="meetup-card-when">' . e($c['when']) . '</p>' : '')
+        . ($c['location'] !== '' ? '<p class="meetup-card-where">' . e($c['location']) . '</p>' : '')
+        . '<p class="meetup-card-links">'
+        . ($c['map'] !== '' ? '<a href="' . e($c['map']) . '" target="_blank" rel="noopener noreferrer">Open map<span class="sr-only"> (opens OpenStreetMap in a new tab)</span></a> · ' : '')
+        . '<a href="' . e($c['link']) . '">Details</a></p></div></div>';
+}
+
 /** Short label used in lists: "Pride Swap Shop (Sat 5 Dec)" */
 function meetup_label(array $m): string
 {

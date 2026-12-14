@@ -92,7 +92,7 @@ switch ($action) {
         db()->prepare('INSERT INTO saved_searches (user_id, name, criteria, alert_now, alert_checked_at) VALUES (?, ?, ?, ?, UTC_TIMESTAMP())')
             ->execute([$uid, saved_search_name($criteria), $json, $alertNow ? 1 : 0]);
         flash('success', $alertNow
-            ? 'Search saved. We\'ll tell you as soon as something new matches, and include it in your weekly email if that\'s on.'
+            ? 'Search saved. We\'ll tell you as soon as something new matches (you can turn that off under Favourites), and include it in your weekly email if that\'s on.'
             : 'Search saved. New matches go in your weekly email if that\'s on (Account → Notifications).');
         redirect($back);
 

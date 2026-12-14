@@ -68,6 +68,7 @@ if ($wantsJson) {
             'body' => $n['body'],
             'time' => nice_date($n['created_at']),
             'unread' => $n['read_at'] === null,
+            'icon' => notification_icon_parts((string) $n['type']), // [colour group, SVG path]
         ], $notifications),
     ]);
 }
@@ -99,6 +100,7 @@ render_header('Notifications');
                         <input type="hidden" name="action" value="open">
                         <input type="hidden" name="id" value="<?= (int) $notification['id'] ?>">
                         <button type="submit" class="notification-open">
+                            <?= notification_icon((string) $notification['type']) ?>
                             <span class="notification-heading">
                                 <strong><?= e($notification['title']) ?></strong>
                                 <?php if ($isUnread): ?><span class="tag">New</span><?php endif; ?>

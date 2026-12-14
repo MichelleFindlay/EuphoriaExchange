@@ -241,7 +241,7 @@ $pages = array_merge($pages, [
     "member?id={$memberId}&sold=1", "messages?listing={$pausedListingId}&with={$pausedId}",
     "meetup-plan-calendar?id={$soonProposalId}",
     // Each Account page (see ACCOUNT_SECTIONS in lib/core/layout.php).
-    'account?section=sizes', 'account?section=muted', 'account?section=notifications', 'account?section=password', 'account?section=security',
+    'account?section=sizes', 'account?section=away', 'account?section=muted', 'account?section=notifications', 'account?section=password', 'account?section=security', 'account?section=privacy',
 ]);
 preg_match('/const ADMIN_TABS = \[(.*?)\];/s', (string) file_get_contents($root . '/admin.php'), $tabMatch);
 preg_match_all("/'([a-z_]+)'\s*=>/", $tabMatch[1] ?? '', $tabNames);
@@ -471,6 +471,32 @@ try {
     [, $page, $cookies] = http('GET', $base . "listing?id={$listingId}", $cookies);
     preg_match('/name="csrf" value="([^"]+)"/', $page, $m);
     $csrf = $m[1] ?? '';
+    // Browse's category menu: section tabs; the current category's section is marked, showing its subcategories.
+    [, $browseShoes] = http('GET', $base . '?cat=shoes', $cookies);
+    if (!str_contains($browseShoes, 'class="mega-tab is-current"') || !str_contains($browseShoes, 'data-mega-subs="shoes" aria-label="Shoes">')
+        || !str_contains($browseShoes, 'data-mega-subs="clothing" aria-label="Clothing" hidden')
+        || !str_contains($browseShoes, 'class="browse-search-toggle') || !str_contains($browseShoes, 'name="q" type="search" form="browse-filters"')) {
+        $problems[] = '[member] Browse should have the category menu, with the current category\'s subcategories showing';
+    }
+    // Fits me: one tap shows only the member's sizes, stays on (cookie) until turned off; cards in their sizes say "Your size".
+    [, $fitsPage, $fitCookies] = http('GET', $base . '?might_fit=1', $cookies);
+    [, $fitsAgain] = http('GET', $base, $fitCookies);
+    [, $fitsOff, $fitCookies] = http('GET', $base . '?might_fit=0', $fitCookies);
+    [, $fitsStillOff] = http('GET', $base, $fitCookies);
+    if (!str_contains($fitsPage, 'class="fits-toggle is-on"') || !str_contains($fitsAgain, 'class="fits-toggle is-on"')
+        || str_contains($fitsOff, 'fits-toggle is-on') || str_contains($fitsStillOff, 'fits-toggle is-on')) {
+        $problems[] = '[member] "Fits me" should stay on until it\'s turned off';
+    }
+    if (!str_contains($fitsPage, 'class="fit-tag"') || !str_contains($fitsPage, '>Your size</span>')) {
+        $problems[] = '[member] a listing in the member\'s sizes should be tagged "Your size"';
+    }
+    // A sold listing offers "List a similar item": a new listing with its wording copied, ready for new photos.
+    [, $soldPage] = http('GET', $base . "listing?id={$soldId}", $cookies);
+    [, $similarForm] = http('GET', $base . "listing-form?copy={$soldId}", $cookies);
+    if (!str_contains($soldPage, 'href="listing-form?copy=' . $soldId . '">List a similar item')
+        || !preg_match('~name="title"[^>]*value="Already gone"|value="Already gone"[^>]*name="title"~', $similarForm)) {
+        $problems[] = '[member] a sold listing should offer "List a similar item", copying its title and details';
+    }
     [$status, $body] = http('POST', $base . 'saved-action', $cookies, ['csrf' => $csrf, 'action' => 'remove_listing', 'listing_id' => $listingId, 'ajax' => '1']);
     if (!str_contains($body, '"ok":true')) {
         $problems[] = "[member] favourite toggle (ajax) didn't return ok: HTTP {$status} " . mb_substr($body, 0, 200);
@@ -587,6 +613,9 @@ try {
 
     // Profile badges: the admin's profile shows "Site team"; hiding all badges takes the row away.
     [, $adminProfile] = http('GET', $base . "member?id={$adminId}", $cookies);
+    if (!str_contains($adminProfile, 'class="profile-qr"') || !str_contains($adminProfile, '<svg') || !preg_match('~data-share-url="[^"]*member\?id=' . $adminId . '"~', $adminProfile)) {
+        $problems[] = '[member] a profile should have Share and a QR code that opens it';
+    }
     if (!str_contains($adminProfile, 'class="profile-badges"') || !str_contains($adminProfile, 'Site team')) {
         $problems[] = '[member] the admin\'s profile should show the "Site team" badge';
     }
@@ -662,6 +691,127 @@ try {
     [$status] = http('POST', $base . 'gif-search', $cookies, ['csrf' => $csrf, 'q' => 'hello'], ['Accept: application/json']);
     if (str_contains($threadPage, 'data-gif-picker') || $status !== 404) {
         $problems[] = "[member] without a GIPHY key there should be no GIF picker or searching (HTTP {$status})";
+    }
+
+    // Listing auto-save: a new listing becomes one draft, later saves update that same draft,
+    // and a live listing is never changed by it.
+    $autoFields = ['csrf' => $csrf, 'category' => 'clothing/tops', 'kind' => 'sell', 'description' => 'Still typing this one'];
+    [$status, $saved] = http('POST', $base . 'listing-autosave', $cookies, $autoFields + ['draft_id' => 0, 'title' => 'Autosaved jumper'], ['Accept: application/json']);
+    $autoId = (int) (json_decode($saved, true)['id'] ?? 0);
+    http('POST', $base . 'listing-autosave', $cookies, $autoFields + ['draft_id' => $autoId, 'title' => 'Autosaved jumper, navy'], ['Accept: application/json']);
+    $autoRow = $autoId ? $db->query("SELECT title, status, user_id FROM listings WHERE id = {$autoId}")->fetch(PDO::FETCH_ASSOC) : false;
+    if ($status !== 200 || !$autoRow || $autoRow['status'] !== 'draft' || $autoRow['title'] !== 'Autosaved jumper, navy' || (int) $autoRow['user_id'] !== $memberId) {
+        $problems[] = "[member] auto-save should keep one draft up to date (HTTP {$status}): " . substr((string) $saved, 0, 200);
+    }
+    $liveTitle = $db->query("SELECT title FROM listings WHERE id = {$listingId}")->fetchColumn();
+    [, $refused] = http('POST', $base . 'listing-autosave', $cookies, $autoFields + ['draft_id' => $listingId, 'title' => 'Not this one'], ['Accept: application/json']);
+    if (empty(json_decode($refused, true)['stop']) || $db->query("SELECT title FROM listings WHERE id = {$listingId}")->fetchColumn() !== $liveTitle) {
+        $problems[] = '[member] auto-save must never change a live listing';
+    }
+    if ($autoId) {
+        $db->exec("DELETE FROM listing_meetups WHERE listing_id = {$autoId}");
+        $db->exec("DELETE FROM listings WHERE id = {$autoId}");
+    }
+
+    // Sharing a place as a card, then starring it and finding it in "Starred".
+    $placeId = (int) $db->query("SELECT id FROM meetups WHERE kind = 'place' AND name = 'Test café'")->fetchColumn();
+    http('POST', $base . "messages?listing={$listingId}&with={$sellerId}", $cookies, ['csrf' => $csrf, 'body' => '', 'meetup_card' => $placeId]);
+    $cardMessage = (int) $db->query("SELECT id FROM messages WHERE listing_id = {$listingId} AND sender_id = {$memberId} AND meetup_id = {$placeId} ORDER BY id DESC LIMIT 1")->fetchColumn();
+    [, $threadPage] = http('GET', $base . "messages?listing={$listingId}&with={$sellerId}", $cookies);
+    if (!$cardMessage || !str_contains($threadPage, 'class="meetup-card"') || !str_contains($threadPage, 'openstreetmap.org/search?query=Near%20the%20bus%20station')) {
+        $problems[] = '[member] sharing a place should send it as a card with a map link';
+    }
+    [$status, $starJson] = http('POST', $base . 'message-action', $cookies, ['csrf' => $csrf, 'action' => 'star', 'message_id' => $cardMessage], ['Accept: application/json']);
+    [, $starredPage] = http('GET', $base . "messages?listing={$listingId}&with={$sellerId}&starred=1", $cookies);
+    if ($status !== 200 || empty(json_decode($starJson, true)['starred']) || !str_contains($starredPage, 'data-message-id="' . $cardMessage . '"')
+        || substr_count($starredPage, 'class="bubble ') !== 1) {
+        $problems[] = "[member] a starred message should be the only one in the Starred view (HTTP {$status})";
+    }
+    $db->exec("DELETE FROM messages WHERE id = {$cardMessage}");
+
+    // An offer is shown as a card on its message, answered there (the test offer is the member's own, so: Withdraw).
+    $testOffer = (int) $db->query("SELECT id FROM listing_offers WHERE listing_id = {$listingId} AND buyer_id = {$memberId} ORDER BY id DESC LIMIT 1")->fetchColumn();
+    if ($testOffer) {
+        $db->prepare('INSERT INTO messages (listing_id, sender_id, recipient_id, body, offer_id) VALUES (?, ?, ?, ?, ?)')
+            ->execute([$listingId, $memberId, $sellerId, 'Offer: test offer', $testOffer]);
+        $offerMessage = (int) $db->lastInsertId();
+        [, $offerPage] = http('GET', $base . "messages?listing={$listingId}&with={$sellerId}", $cookies);
+        if (!str_contains($offerPage, 'data-offer-id="' . $testOffer . '"') || !str_contains($offerPage, 'value="withdraw"')
+            || !str_contains($offerPage, 'class="offer-expiry') || str_contains($offerPage, 'class="offer-list"')) {
+            $problems[] = '[member] an offer should be shown as a card in the conversation, not in the Offers list';
+        }
+        [$status, $pollJson] = http('POST', $base . 'messages-poll', $cookies, ['csrf' => $csrf, 'listing' => $listingId, 'with' => $sellerId, 'after' => $offerMessage - 1], ['Accept: application/json']);
+        $polled = json_decode($pollJson, true);
+        if ($status !== 200 || !str_contains((string) ($polled['messages'][0]['offer_html'] ?? ''), 'offer-card') || empty($polled['offer_cards'][(string) $testOffer])) {
+            $problems[] = "[member] the message check should send offer cards (HTTP {$status})";
+        }
+        $db->exec("DELETE FROM messages WHERE id = {$offerMessage}");
+    }
+
+    // Snooze: hidden from the inbox (shown under Snoozed) until woken; and the Buying filter still finds it once back.
+    http('POST', $base . 'conversation-action', $cookies, ['csrf' => $csrf, 'listing_id' => $listingId, 'with_id' => $sellerId, 'action' => 'snooze', 'until' => 'tomorrow']);
+    [, $inboxPage] = http('GET', $base . 'messages', $cookies);
+    [, $snoozedPage] = http('GET', $base . 'messages?view=snoozed', $cookies);
+    $threadHref = 'messages?listing=' . $listingId . '&amp;with=' . $sellerId . '"';
+    // In a folder or filter, the list's links keep it (&view=, &filter=), so the list stays the same.
+    $threadIn = static fn (string $keep): string => 'messages?listing=' . $listingId . '&amp;with=' . $sellerId . $keep . '"';
+    if (str_contains($inboxPage, $threadHref) || !str_contains($snoozedPage, $threadIn('&amp;view=snoozed'))) {
+        $problems[] = '[member] a snoozed conversation should leave the inbox and show under Snoozed';
+    }
+    http('POST', $base . 'conversation-action', $cookies, ['csrf' => $csrf, 'listing_id' => $listingId, 'with_id' => $sellerId, 'action' => 'unsnooze']);
+    [, $buyingPage] = http('GET', $base . 'messages?filter=buying', $cookies);
+    [, $sellingPage] = http('GET', $base . 'messages?filter=selling', $cookies);
+    if (!str_contains($buyingPage, $threadIn('&amp;filter=buying')) || str_contains($sellingPage, $threadIn('&amp;filter=selling'))) {
+        $problems[] = '[member] the Buying filter should show conversations about others\' items, and Selling should not';
+    }
+    // Your own quick replies: added on their page, shown first under the message box.
+    http('POST', $base . 'quick-replies', $cookies, ['csrf' => $csrf, 'action' => 'add', 'body' => 'Smoke test reply, see you Saturday']);
+    [, $withMine] = http('GET', $base . "messages?listing={$listingId}&with={$sellerId}", $cookies);
+    if (!str_contains($withMine, 'Smoke test reply, see you Saturday') || !str_contains($withMine, 'quick-reply is-mine')) {
+        $problems[] = '[member] your own quick replies should show under the message box';
+    }
+    $db->exec("DELETE FROM member_quick_replies WHERE user_id = {$memberId}");
+
+    // The folders and filters stay beside an open conversation, with the filter kept on its list.
+    [, $filteredThread] = http('GET', $base . "messages?listing={$listingId}&with={$sellerId}&filter=buying", $cookies);
+    if (!str_contains($filteredThread, 'class="message-views"') || !str_contains($filteredThread, 'message-search-toggle')
+        || !str_contains($filteredThread, $threadIn('&amp;filter=buying'))) {
+        $problems[] = '[member] the folders, filters and Search should stay when a conversation is open';
+    }
+    // A private note: saved, shown only on this member's side.
+    http('POST', $base . 'conversation-action', $cookies, ['csrf' => $csrf, 'listing_id' => $listingId, 'with_id' => $sellerId, 'action' => 'note', 'note' => 'Smoke note: bring a bag']);
+    [, $notePage] = http('GET', $base . "messages?listing={$listingId}&with={$sellerId}", $cookies);
+    if (!str_contains($notePage, 'Smoke note: bring a bag') || !str_contains($notePage, 'id="private-note"')) {
+        $problems[] = '[member] a private note should be saved and shown in the conversation';
+    }
+    http('POST', $base . 'conversation-action', $cookies, ['csrf' => $csrf, 'listing_id' => $listingId, 'with_id' => $sellerId, 'action' => 'note_clear']);
+    if ((string) $db->query("SELECT note FROM conversation_states WHERE user_id = {$memberId} AND listing_id = {$listingId} AND other_id = {$sellerId}")->fetchColumn() !== '') {
+        $problems[] = '[member] "Delete note" should clear the private note';
+    }
+    // Muted: marked in the list, and its unread messages leave the badge.
+    http('POST', $base . 'conversation-action', $cookies, ['csrf' => $csrf, 'listing_id' => $listingId, 'with_id' => $sellerId, 'action' => 'unread']);
+    http('POST', $base . 'conversation-action', $cookies, ['csrf' => $csrf, 'listing_id' => $listingId, 'with_id' => $sellerId, 'action' => 'mute']);
+    [, $mutedInbox] = http('GET', $base . 'messages', $cookies);
+    if (!str_contains($mutedInbox, 'class="mute-mark"') || !str_contains($mutedInbox, 'badge is-muted')) {
+        $problems[] = '[member] a muted conversation should be marked in the list with a grey count';
+    }
+    http('POST', $base . 'conversation-action', $cookies, ['csrf' => $csrf, 'listing_id' => $listingId, 'with_id' => $sellerId, 'action' => 'unmute']);
+    // "Mark all read" clears every unread message.
+    http('POST', $base . 'conversation-action', $cookies, ['csrf' => $csrf, 'action' => 'read_all', 'return' => 'messages']);
+    if ((int) $db->query("SELECT COUNT(*) FROM messages WHERE recipient_id = {$memberId} AND read_at IS NULL")->fetchColumn() !== 0) {
+        $problems[] = '[member] "Mark all read" should leave nothing unread';
+    }
+    // Select: archive ticked conversations together, then move them back.
+    $tick = ['csrf' => $csrf, 'conv' => ["{$listingId}-{$sellerId}", '999999-1', 'junk'], 'return' => 'messages'];
+    http('POST', $base . 'conversation-action', $cookies, $tick + ['action' => 'bulk_archive']);
+    [, $archivedPage] = http('GET', $base . 'messages?view=archived', $cookies);
+    if (!str_contains($archivedPage, $threadIn('&amp;view=archived'))) {
+        $problems[] = '[member] archiving ticked conversations should move them to Archived';
+    }
+    http('POST', $base . 'conversation-action', $cookies, $tick + ['action' => 'bulk_unarchive']);
+    [, $backPage] = http('GET', $base . 'messages', $cookies);
+    if (!str_contains($backPage, $threadHref)) {
+        $problems[] = '[member] "Move to inbox" should bring ticked conversations back';
     }
 
     // Searching your own messages finds the conversation (sent as a POST, so it's not in any address).
@@ -815,6 +965,11 @@ try {
         $problems[] = '[member] saved accessibility settings should be applied to the page';
     }
 
+    // Links to other websites: a warning page first, whose Continue link goes straight there.
+    [$status, $leaving] = http('GET', $base . 'leaving?to=' . rawurlencode('https://example.org/page?a=1'), $cookies);
+    if ($status !== 200 || !str_contains($leaving, 'You\'re leaving') || !str_contains($leaving, 'href="https://example.org/page?a=1"')) {
+        $problems[] = "[member] the leaving page should warn, then link straight to the other website (HTTP {$status})";
+    }
     // Sizes have their own page: pressing size buttons saves them, and saving the profile keeps them.
     http('POST', $base . 'account?section=sizes', $cookies, ['csrf' => $csrf, 'action' => 'sizes',
         'size_clothing' => ['UK 14', 'M'], 'size_shoes' => ['UK 7'], 'size_gear_other' => 'Custom fit']);
@@ -822,6 +977,13 @@ try {
     $sizes = $db->query("SELECT size_clothing, size_shoes, size_gear FROM users WHERE id = {$memberId}")->fetch();
     if (($sizes['size_clothing'] ?? '') !== 'UK 14, M' || ($sizes['size_shoes'] ?? '') !== 'UK 7' || ($sizes['size_gear'] ?? '') !== 'Custom fit') {
         $problems[] = '[member] sizes should save from Account → Sizes and stay when the profile is saved';
+    }
+    // What other members see is saved on Privacy & Data, and saving the profile leaves it alone.
+    http('POST', $base . 'account?section=privacy', $cookies, ['csrf' => $csrf, 'action' => 'privacy', 'profile_area_visible' => '1', 'show_last_seen' => '1']);
+    http('POST', $base . 'account', $cookies, ['csrf' => $csrf, 'action' => 'profile', 'display_name' => 'Smoke Member']);
+    $shown = $db->query("SELECT profile_area_visible, show_last_seen FROM users WHERE id = {$memberId}")->fetch();
+    if ((int) ($shown['profile_area_visible'] ?? 0) !== 1 || (int) ($shown['show_last_seen'] ?? 0) !== 1) {
+        $problems[] = '[member] area and last-seen choices should save from Privacy & Data and stay when the profile is saved';
     }
     // "Tell me when something in my sizes is listed in Accessories": a saved search with instant alerts.
     http('POST', $base . 'saved-action', $cookies, ['csrf' => $csrf, 'action' => 'save_search', 'where' => 'accessories',
@@ -899,6 +1061,40 @@ try {
     [, $page] = http('GET', $base . 'account', $sellerCookies);
     if (!str_contains($page, 'Smoke test warning')) {
         $problems[] = '[seller] a member should see their warning on their account page';
+    }
+
+    // Reserving from a conversation holds it for that member until a chosen day; when that passes it's live again and both are told.
+    $heldId = $newListing($sellerId, ['title' => 'Smoke test reserved top']);
+    $db->prepare('INSERT INTO messages (listing_id, sender_id, recipient_id, body) VALUES (?, ?, ?, ?)')
+        ->execute([$heldId, $memberId, $sellerId, 'Could you hold it until Saturday?']);
+    [, $heldPage, $sellerCookies] = http('GET', $base . "messages?listing={$heldId}&with={$memberId}", $sellerCookies);
+    preg_match('/name="csrf" value="([^"]+)"/', $heldPage, $m);
+    if (!str_contains($heldPage, 'tb-reserve-menu') || !str_contains($heldPage, 'name="until" value="saturday"')) {
+        $problems[] = '[seller] Reserve in a conversation should offer how long to hold it';
+    }
+    http('POST', $base . 'listing-action', $sellerCookies, ['csrf' => $m[1] ?? '', 'id' => $heldId, 'with' => $memberId, 'action' => 'reserve', 'until' => 'tomorrow']);
+    $held = $db->query("SELECT reserved, reserved_for, reserved_until FROM listings WHERE id = {$heldId}")->fetch();
+    [, $heldPage] = http('GET', $base . "messages?listing={$heldId}&with={$memberId}", $sellerCookies);
+    if (!(int) $held['reserved'] || (int) $held['reserved_for'] !== $memberId || $held['reserved_until'] === null
+        || !str_contains($heldPage, 'Reserved for')) {
+        $problems[] = '[seller] reserving from a conversation should hold it for that member until the chosen day';
+    }
+    $db->exec("UPDATE listings SET reserved_until = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE id = {$heldId}");
+    // An offer with a few hours left: both sides get one reminder (in the same scan).
+    $db->prepare("INSERT INTO listing_offers (listing_id, buyer_id, seller_id, made_by, amount_pence, created_at)
+                  VALUES (?, ?, ?, 'buyer', 500, UTC_TIMESTAMP() - INTERVAL 40 HOUR)")->execute([$heldId, $memberId, $sellerId]);
+    $remindedOffer = (int) $db->lastInsertId();
+    $db->exec("DELETE FROM settings WHERE name IN ('checkin_scan_last', 'cron_last_run')"); // let the next page view run the scan
+    http('GET', $base . 'help', $sellerCookies);
+    http('GET', $base . 'help', $sellerCookies); // the scan runs after a page is sent
+    $held = $db->query("SELECT reserved, reserved_for, reserved_until FROM listings WHERE id = {$heldId}")->fetch();
+    $endedFor = (int) $db->query("SELECT COUNT(DISTINCT user_id) FROM notifications WHERE type = 'reservation_ended' AND user_id IN ({$sellerId}, {$memberId})")->fetchColumn();
+    if ((int) $held['reserved'] || $held['reserved_for'] !== null || $held['reserved_until'] !== null || $endedFor !== 2) {
+        $problems[] = '[seller] a reservation whose time is up should end, and both members should be told';
+    }
+    $remindedFor = (int) $db->query("SELECT COUNT(DISTINCT user_id) FROM notifications WHERE type = 'offer_reminder' AND user_id IN ({$sellerId}, {$memberId})")->fetchColumn();
+    if ($remindedFor !== 2 || $db->query("SELECT reminded_at FROM listing_offers WHERE id = {$remindedOffer}")->fetchColumn() === null) {
+        $problems[] = '[seller] an offer about to run out should remind the buyer and the seller, once';
     }
 } catch (Throwable $ex) {
     $problems[] = 'admin actions: ' . $ex->getMessage();

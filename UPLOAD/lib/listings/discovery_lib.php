@@ -195,6 +195,53 @@ function is_price_drop(array $before, array $after): bool
         && (int) $after['price_pence'] < (int) $before['price_pence'];
 }
 
+/* ---------- Price history ("was £12, now £8") ---------- */
+
+const PRICE_DROP_SHOW_DAYS = 30; // how long "was £12" shows after a price drop
+
+/**
+ * The price history to save with an edit: [was_price_pence, price_dropped_at]. A drop remembers
+ * the price before it (or the first, higher price, through several drops in a row); going back
+ * up to that price or more, or no longer selling, clears it. Drafts have no history.
+ * $now is the current UTC time ('Y-m-d H:i:s'), so tests can fix it.
+ */
+function price_history_after(array $before, array $after, ?string $now = null): array
+{
+    $now ??= gmdate('Y-m-d H:i:s');
+    if (($before['status'] ?? '') === 'draft' || ($after['kind'] ?? '') !== 'sell' || ($after['price_pence'] ?? null) === null) {
+        return [null, null];
+    }
+    $oldWas = listing_was_price($before, $now);
+    if (is_price_drop($before, $after)) {
+        $was = max((int) $before['price_pence'], (int) ($oldWas ?? 0));
+        return [$was, $now];
+    }
+    if ($oldWas !== null && (int) $after['price_pence'] < $oldWas) {
+        return [$oldWas, $before['price_dropped_at']]; // unchanged (or up a little): keep showing the drop
+    }
+    return [null, null];
+}
+
+/** The price before a recent drop, in pence, while it's worth showing ("was £12"); otherwise null. */
+function listing_was_price(array $l, ?string $now = null): ?int
+{
+    $was = $l['was_price_pence'] ?? null;
+    $at = $l['price_dropped_at'] ?? null;
+    if (($l['kind'] ?? '') !== 'sell' || $was === null || $at === null || ($l['price_pence'] ?? null) === null
+        || (int) $was <= (int) $l['price_pence']) {
+        return null;
+    }
+    $age = strtotime(($now ?? gmdate('Y-m-d H:i:s')) . ' UTC') - strtotime($at . ' UTC');
+    return $age >= 0 && $age <= PRICE_DROP_SHOW_DAYS * 86400 ? (int) $was : null;
+}
+
+/** " was £12" after a price, for a listing that's recently gone down (already escaped), or ''. */
+function listing_was_price_html(array $l, string $class = 'was-price'): string
+{
+    $was = listing_was_price($l);
+    return $was === null ? '' : ' <span class="' . e($class) . '">was <s>' . e(money($was)) . '</s></span>';
+}
+
 /**
  * Tells members who favourited a listing that its price has gone down, straight away (in
  * Notifications and by push, which they can turn off under "Price drops on my favourites").
@@ -356,3 +403,115 @@ function browse_new_since(?array $viewer): ?string
 
 /** How far back "Show sold" on profiles goes, in days (a sale's date is when it was marked sold). */
 const SOLD_SHOWN_DAYS = 90;
+
+/* ---------- Reservations that end ---------- */
+
+/** How long a seller can hold an item for someone. A reservation ends at 9pm (site time) that day. */
+const RESERVE_OPTIONS = [
+    'tomorrow' => 'Until tomorrow',
+    '3days'    => 'For 3 days',
+    'saturday' => 'Until Saturday',
+    'week'     => 'For a week',
+];
+const RESERVE_END_HOUR = 21;
+
+/** When a reservation chosen now ends, in UTC ("Y-m-d H:i:s"), or null for no end date / an unknown choice. */
+function reserve_until(string $key, ?DateTimeImmutable $now = null): ?string
+{
+    $now = ($now ?? new DateTimeImmutable('now'))->setTimezone(site_tz());
+    $day = match ($key) {
+        'tomorrow' => $now->modify('+1 day'),
+        '3days' => $now->modify('+3 days'),
+        'saturday' => $now->modify('next saturday'), // the coming Saturday (a week on, if it's Saturday today)
+        'week' => $now->modify('+7 days'),
+        default => null,
+    };
+    return $day?->setTime(RESERVE_END_HOUR, 0)->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+}
+
+/** The day a reservation chosen now would end, for the menu: "Sat 19 Dec". */
+function reserve_option_day(string $key, ?DateTimeImmutable $now = null): string
+{
+    $until = reserve_until($key, $now);
+    return $until === null ? '' : (new DateTimeImmutable($until, new DateTimeZone('UTC')))->setTimezone(site_tz())->format('D j M');
+}
+
+/** "until Sat 19 Dec" for a reserved listing with an end date, or ''. */
+function reservation_until_label(array $listing): string
+{
+    if (empty($listing['reserved']) || empty($listing['reserved_until'])) {
+        return '';
+    }
+    return 'until ' . (new DateTimeImmutable((string) $listing['reserved_until'], new DateTimeZone('UTC')))->setTimezone(site_tz())->format('D j M');
+}
+
+/** What a conversation says about a reserved item, for whoever's looking ($me). */
+function reservation_notice(array $listing, int $me): string
+{
+    if (empty($listing['reserved'])) {
+        return '';
+    }
+    $until = reservation_until_label($listing);
+    $forMe = !empty($listing['reserved_for']) && (int) $listing['reserved_for'] === $me;
+    return ($forMe ? 'This item is reserved for you' : 'This item is reserved right now')
+        . ($until !== '' ? ' ' . $until . ' (9pm), then it\'s available to everyone again' : '')
+        . '. Your conversation remains available.';
+}
+
+/**
+ * Reserves an active listing: for someone in particular (they're told if it lapses) and until
+ * a time, or with neither for a plain "Reserved" with no end.
+ */
+function reserve_listing(int $listingId, ?int $forUserId, ?string $untilUtc): void
+{
+    db()->prepare("UPDATE listings SET reserved = 1, reserved_for = ?, reserved_until = ?, updated_at = CURRENT_TIMESTAMP,
+        availability_confirmed_at = UTC_TIMESTAMP(), availability_reminder_at = NULL
+        WHERE id = ? AND status = 'active'")->execute([$forUserId, $untilUtc, $listingId]);
+}
+
+/**
+ * Ends reservations whose time is up: the item is live again, and the seller and the person
+ * it was held for are both told. Returns how many ended. (Cron, or every few minutes during
+ * normal browsing.)
+ */
+function reservation_expiry_scan(?int $now = null): int
+{
+    $at = gmdate('Y-m-d H:i:s', $now ?? time());
+    $stmt = db()->prepare(
+        "SELECT l.id, l.title, l.user_id, l.reserved_for, o.display_name AS owner_name, f.display_name AS for_name
+         FROM listings l JOIN users o ON o.id = l.user_id LEFT JOIN users f ON f.id = l.reserved_for
+         WHERE l.reserved = 1 AND l.status = 'active' AND l.reserved_until IS NOT NULL AND l.reserved_until <= ?
+         ORDER BY l.reserved_until LIMIT 200"
+    );
+    $stmt->execute([$at]);
+    $end = db()->prepare("UPDATE listings SET reserved = 0, reserved_for = NULL, reserved_until = NULL, updated_at = UTC_TIMESTAMP()
+                          WHERE id = ? AND reserved = 1 AND reserved_until IS NOT NULL AND reserved_until <= ?");
+    $ended = 0;
+    foreach ($stmt->fetchAll() as $l) {
+        $end->execute([(int) $l['id'], $at]);
+        if (!$end->rowCount()) {
+            continue; // changed in the meantime (sold, unreserved, extended)
+        }
+        $ended++;
+        $ownerId = (int) $l['user_id'];
+        $forId = $l['reserved_for'] !== null ? (int) $l['reserved_for'] : 0;
+        $title = (string) $l['title'];
+        try {
+            $ownerLink = $forId ? "messages?listing={$l['id']}&with={$forId}" : "listing?id={$l['id']}";
+            $ownerBody = $forId
+                ? "Your reservation of “{$title}” for {$l['for_name']} has ended, so it's available to everyone again. Reserve it again from your conversation if they still want it."
+                : "Your reservation of “{$title}” has ended, so it's available to everyone again.";
+            create_notification($ownerId, 'reservation_ended', 'Reservation ended', $ownerBody, $ownerLink);
+            send_push_to_user($ownerId, 'Reservation ended', "“{$title}” is available again.", site_url($ownerLink), 'listing-reservation-' . (int) $l['id']);
+            if ($forId && $l['for_name'] !== null && !member_blocked_between($ownerId, $forId)) {
+                $forLink = "messages?listing={$l['id']}&with={$ownerId}";
+                create_notification($forId, 'reservation_ended', 'Reservation ended',
+                    "{$l['owner_name']}'s reservation of “{$title}” for you has ended, so others can ask about it now. Message them if you'd still like it.", $forLink);
+                send_push_to_user($forId, 'Reservation ended', "“{$title}” is no longer held for you.", site_url($forLink), 'listing-reservation-' . (int) $l['id']);
+            }
+        } catch (Throwable $ex) {
+            error_log('Euphoria Exchange: reservation-ended notice failed for listing ' . (int) $l['id'] . ': ' . $ex->getMessage());
+        }
+    }
+    return $ended;
+}

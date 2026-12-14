@@ -42,7 +42,7 @@ function checklist_steps(?array $user): array
     $stmt->execute([$uid, $uid]);
     $counts = $stmt->fetch();
     $steps = [
-        'sizes' => ['Add your sizes, so “Might fit me” can find things for you', 'account?section=sizes',
+        'sizes' => ['Add your sizes, so “Fits me” can find things for you', 'account?section=sizes',
             trim(($user['size_clothing'] ?? '') . ($user['size_shoes'] ?? '') . ($user['size_gear'] ?? '')) !== ''],
         'push' => ['Turn on alerts for new messages on this phone or computer', 'account?section=notifications#push-notifications', (int) ($counts['push'] ?? 0) > 0],
         'safety' => ['Read the safety tips for meeting up', 'rules#safety', in_array('safety', checklist_flags($user), true)],

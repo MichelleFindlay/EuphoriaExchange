@@ -226,6 +226,12 @@ function run_cron(bool $forceDaily = false): string
             if ($reminders = meetup_reminder_scan()) {
                 $report .= " Meet-up reminders: {$reminders} sent.";
             }
+            if ($eveReminders = meetup_eve_reminder_scan()) {
+                $report .= " Evening-before meet-up reminders: {$eveReminders} sent.";
+            }
+            if ($endedReservations = reservation_expiry_scan()) {
+                $report .= " Reservations ended: {$endedReservations}.";
+            }
         } catch (Throwable $ex) {
             error_log('Euphoria Exchange: meet-up reminders failed: ' . $ex->getMessage());
         }
@@ -242,6 +248,13 @@ function run_cron(bool $forceDaily = false): string
             }
         } catch (Throwable $ex) {
             error_log('Euphoria Exchange: ending breaks failed: ' . $ex->getMessage());
+        }
+        try {
+            if ($remindedOffers = offer_reminder_scan()) {
+                $report .= " Offers: {$remindedOffers} reminded about before they run out.";
+            }
+        } catch (Throwable $ex) {
+            error_log('Euphoria Exchange: offer reminders failed: ' . $ex->getMessage());
         }
         try {
             if ($expiredOffers = expire_old_offers()) {

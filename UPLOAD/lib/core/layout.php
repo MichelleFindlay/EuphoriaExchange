@@ -5,10 +5,12 @@ declare(strict_types=1);
 const ACCOUNT_SECTIONS = [
     'profile'       => 'Profile',
     'sizes'         => 'Sizes',
+    'away'          => 'Away Mode',
     'muted'         => 'Content Control',
     'notifications' => 'Notifications',
     'password'      => 'Password',
     'security'      => 'Security',
+    'privacy'       => 'Privacy & Data',
 ];
 
 /** The address of an Account page, e.g. account_url('security', 'two-factor'). */
@@ -190,12 +192,14 @@ function render_header(string $title): void
         ob_start();
     }
     $user = current_user();
-    // Unread messages and notifications in one query. (The result names mustn't be table
+    // Unread messages (not counting muted conversations, as unread_count()) and notifications in one query. (The result names mustn't be table
     // names: the demo renames every table name in a query to its demo_ copy.)
     $unread = $unreadNotifications = 0;
     if ($user) {
         $counts = db()->prepare(
-            'SELECT (SELECT COUNT(*) FROM messages WHERE recipient_id = ? AND read_at IS NULL) AS unread_messages,
+            'SELECT (SELECT COUNT(*) FROM messages m WHERE m.recipient_id = ? AND m.read_at IS NULL
+                       AND NOT EXISTS (SELECT 1 FROM conversation_states cs WHERE cs.user_id = m.recipient_id
+                                       AND cs.listing_id = m.listing_id AND cs.other_id = m.sender_id AND cs.muted = 1)) AS unread_messages,
                     (SELECT COUNT(*) FROM notifications WHERE user_id = ? AND read_at IS NULL) AS unread_notifications'
         );
         $counts->execute([(int) $user['id'], (int) $user['id']]);
@@ -364,7 +368,7 @@ function render_header(string $title): void
                                 </ul>
                                 <form method="post" action="logout" class="account-panel-logout">
                                     <?= csrf_field() ?>
-                                    <button type="submit">Log out</button>
+                                    <button type="submit"><svg aria-hidden="true" viewBox="0 0 24 24" focusable="false"><path d="M10 17l5-5-5-5M15 12H3M12 3h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7"></path></svg>Log out</button>
                                 </form>
                             </nav>
                         </div>
@@ -499,8 +503,142 @@ function render_footer(): void
 </html>
 <?php
     if (defined('EE_PAGE_BUFFERED') && ob_get_level() > 0) {
-        echo add_error_summary((string) ob_get_clean(), field_errors_shown());
+        echo route_external_links(add_error_summary((string) ob_get_clean(), field_errors_shown()));
     }
+}
+
+/** Whether an address is on another website (not this site's own address or the one being visited). */
+function is_external_url(string $url): bool
+{
+    $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+    if ($host === '' || !preg_match('~^https?://~i', $url)) {
+        return false; // a link within the site
+    }
+    $own = [strtolower(preg_replace('/:\d+$/', '', (string) ($_SERVER['HTTP_HOST'] ?? '')) ?? '')];
+    if (function_exists('message_site_host')) {
+        $own[] = strtolower(message_site_host());
+    }
+    return !in_array($host, array_filter($own), true);
+}
+
+/* ---------- Trusted websites (no "You're leaving" warning) ---------- */
+
+/** Most entries in the trusted websites list. */
+const TRUSTED_LINKS_MAX = 100;
+
+/**
+ * Turns the admin's list (one per line, or separated by commas) into clean patterns, and the
+ * entries it couldn't use. A pattern is a website, optionally with the start of a path:
+ *   example.org          example.org and www.example.org, any page
+ *   *.example.org        example.org and every subdomain (shop.example.org, a.b.example.org)
+ *   example.org/help/    only pages under /help/
+ *   example.org/*.pdf    * in a path matches anything
+ * "https://" and a trailing slash on a bare website are ignored. Too-broad entries such as
+ * "*", "*.com" or "*.co.uk" (anyone can register under those) are refused; "*.gov.uk" is fine.
+ * Returns [patterns, refused].
+ */
+function parse_trusted_links(string $raw): array
+{
+    $patterns = [];
+    $refused = [];
+    foreach (preg_split('/[\s,]+/u', $raw) ?: [] as $entry) {
+        $entry = strtolower(trim($entry));
+        if ($entry === '') {
+            continue;
+        }
+        $clean = preg_replace('~^(?:https?:)?//~', '', $entry) ?? $entry;
+        [$host, $path] = array_pad(explode('/', $clean, 2), 2, null);
+        $host = preg_replace('/:\d+$/', '', (string) $host) ?? '';
+        $bare = str_starts_with($host, '*.') ? substr($host, 2) : $host;
+        $labels = explode('.', $bare);
+        // A real website name: letters, digits and hyphens, at least "name.tld", with * only as a leading "*.".
+        $ok = preg_match('/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9-]{2,}$/', $bare)
+            && !(str_starts_with($host, '*.') && (count($labels) < 2 || (count($labels) === 2 && strlen($labels[0]) <= 3 && in_array($labels[0], ['co', 'com', 'org', 'net', 'ltd', 'plc', 'me'], true))));
+        if (!$ok) {
+            $refused[] = $entry;
+            continue;
+        }
+        $path = $path === null || $path === '' ? '' : '/' . $path;
+        $pattern = $host . $path;
+        if (!in_array($pattern, $patterns, true)) {
+            $patterns[] = $pattern;
+        }
+        if (count($patterns) >= TRUSTED_LINKS_MAX) {
+            break;
+        }
+    }
+    return [$patterns, $refused];
+}
+
+/** The trusted websites set in Admin → Settings. */
+function trusted_link_patterns(): array
+{
+    return parse_trusted_links((string) (setting('trusted_links') ?? ''))[0];
+}
+
+/** Whether a link to another website is on the trusted list, so it opens without the warning. */
+function url_is_trusted(string $url, ?array $patterns = null): bool
+{
+    $parts = parse_url($url);
+    if (!is_array($parts) || empty($parts['host']) || !in_array(strtolower((string) ($parts['scheme'] ?? '')), ['http', 'https'], true)
+        || isset($parts['user']) || isset($parts['pass'])) {
+        return false;
+    }
+    $host = strtolower((string) $parts['host']);
+    $path = (string) ($parts['path'] ?? '/');
+    foreach ($patterns ?? trusted_link_patterns() as $pattern) {
+        [$patternHost, $patternPath] = array_pad(explode('/', $pattern, 2), 2, null);
+        $hostOk = str_starts_with($patternHost, '*.')
+            ? ($host === substr($patternHost, 2) || str_ends_with($host, substr($patternHost, 1)))
+            : ($host === $patternHost || $host === 'www.' . $patternHost);
+        if (!$hostOk) {
+            continue;
+        }
+        if ($patternPath === null) {
+            return true; // any page on that website
+        }
+        $regex = '~^' . str_replace('\*', '.*', preg_quote('/' . $patternPath, '~')) . '~i';
+        if (preg_match($regex, $path)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** The warning page's address for a link to another website ("You're leaving …"). */
+function leaving_url(string $url): string
+{
+    return 'leaving?to=' . rawurlencode($url);
+}
+
+/**
+ * Sends every link to another website through the warning page (leaving.php): nobody should
+ * need to leave the site, and being asked to is a common scam. Not the Exit site button (it
+ * must leave at once), links marked data-direct (the warning page's own "Continue"), or
+ * websites on the trusted list (Admin → Settings → Trusted websites).
+ */
+function route_external_links(string $html): string
+{
+    $trusted = null;
+    if (str_contains($html, 'http')) {
+        try {
+            $trusted = trusted_link_patterns();
+        } catch (Throwable) {
+            $trusted = []; // e.g. before the database is set up
+        }
+    }
+    return preg_replace_callback('~<a\b[^>]*>~i', static function (array $m) use (&$trusted): string {
+        $tag = $m[0];
+        if (str_contains($tag, 'id="quick-exit"') || str_contains($tag, 'data-direct')
+            || !preg_match('~\shref="(https?://[^"]+)"~i', $tag, $href)) {
+            return $tag;
+        }
+        $url = html_entity_decode($href[1], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        if (!is_external_url($url) || url_is_trusted($url, $trusted)) {
+            return $tag; // within the site, or a website the admins trust
+        }
+        return str_replace($href[0], ' href="' . e(leaving_url($url)) . '"', $tag);
+    }, $html) ?? $html;
 }
 
 /** Every error field_error() has shown on this page: [[id, message], ...]. */
@@ -647,6 +785,19 @@ function nav_icon(string $href): string
  * The search icon in the header. Opens a small search box (like the notifications dropdown);
  * without JavaScript it's a plain link to Browse, which has the full search and filters.
  */
+/** "Fits me" under the header search box, for members who've saved sizes (ticked when it's on for this device). */
+function search_fits_me_option(): string
+{
+    $user = current_user();
+    if ($user === null || !is_approved($user) || !size_profile_terms($user)) {
+        return '';
+    }
+    $on = ($_COOKIE[FITS_ME_COOKIE] ?? '') === '1';
+    // While it's on, a hidden 0 is sent if it's unticked, so unticking turns it off.
+    return ($on ? '<input type="hidden" name="might_fit" value="0">' : '')
+        . '<label class="check search-fits-me"><input type="checkbox" name="might_fit" value="1"' . ($on ? ' checked' : '') . '> Fits me (only my sizes)</label>';
+}
+
 function search_dropdown(): string
 {
     $q = is_string($_GET['q'] ?? null) ? mb_substr(trim($_GET['q']), 0, 100) : '';
@@ -663,7 +814,9 @@ function search_dropdown(): string
         . '<svg class="browse-search-icon" aria-hidden="true" viewBox="0 0 24 24" width="20" height="20"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>'
         . '<input id="nav-q" class="browse-search-input" name="q" type="search" placeholder="e.g. black boots" value="' . e($q) . '" autocomplete="off" enterkeyhint="search">'
         . '<button type="submit" class="button browse-search-go">Search</button>'
-        . '</div></form>';
+        . '</div>'
+        . search_fits_me_option()
+        . '</form>';
     $cats = function_exists('enabled_categories') ? enabled_categories() : [];
     if ($cats) {
         $html .= '<div class="search-panel-cats"><p class="hint">Or browse a category</p><ul>';
@@ -820,6 +973,17 @@ function listing_card_price(array $l): string
  * make, title, condition (and size) and price. $href is the link start (the demo uses
  * its own pages).
  */
+/** The signed-in member, if they've saved any sizes: for the "Your size" tag on cards (looked up once). */
+function card_size_viewer(): ?array
+{
+    static $viewer = false;
+    if ($viewer === false) {
+        $user = current_user();
+        $viewer = $user !== null && is_approved($user) && size_profile_terms($user) ? $user : null;
+    }
+    return $viewer;
+}
+
 function listing_card(array $l, string $href = 'listing?id='): string
 {
     $photo = photo_thumb_url($l['photo'] ?? null);
@@ -828,6 +992,8 @@ function listing_card(array $l, string $href = 'listing?id='): string
     $condition = CONDITIONS_SHORT[$l['item_condition'] ?? ''] ?? '';
     $size = trim((string) ($l['size'] ?? ''));
     $details = implode(' · ', array_filter([$size, $condition]));
+    $sizeViewer = $href === 'listing?id=' ? card_size_viewer() : null;
+    $fitsMe = $sizeViewer !== null && (int) ($l['user_id'] ?? 0) !== (int) $sizeViewer['id'] && listing_fits_sizes($l, $sizeViewer);
     ob_start(); ?>
     <div class="card-wrap">
         <div class="card-media">
@@ -848,8 +1014,8 @@ function listing_card(array $l, string $href = 'listing?id='): string
         <a class="card" href="<?= e($link) ?>">
             <span class="card-make"><?= e(listing_make($l)) ?></span>
             <span class="card-title"><?= e($l['title']) ?></span>
-            <?php if ($details !== ''): ?><span class="card-condition"><?= e($details) ?></span><?php endif; ?>
-            <span class="card-price card-price-<?= e($l['kind']) ?>"><?= listing_card_price($l) ?></span>
+            <?php if ($details !== ''): ?><span class="card-condition"><?= e($details) ?><?php if ($fitsMe): ?> <span class="fit-tag" title="In one of the sizes saved on your account">Your size</span><?php endif; ?></span><?php endif; ?>
+            <span class="card-price card-price-<?= e($l['kind']) ?>"><?= listing_card_price($l) ?><?= listing_was_price_html($l, 'card-was') ?></span>
             <?php if ($donation = $l['demo_donation'] ?? listing_donation($l)): ?>
                 <span class="donation-tag"><?= (int) $donation['percent'] ?>% to <?= e($donation['charity']['name']) ?></span>
             <?php endif; ?>

@@ -108,6 +108,53 @@ function message_for_member(int $me, int $messageId): ?array
     return $stmt->fetch() ?: null;
 }
 
+/* ---------- Starred messages ---------- */
+
+/** Which of these messages this member has starred: [message id => true]. Stars are private. */
+function message_stars_for(int $me, array $messageIds): array
+{
+    $ids = array_values(array_filter(array_map('intval', $messageIds)));
+    if (!$ids) {
+        return [];
+    }
+    $stmt = db()->prepare('SELECT message_id FROM message_stars WHERE user_id = ? AND message_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')');
+    $stmt->execute([$me, ...$ids]);
+    return array_fill_keys(array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN)), true);
+}
+
+/** Stars or unstars a message in one of the member's own conversations. Returns whether it's starred now. */
+function toggle_message_star(int $me, int $messageId): bool
+{
+    if (message_stars_for($me, [$messageId])) {
+        db()->prepare('DELETE FROM message_stars WHERE user_id = ? AND message_id = ?')->execute([$me, $messageId]);
+        return false;
+    }
+    db()->prepare('INSERT IGNORE INTO message_stars (user_id, message_id) VALUES (?, ?)')->execute([$me, $messageId]);
+    return true;
+}
+
+/** How many messages this member has starred in one conversation (deleted ones don't count). */
+function conversation_star_count(int $me, int $listingId, int $otherId): int
+{
+    $stmt = db()->prepare(
+        'SELECT COUNT(*) FROM message_stars s JOIN messages m ON m.id = s.message_id
+         WHERE s.user_id = ? AND m.listing_id = ? AND m.deleted_at IS NULL AND m.hidden_at IS NULL
+           AND ((m.sender_id = ? AND m.recipient_id = ?) OR (m.sender_id = ? AND m.recipient_id = ?))'
+    );
+    $stmt->execute([$me, $listingId, $me, $otherId, $otherId, $me]);
+    return (int) $stmt->fetchColumn();
+}
+
+/** The star button beside a message (a form, so it works without JavaScript). */
+function render_star_tool(int $messageId, bool $starred): string
+{
+    $name = $starred ? 'Unstar this message' : 'Star this message';
+    return '<form method="post" action="message-action" class="inline star-form">' . csrf_field()
+        . '<input type="hidden" name="action" value="star"><input type="hidden" name="message_id" value="' . $messageId . '">'
+        . '<button type="submit" class="bubble-tool star-tool' . ($starred ? ' is-on' : '') . '" aria-pressed="' . ($starred ? 'true' : 'false') . '" title="'
+        . ($starred ? 'Unstar' : 'Star, to find it again') . '">' . message_tool_icon('star') . '<span class="sr-only">' . $name . '</span></button></form>';
+}
+
 /** Reactions for some messages: [message id => [emoji => [user ids]]], in the order they were first used. */
 function message_reactions_for(array $messageIds): array
 {
@@ -162,6 +209,7 @@ const MESSAGE_TOOL_ICONS = [
     'react'  => 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01',
     'delete' => 'M4 7h16M10 11v6M14 11v6M5 7l1 13h12l1-13M9 7V4h6v3',
     'report' => 'M5 21V4h11l-1 4h5l-2 6H5',
+    'star'   => 'M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z',
 ];
 
 /** One tool icon (decorative: the button or link it's in carries the name). */
@@ -249,7 +297,7 @@ function reply_quote(array $target, int $me, string $otherName): array
     return [
         'id' => (int) $target['id'],
         'who' => (int) $target['sender_id'] === $me ? 'You' : $otherName,
-        'text' => !empty($target['deleted_at']) ? 'Message deleted' : mb_strimwidth(message_preview_text((string) $target['body']), 0, 80, '…'),
+        'text' => !empty($target['deleted_at']) ? 'Message deleted' : mb_strimwidth(listing_link_preview(message_preview_text((string) $target['body'])), 0, 80, '…'),
     ];
 }
 
@@ -279,4 +327,180 @@ function newest_seen_message(int $listingId, int $me, int $otherId): int
     $stmt->execute([$listingId, $me, $otherId]);
     $row = $stmt->fetch();
     return $row && $row['seen_at'] !== null ? (int) $row['id'] : 0;
+}
+
+/* ---------- Listing links shown as cards ---------- */
+
+/** Most listing cards under one message. */
+const MESSAGE_LINK_CARDS_MAX = 3;
+
+/** A link to a listing: "https://host/…/listing?id=12" (host in group 1) or just "listing?id=12"; the id is group 2. */
+const MESSAGE_LISTING_LINK_PATTERN = '~(?:https?://([^\s/?#]+)(?:/[^\s?#]*)?/|(?<![\w./-]))listing(?:\.php)?\?(?:[^\s#]*?&)?id=(\d{1,10})\b(?:[&#][^\s]*[^\s.,!?;:)\]])?~i';
+
+/** Whether a link's host (group 1, '' for a link without one) is this site. */
+function listing_link_host_ok(string $host, string $siteHost): bool
+{
+    $host = strtolower(preg_replace('/:\d+$/', '', $host) ?? '');
+    return $host === '' || $host === strtolower($siteHost);
+}
+
+/** This site's host name, for telling its listing links apart ('' if it can't be worked out). */
+function message_site_host(): string
+{
+    static $host = null;
+    if ($host === null) {
+        try {
+            $host = (string) parse_url(site_url(), PHP_URL_HOST);
+        } catch (Throwable) {
+            $host = '';
+        }
+    }
+    return $host;
+}
+
+/**
+ * The message text without the listing links that are shown as cards under it (so "Is this
+ * still going? listing?id=13" reads "Is this still going?" above the card). $ids: those cards'
+ * listings; null removes every link to a listing on this site.
+ */
+function strip_listing_links(string $body, string $siteHost, ?array $ids = null): string
+{
+    $out = preg_replace_callback(MESSAGE_LISTING_LINK_PATTERN, static function (array $m) use ($siteHost, $ids): string {
+        $ours = listing_link_host_ok($m[1], $siteHost) && ($ids === null || in_array((int) $m[2], $ids, true));
+        return $ours ? '' : $m[0];
+    }, $body);
+    if ($out === null || $out === $body) {
+        return $body;
+    }
+    $out = preg_replace('/[ \t]+([,.!?;:])/u', '$1', $out) ?? $out; // no space left before punctuation
+    $out = preg_replace('/[ \t]{2,}/u', ' ', $out) ?? $out;
+    $out = trim(preg_replace('/[ \t]+$/mu', '', $out) ?? $out);
+    return preg_match('/^[\s\p{P}]*$/u', $out) ? '' : $out; // nothing left but a stray full stop
+}
+
+/** A conversation-list preview with listing links shown as "🏷️" (or "🏷️ Listing" if that's all it was). */
+function listing_link_preview(string $text): string
+{
+    if (stripos($text, 'listing') === false) {
+        return $text;
+    }
+    $stripped = strip_listing_links($text, message_site_host());
+    if ($stripped === $text) {
+        return $text;
+    }
+    return '🏷️ ' . ($stripped !== '' ? $stripped : 'Listing');
+}
+
+/**
+ * The listings a message links to ("https://this-site/listing?id=12", or just "listing?id=12"),
+ * in order, without repeats. Links to other websites are ignored.
+ */
+function message_listing_link_ids(string $body, string $siteHost): array
+{
+    if (!preg_match_all(MESSAGE_LISTING_LINK_PATTERN, $body, $found, PREG_SET_ORDER)) {
+        return [];
+    }
+    $ids = [];
+    foreach ($found as $match) {
+        if (!listing_link_host_ok($match[1], $siteHost)) {
+            continue;
+        }
+        $id = (int) $match[2];
+        if ($id > 0 && !in_array($id, $ids, true)) {
+            $ids[] = $id;
+        }
+        if (count($ids) >= MESSAGE_LINK_CARDS_MAX) {
+            break;
+        }
+    }
+    return $ids;
+}
+
+/**
+ * Cards for the listings linked in these messages: [message id => [listing row, ...]]. Only
+ * listings this member could open (live or sold, from someone in good standing and not blocked
+ * either way, or their own), and not the conversation's own listing (it's at the top already).
+ */
+function message_link_cards_for(array $messages, int $viewerId, int $threadListingId): array
+{
+    $siteHost = message_site_host();
+    $byMessage = [];
+    $all = [];
+    foreach ($messages as $m) {
+        if (!empty($m['deleted_at']) || !empty($m['hidden_at'])) {
+            continue;
+        }
+        $ids = array_values(array_diff(message_listing_link_ids((string) $m['body'], $siteHost), [$threadListingId]));
+        if ($ids) {
+            $byMessage[(int) $m['id']] = $ids;
+            $all = array_merge($all, $ids);
+        }
+    }
+    if (!$all) {
+        return [];
+    }
+    $all = array_values(array_unique($all));
+    $stmt = db()->prepare(
+        'SELECT l.id, l.title, l.photo, l.kind, l.price_pence, l.swap_for, l.category, l.subcategory, l.status, l.reserved, l.user_id
+         FROM listings l JOIN users u ON u.id = l.user_id
+         WHERE l.id IN (' . implode(',', array_fill(0, count($all), '?')) . ')
+           AND (l.user_id = ? OR (l.status IN (\'active\', \'done\') AND u.is_banned = 0 AND u.listings_paused_at IS NULL
+                AND NOT EXISTS (SELECT 1 FROM member_blocks mb WHERE (mb.blocker_id = ? AND mb.blocked_id = l.user_id)
+                                                                OR (mb.blocker_id = l.user_id AND mb.blocked_id = ?))))
+           AND l.status <> \'removed\''
+    );
+    $stmt->execute([...$all, $viewerId, $viewerId, $viewerId]);
+    $listings = [];
+    foreach ($stmt->fetchAll() as $l) {
+        $listings[(int) $l['id']] = $l;
+    }
+    $out = [];
+    foreach ($byMessage as $messageId => $ids) {
+        $cards = array_values(array_filter(array_map(static fn (int $id): ?array => $listings[$id] ?? null, $ids)));
+        if ($cards) {
+            $out[$messageId] = $cards;
+        }
+    }
+    return $out;
+}
+
+/** One message's listing cards (photo, title, price), or '' for none. */
+function render_message_link_cards(array $listings): string
+{
+    if (!$listings) {
+        return '';
+    }
+    $html = '<div class="link-cards">';
+    foreach ($listings as $l) {
+        $thumb = (string) photo_thumb_url($l['photo'] ?? null);
+        $state = $l['status'] === 'done' ? 'Sold' : ($l['status'] !== 'active' ? 'Unavailable' : (!empty($l['reserved']) ? 'Reserved' : ''));
+        $html .= '<a class="link-card" href="listing?id=' . (int) $l['id'] . '">'
+            . ($thumb !== '' ? '<span class="link-card-thumb"><img src="' . e($thumb) . '" alt="" loading="lazy" data-no-lightbox></span>'
+                : '<span class="link-card-thumb link-card-thumb-empty" aria-hidden="true"></span>')
+            . '<span class="link-card-text"><span class="link-card-title">' . e((string) $l['title']) . '</span>'
+            . '<span class="link-card-price">' . listing_price_label($l) . '</span>'
+            . ($state !== '' ? '<span class="link-card-state">' . $state . '</span>' : '')
+            . '</span></a>';
+    }
+    return $html . '</div>';
+}
+
+/**
+ * A message's text as HTML: escaped, with web addresses made into links. Links to other
+ * websites then go through the "You're leaving" warning page (route_external_links()).
+ * Punctuation straight after an address ("see https://x.example.") stays as text.
+ */
+function message_text_html(string $text): string
+{
+    $parts = preg_split('~(https?://[^\s<>"]+)~i', $text, -1, PREG_SPLIT_DELIM_CAPTURE) ?: [$text];
+    $html = '';
+    foreach ($parts as $i => $part) {
+        if ($i % 2 === 0) {
+            $html .= e($part);
+            continue;
+        }
+        preg_match('~^(.*?)([.,!?;:)\]]*)$~s', $part, $m);
+        $html .= '<a href="' . e($m[1]) . '" target="_blank" rel="nofollow noopener noreferrer">' . e($m[1]) . '</a>' . e($m[2]);
+    }
+    return $html;
 }

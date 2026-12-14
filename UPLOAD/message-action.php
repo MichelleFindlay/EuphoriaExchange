@@ -6,6 +6,7 @@ require __DIR__ . '/bootstrap.php';
  * Doing something with one message (lib/community/message_tools_lib.php):
  *   action=delete  delete a message you sent, within a few minutes (moderators can still see it)
  *   action=react   add, change or take away a reaction
+ *   action=star    star or unstar a message, to find it again (private to the member)
  * app.js asks for JSON and updates the page; without JavaScript the form comes back to the conversation.
  */
 $user = require_login();
@@ -44,6 +45,13 @@ if (!$message) {
 if ($action === 'delete') {
     $done(delete_own_message($me, $messageId),
         'Messages can only be deleted for ' . site_limit('message_delete_minutes') . ' minutes after sending them.');
+}
+if ($action === 'star') {
+    $starred = toggle_message_star($me, $messageId);
+    if ($wantsJson) {
+        json_response(['ok' => true, 'starred' => $starred]);
+    }
+    redirect($back);
 }
 if ($action === 'react') {
     $done(toggle_message_reaction($me, $messageId, input($_POST, 'reaction', 10)), 'That reaction couldn\'t be added.');

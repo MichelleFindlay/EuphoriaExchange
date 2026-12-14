@@ -70,7 +70,7 @@ function set_listings_paused(int $userId, bool $paused): void
         return;
     }
     // The away message and return date go with the break.
-    db()->prepare("UPDATE users SET listings_paused_at = NULL, away_message = '', away_until = NULL WHERE id = ?")->execute([$userId]);
+    db()->prepare("UPDATE users SET listings_paused_at = NULL, away_message = '', away_until = NULL, away_autoreply = 0 WHERE id = ?")->execute([$userId]);
     // Time away doesn't count against them: live listings start a fresh 30 days before the
     // "still available?" reminder.
     db()->prepare("UPDATE listings SET availability_confirmed_at = UTC_TIMESTAMP(), availability_reminder_at = NULL
@@ -154,6 +154,41 @@ function set_away_message(int $userId, string $message): void
     // One line: it's shown in a short notice.
     $message = mb_substr(trim((string) preg_replace('/\s+/u', ' ', $message)), 0, AWAY_MESSAGE_MAX);
     db()->prepare('UPDATE users SET away_message = ? WHERE id = ?')->execute([$message, $userId]);
+}
+
+/** How an automatic away reply starts, so it's clear nobody typed it. */
+const AWAY_AUTOREPLY_PREFIX = 'Automatic reply: ';
+
+function set_away_autoreply(int $userId, bool $on): void
+{
+    db()->prepare('UPDATE users SET away_autoreply = ? WHERE id = ?')->execute([$on ? 1 : 0, $userId]);
+}
+
+/**
+ * Taking a break with "reply automatically" on: someone who messages them gets the away
+ * message back as a reply ("Automatic reply: Back on the 20th"), once per conversation per
+ * break. $away is the member on a break (with listings_paused_at, away_message and away_autoreply).
+ * Returns whether one was sent.
+ */
+function maybe_send_away_autoreply(array $away, int $listingId, int $toId): bool
+{
+    if (!listings_paused($away) || empty($away['away_autoreply']) || (int) $away['id'] === $toId) {
+        return false;
+    }
+    $message = away_message($away);
+    if ($message === '') {
+        $message = 'I\'m taking a break, so I may be slow to reply.';
+    }
+    $stmt = db()->prepare(
+        'SELECT 1 FROM messages WHERE listing_id = ? AND sender_id = ? AND recipient_id = ? AND body LIKE ? AND created_at >= ? LIMIT 1'
+    );
+    $stmt->execute([$listingId, (int) $away['id'], $toId, AWAY_AUTOREPLY_PREFIX . '%', (string) $away['listings_paused_at']]);
+    if ($stmt->fetchColumn()) {
+        return false; // already told them during this break
+    }
+    $back = function_exists('away_until_label') ? away_until_label($away) : '';
+    send_message($listingId, (int) $away['id'], $toId, AWAY_AUTOREPLY_PREFIX . $message . ($back !== '' && !str_contains($message, $back) ? ' (' . $back . ')' : ''));
+    return true;
 }
 
 function member_is_blocking(int $blocker, int $blocked): bool

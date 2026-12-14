@@ -152,35 +152,81 @@ function can_moderate(?array $user = null): bool
 }
 
 /** Builds a private, category-aware size match filter for a member's saved profile. */
+/** "Fits me" on Browse stays on, on this device, until it's turned off. */
+const FITS_ME_COOKIE = 'fits_me';
+
+function remember_fits_me(bool $on): void
+{
+    if (headers_sent()) {
+        return;
+    }
+    setcookie(FITS_ME_COOKIE, $on ? '1' : '', ['expires' => $on ? time() + 31536000 : time() - 3600, 'path' => '/', 'samesite' => 'Lax',
+        'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off', 'httponly' => true]);
+    $_COOKIE[FITS_ME_COOKIE] = $on ? '1' : '';
+}
+
+/**
+ * A member's saved sizes as [[categories, terms], ...]: clothing sizes (which also cover
+ * accessories such as hats, gloves and belts), shoe sizes and gear sizes.
+ */
+function size_profile_terms(array $user): array
+{
+    $groups = [];
+    $fieldCategories = ['size_clothing' => ['clothing', 'accessories'], 'size_shoes' => ['shoes'], 'size_gear' => ['gear']];
+    foreach ($fieldCategories as $field => $categories) {
+        $raw = is_string($user[$field] ?? null) ? $user[$field] : '';
+        $terms = [];
+        foreach (preg_split('/[,;\r\n]+/u', $raw) ?: [] as $term) {
+            $term = trim($term);
+            if ($term !== '' && mb_strlen($term) <= 60) {
+                $terms[] = $term;
+            }
+        }
+        if ($terms) {
+            $groups[] = [$categories, array_values(array_unique($terms))];
+        }
+    }
+    return $groups;
+}
+
 function size_profile_filter(array $user): array
 {
     $clauses = [];
     $params = [];
-    // Accessories (hats, gloves, belts) use clothing sizes, so clothing sizes cover them too.
-    $fieldCategories = ['size_clothing' => ['clothing', 'accessories'], 'size_shoes' => ['shoes'], 'size_gear' => ['gear']];
-    foreach ($fieldCategories as $field => $categories) {
-        $raw = is_string($user[$field] ?? null) ? $user[$field] : '';
-        $terms = preg_split('/[,;\r\n]+/u', $raw) ?: [];
-        $quotedTerms = [];
-        foreach ($terms as $term) {
-            $term = trim($term);
-            if ($term === '' || mb_strlen($term) > 60) {
-                continue;
-            }
-            $quotedTerms[] = strtr($term, [
-                '\\' => '\\\\', '.' => '\.', '^' => '\^', '$' => '\$', '*' => '\*',
-                '+' => '\+', '?' => '\?', '(' => '\(', ')' => '\)', '[' => '\[',
-                ']' => '\]', '{' => '\{', '}' => '\}', '|' => '\|',
-            ]);
-        }
-        if ($quotedTerms) {
-            array_push($params, ...$categories);
-            $params[] = '(^|[^[:alnum:]])(' . implode('|', array_unique($quotedTerms)) . ')'
-                . '([^[:alnum:]]|$)';
-            $clauses[] = '(l.category IN (' . implode(', ', array_fill(0, count($categories), '?')) . ') AND l.size REGEXP ?)';
-        }
+    foreach (size_profile_terms($user) as [$categories, $terms]) {
+        $quotedTerms = array_map(static fn (string $term): string => strtr($term, [
+            '\\' => '\\\\', '.' => '\.', '^' => '\^', '$' => '\$', '*' => '\*',
+            '+' => '\+', '?' => '\?', '(' => '\(', ')' => '\)', '[' => '\[',
+            ']' => '\]', '{' => '\{', '}' => '\}', '|' => '\|',
+        ]), $terms);
+        array_push($params, ...$categories);
+        $params[] = '(^|[^[:alnum:]])(' . implode('|', $quotedTerms) . ')([^[:alnum:]]|$)';
+        $clauses[] = '(l.category IN (' . implode(', ', array_fill(0, count($categories), '?')) . ') AND l.size REGEXP ?)';
     }
     return [$clauses ? '(' . implode(' OR ', $clauses) . ')' : '', $params];
+}
+
+/**
+ * Whether a listing is in one of the member's saved sizes: the same test as "Fits me" on
+ * Browse (a whole size within the listing's size, capital letters ignored), for the
+ * "Your size" tag on cards.
+ */
+function listing_fits_sizes(array $listing, array $user): bool
+{
+    $size = (string) ($listing['size'] ?? '');
+    if ($size === '') {
+        return false;
+    }
+    foreach (size_profile_terms($user) as [$categories, $terms]) {
+        if (!in_array((string) ($listing['category'] ?? ''), $categories, true)) {
+            continue;
+        }
+        $pattern = '/(^|[^\p{L}\p{N}])(' . implode('|', array_map(static fn (string $t): string => preg_quote($t, '/'), $terms)) . ')([^\p{L}\p{N}]|$)/iu';
+        if (preg_match($pattern, $size) === 1) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // Admins aren't held back by email verification: they're created verified, and
@@ -414,10 +460,10 @@ function pending_count(): int
 }
 
 /** Sends a site message about a listing (used for review decisions). */
-function send_message(int $listingId, int $from, int $to, string $body): void
+function send_message(int $listingId, int $from, int $to, string $body, ?int $offerId = null): void
 {
-    db()->prepare('INSERT INTO messages (listing_id, sender_id, recipient_id, body) VALUES (?, ?, ?, ?)')
-        ->execute([$listingId, $from, $to, $body]);
+    db()->prepare('INSERT INTO messages (listing_id, sender_id, recipient_id, body, offer_id) VALUES (?, ?, ?, ?, ?)')
+        ->execute([$listingId, $from, $to, $body, $offerId]);
 }
 
 const LISTING_STATUSES = [
@@ -487,7 +533,15 @@ function safe_next(string $next): string
 
 function unread_count(int $userId): int
 {
-    $stmt = db()->prepare('SELECT COUNT(*) FROM messages WHERE recipient_id = ? AND read_at IS NULL');
+    if (function_exists('wake_snoozed_conversations')) {
+        wake_snoozed_conversations($userId); // snoozed conversations whose time has come count as unread again
+    }
+    // Muted conversations still show their own unread count in the list, but not in the badge.
+    $stmt = db()->prepare(
+        'SELECT COUNT(*) FROM messages m WHERE m.recipient_id = ? AND m.read_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM conversation_states cs
+                           WHERE cs.user_id = m.recipient_id AND cs.listing_id = m.listing_id AND cs.other_id = m.sender_id AND cs.muted = 1)'
+    );
     $stmt->execute([$userId]);
     return (int) $stmt->fetchColumn();
 }
@@ -534,8 +588,8 @@ function nice_date(string $sqlDate): string
 
 function photo_url(?string $file): ?string
 {
-    // The demo's example listings use built-in illustrations rather than uploads.
-    if ($file !== null && preg_match('/^demo-[a-z0-9-]+\.svg$/', $file)) {
+    // The demo's example listings (and GIFs) use built-in images rather than uploads.
+    if ($file !== null && preg_match('/^demo-[a-z0-9-]+\.(svg|gif)$/', $file)) {
         return 'images/demo/' . $file;
     }
     return $file ? 'photo?file=' . rawurlencode($file) : null;
@@ -834,12 +888,38 @@ function store_original_photo(string $bytes, int $imageType, string $extension):
 
 /* ---------- Multiple photos per listing ---------- */
 
-/** A listing's photos in display order: [['id' => ..., 'file' => ..., 'alt_text' => ...], ...] */
+/** A listing's photos in display order: [['id' => ..., 'file' => ..., 'alt_text' => ..., 'source_hash' => ...], ...] */
 function listing_photos(int $listingId): array
 {
-    $stmt = db()->prepare('SELECT id, file, alt_text FROM listing_photos WHERE listing_id = ? ORDER BY position, id');
+    $stmt = db()->prepare('SELECT id, file, alt_text, source_hash FROM listing_photos WHERE listing_id = ? ORDER BY position, id');
     $stmt->execute([$listingId]);
     return $stmt->fetchAll();
+}
+
+/**
+ * Leaves out uploads that are the same file as a photo already on the listing, or as an
+ * earlier upload in the same batch (picked twice by mistake). Compares SHA-256 fingerprints.
+ * Returns [kept uploads, their fingerprints, the left-out files' names, the kept indexes].
+ */
+function without_duplicate_photos(array $uploads, array $knownHashes): array
+{
+    $seen = array_fill_keys(array_filter($knownHashes, 'is_string'), true);
+    $kept = $hashes = $skipped = $keptIndexes = [];
+    foreach (array_values($uploads) as $i => $upload) {
+        $tmp = (string) ($upload['tmp_name'] ?? '');
+        $hash = $tmp !== '' && is_file($tmp) ? (string) hash_file('sha256', $tmp) : '';
+        if ($hash !== '' && isset($seen[$hash])) {
+            $skipped[] = basename((string) ($upload['name'] ?? 'photo'));
+            continue;
+        }
+        if ($hash !== '') {
+            $seen[$hash] = true;
+        }
+        $kept[] = $upload;
+        $hashes[] = $hash !== '' ? $hash : null;
+        $keptIndexes[] = $i;
+    }
+    return [$kept, $hashes, $skipped, $keptIndexes];
 }
 
 /** Turns a multiple file input ($_FILES['photos']) into a list of single-file arrays, skipping empty slots. */
@@ -895,20 +975,25 @@ function store_photos(array $files): array
 
 /**
  * Replaces a listing's photos with this ordered list and updates its cover photo.
- * Each item is a filename, or ['file' => ..., 'alt' => 'description for screen readers'].
+ * Each item is a filename, or ['file' => ..., 'alt' => 'description for screen readers',
+ * 'hash' => the uploaded file's fingerprint]. A photo kept from before keeps its fingerprint.
  */
 function save_listing_photos(int $listingId, array $photos): void
 {
     $photos = array_values(array_map(
         static fn (string|array $p): array => is_array($p)
-            ? ['file' => (string) $p['file'], 'alt' => mb_substr(trim((string) ($p['alt'] ?? '')), 0, PHOTO_ALT_MAX)]
-            : ['file' => $p, 'alt' => ''],
+            ? ['file' => (string) $p['file'], 'alt' => mb_substr(trim((string) ($p['alt'] ?? '')), 0, PHOTO_ALT_MAX), 'hash' => $p['hash'] ?? null]
+            : ['file' => $p, 'alt' => '', 'hash' => null],
         $photos
     ));
+    $before = db()->prepare('SELECT file, source_hash FROM listing_photos WHERE listing_id = ?');
+    $before->execute([$listingId]);
+    $knownHashes = $before->fetchAll(PDO::FETCH_KEY_PAIR);
     db()->prepare('DELETE FROM listing_photos WHERE listing_id = ?')->execute([$listingId]);
-    $insert = db()->prepare('INSERT INTO listing_photos (listing_id, file, alt_text, position) VALUES (?, ?, ?, ?)');
+    $insert = db()->prepare('INSERT INTO listing_photos (listing_id, file, alt_text, source_hash, position) VALUES (?, ?, ?, ?, ?)');
     foreach ($photos as $pos => $photo) {
-        $insert->execute([$listingId, $photo['file'], $photo['alt'], $pos]);
+        $hash = $photo['hash'] ?? $knownHashes[$photo['file']] ?? null;
+        $insert->execute([$listingId, $photo['file'], $photo['alt'], is_string($hash) && preg_match('/^[0-9a-f]{64}$/', $hash) ? $hash : null, $pos]);
     }
     db()->prepare('UPDATE listings SET photo = ? WHERE id = ?')->execute([$photos ? $photos[0]['file'] : null, $listingId]);
     // Make the smaller copies now (cheap if they already exist), so nobody browsing waits for them.

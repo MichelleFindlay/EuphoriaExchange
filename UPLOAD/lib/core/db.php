@@ -40,7 +40,7 @@ function db(): PDO
 }
 
 /** Bump this whenever schema.sql changes, so existing sites upgrade themselves. */
-const SCHEMA_VERSION = 47; // 42: typing_states; 43: message_reactions (both created from schema.sql); 44: hidden_badges; 45: admin options; 46: Discord DMs; 47: any emoji as a reaction
+const SCHEMA_VERSION = 53; // 42: typing_states; 43: message_reactions (both created from schema.sql); 44: hidden_badges; 45: admin options; 46: Discord DMs; 47: any emoji as a reaction; 48: photo fingerprints, starred messages, meet-up place cards, price history; 49: offer cards in conversations; 50: snoozed conversations, member_quick_replies (from schema.sql); 51: private conversation notes, evening-before meet-up reminders, away auto-reply; 52: reservations that end; 53: offer reminders
 
 /**
  * Creates the tables from schema.sql the first time the site runs, and
@@ -470,6 +470,49 @@ function run_schema_upgrade(PDO $pdo): void
         $pdo->exec('ALTER TABLE users ADD COLUMN discord_dm TINYINT(1) NOT NULL DEFAULT 1 AFTER review_until,
             ADD COLUMN discord_dm_channel VARCHAR(25) NULL AFTER discord_dm');
     }
+    // Upgrade: a fingerprint of each uploaded listing photo, to spot the same photo added twice.
+    if ($pdo->query("SHOW COLUMNS FROM listing_photos LIKE 'source_hash'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE listing_photos ADD COLUMN source_hash CHAR(64) NULL AFTER alt_text');
+    }
+    // Upgrade: an event or place shared in a conversation as a card (message_stars comes from schema.sql).
+    if ($pdo->query("SHOW COLUMNS FROM messages LIKE 'meetup_id'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE messages ADD COLUMN meetup_id INT UNSIGNED NULL AFTER bundle_id');
+    }
+    // Upgrade: "Snooze" a conversation until a chosen time.
+    if ($pdo->query("SHOW COLUMNS FROM conversation_states LIKE 'snoozed_until'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE conversation_states ADD COLUMN snoozed_until DATETIME NULL AFTER muted,
+            ADD COLUMN snoozed_at DATETIME NULL AFTER snoozed_until');
+    }
+    // Upgrade: a reservation for someone, until a time (then the item is live again).
+    if ($pdo->query("SHOW COLUMNS FROM listings LIKE 'reserved_until'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE listings ADD COLUMN reserved_for INT UNSIGNED NULL AFTER reserved,
+            ADD COLUMN reserved_until DATETIME NULL AFTER reserved_for');
+    }
+    // Upgrade: a reminder shortly before a waiting offer runs out.
+    if ($pdo->query("SHOW COLUMNS FROM listing_offers LIKE 'reminded_at'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE listing_offers ADD COLUMN reminded_at DATETIME NULL AFTER responded_at');
+    }
+    // Upgrade: a private note on a conversation, only for the member who wrote it.
+    if ($pdo->query("SHOW COLUMNS FROM conversation_states LIKE 'note'")->fetchColumn() === false) {
+        $pdo->exec("ALTER TABLE conversation_states ADD COLUMN note VARCHAR(500) NOT NULL DEFAULT '' AFTER snoozed_at");
+    }
+    // Upgrade: a reminder the evening before an agreed meet-up (as well as the one shortly before).
+    if ($pdo->query("SHOW COLUMNS FROM meetup_proposals LIKE 'eve_reminder_sent_at'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE meetup_proposals ADD COLUMN eve_reminder_sent_at DATETIME NULL AFTER reminder_sent_at');
+    }
+    // Upgrade: while taking a break, answer new messages with the away message automatically.
+    if ($pdo->query("SHOW COLUMNS FROM users LIKE 'away_autoreply'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE users ADD COLUMN away_autoreply TINYINT(1) NOT NULL DEFAULT 0 AFTER away_until');
+    }
+    // Upgrade: an offer shown as a card in the conversation, where it can be answered.
+    if ($pdo->query("SHOW COLUMNS FROM messages LIKE 'offer_id'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE messages ADD COLUMN offer_id INT UNSIGNED NULL AFTER meetup_id');
+    }
+    // Upgrade: "was £12, now £8" after a price drop.
+    if ($pdo->query("SHOW COLUMNS FROM listings LIKE 'was_price_pence'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE listings ADD COLUMN was_price_pence INT UNSIGNED NULL AFTER price_pence,
+            ADD COLUMN price_dropped_at DATETIME NULL AFTER was_price_pence');
+    }
     if ($pdo->query("SHOW COLUMNS FROM member_reports LIKE 'claimed_by'")->fetchColumn() === false) {
         $pdo->exec("ALTER TABLE member_reports ADD COLUMN claimed_by INT UNSIGNED NULL AFTER reviewed_at,
             ADD COLUMN claimed_at DATETIME NULL AFTER claimed_by, ADD COLUMN team_note VARCHAR(1000) NOT NULL DEFAULT '' AFTER claimed_at");
@@ -499,14 +542,17 @@ function setting(string $name, ?array $prime = null): ?string
 {
     static $cache = null;
     if ($prime !== null) { // filled in by install_schema(), which has just read them all
-        $cache = $prime;
+        $cache = function_exists('demo_with_site_settings') ? demo_with_site_settings($prime) : $prime;
         return null;
     }
     if ($name === '') { // reset the cache after a change
         $cache = null;
         return null;
     }
-    $cache ??= db()->query('SELECT name, value FROM settings')->fetchAll(PDO::FETCH_KEY_PAIR);
+    if ($cache === null) {
+        $cache = db()->query('SELECT name, value FROM settings')->fetchAll(PDO::FETCH_KEY_PAIR);
+        $cache = function_exists('demo_with_site_settings') ? demo_with_site_settings($cache) : $cache; // the demo borrows the GIPHY key
+    }
     return $cache[$name] ?? null;
 }
 

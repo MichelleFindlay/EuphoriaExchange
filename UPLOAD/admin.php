@@ -285,6 +285,15 @@ if (is_post()) {
             flash('success', $message . ' They apply to new and edited listings, bundles and wanted posts.');
             redirect('admin?tab=settings#word-lists');
 
+        case 'save_trusted_links':
+            // Websites whose links open straight away, without the "You're leaving" page.
+            [$trustedLinks, $refusedLinks] = parse_trusted_links(input($_POST, 'trusted_links', 10000));
+            set_setting('trusted_links', implode("\n", $trustedLinks));
+            record_admin_action($adminId, 'save_trusted_links', 'settings', null, 'Trusted websites');
+            flash($refusedLinks ? 'error' : 'success', ($trustedLinks ? 'Trusted websites saved (' . count($trustedLinks) . ').' : 'Trusted websites cleared: every link to another website shows the warning.')
+                . ($refusedLinks ? ' Not added, because they aren\'t a website or are too broad: ' . implode(', ', array_slice($refusedLinks, 0, 10)) . '.' : ''));
+            redirect('admin?tab=settings#trusted-links');
+
         /* --- Community chat (Discord / Matrix) --- */
         case 'save_chat':
             $problems = [];
@@ -1569,6 +1578,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                         'post_announcement' => 'Posted announcement',
                         'warn_member' => 'Warned member',
                         'save_word_lists' => 'Changed the word lists',
+                        'save_trusted_links' => 'Changed the trusted websites',
                         'make_admin_member' => 'Made member admin',
                         'remove_admin_member' => 'Removed admin rights',
                         'make_moderator_member' => 'Made member moderator',
@@ -1925,6 +1935,22 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
         <?php if (setting('banned_terms') !== null): ?>
             <label class="check"><input type="checkbox" name="reset_banned" value="1"> Put the blocked words back to the built-in list when saving</label>
         <?php endif; ?>
+    </form>
+
+    <form method="post" class="admin-panel" id="trusted-links" action="admin?tab=settings">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="save_trusted_links">
+        <h2>Trusted websites</h2>
+        <p class="hint">Links to other websites show a “You're leaving” warning first. Links to these open straight away. One per line; up to <?= TRUSTED_LINKS_MAX ?>.</p>
+        <label for="trusted_links">Websites to trust</label>
+        <textarea id="trusted_links" name="trusted_links" rows="6" spellcheck="false" placeholder="nhs.uk&#10;*.gov.uk&#10;example.org/help/" aria-describedby="trusted-links-help"><?= e(implode("\n", trusted_link_patterns())) ?></textarea>
+        <ul class="hint" id="trusted-links-help">
+            <li><code>example.org</code>: that website (and www.example.org), any page</li>
+            <li><code>*.example.org</code>: example.org and all its subdomains, such as shop.example.org</li>
+            <li><code>example.org/help/</code>: only pages that start with /help/; <code>*</code> in a path matches anything, such as <code>example.org/*.pdf</code></li>
+            <li>Entries anyone could register under, such as <code>*</code>, <code>*.com</code> or <code>*.co.uk</code>, aren't allowed. Members' messages can contain links too, so only trust websites you're sure of.</li>
+        </ul>
+        <button type="submit" class="button">Save trusted websites</button>
     </form>
 
     <?php

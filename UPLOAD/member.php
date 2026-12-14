@@ -158,6 +158,24 @@ render_header($member['display_name']);
                 </button>
             </form>
         <?php endif; ?>
+        <?php // Share: copy the link (or the phone's share sheet), or a QR code to show someone at a swap event. ?>
+        <?php $profileLink = site_url('member?id=' . $memberId); ?>
+        <div class="profile-share">
+            <p class="share-row" hidden>
+                <button type="button" class="button small ghost share-button" data-share-url="<?= e($profileLink) ?>"
+                        data-share-title="<?= e($member['display_name']) ?> on <?= e(site_name()) ?>"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></svg><?= $isOwnProfile ? 'Share my profile' : 'Share profile' ?></button>
+                <span class="share-status" role="status"></span>
+            </p>
+            <details class="profile-qr">
+                <summary class="button small ghost"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM6 6h1v1H6zM17 6h1v1h-1zM6 17h1v1H6zM14 14h3v3h-3zM18 18h3v3h-3zM14 20h2M20 14v2"/></svg>QR code</summary>
+                <div class="profile-qr-panel">
+                    <div class="qr-box"><?= qr_svg($profileLink, 240, 'QR code that opens ' . $member['display_name'] . '’s profile') ?></div>
+                    <p class="meta"><?= $isOwnProfile ? 'Show this to someone at a swap event: they scan it with their phone camera to open your profile and follow you.' : 'Scan with a phone camera to open this profile.' ?> They'll need to be signed in.</p>
+                    <label class="profile-link-copy"><span class="sr-only">Profile link</span>
+                        <input type="text" readonly value="<?= e($profileLink) ?>"></label>
+                </div>
+            </details>
+        </div>
     </div>
     <?php if ($member['profile_text'] !== ''): ?>
         <p class="member-profile-text"><?= nl2br(e($member['profile_text'])) ?></p>
