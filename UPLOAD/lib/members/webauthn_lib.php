@@ -335,8 +335,11 @@ function passkey_register(array $user, array $in, string $name): void
  * passkeys are offered; without one (passkey-only sign-in) the browser offers any
  * passkey it has for this site.
  */
-function passkey_login_options(?array $user): array
+function passkey_login_options(?array $user, string $purpose = ''): array
 {
+    // 'second-step' (after a password), 'sign-in' (a passkey alone) or 'reauth' (an admin
+    // confirming it's them before a sensitive change, like retyping the password).
+    $purpose = $purpose !== '' ? $purpose : ($user ? 'second-step' : 'sign-in');
     $allow = [];
     if ($user !== null) {
         $stmt = db()->prepare('SELECT credential_id, transports FROM passkeys WHERE user_id = ?');
@@ -345,17 +348,17 @@ function passkey_login_options(?array $user): array
             'transports' => array_values(array_filter(explode(',', (string) $r['transports'])))], $stmt->fetchAll());
     }
     return [
-        'challenge' => passkey_new_challenge($user ? 'second-step' : 'sign-in', $user ? (int) $user['id'] : null),
+        'challenge' => passkey_new_challenge($purpose, $user ? (int) $user['id'] : null),
         'rpId' => passkey_rp_id(),
         'allowCredentials' => $allow,
-        // A passkey on its own must prove it's you (fingerprint, face or PIN).
-        'userVerification' => $user ? 'preferred' : 'required',
+        // A passkey on its own (or standing in for the password) must prove it's you (fingerprint, face or PIN).
+        'userVerification' => $purpose === 'second-step' ? 'preferred' : 'required',
         'timeout' => PASSKEY_CHALLENGE_SECONDS * 1000,
     ];
 }
 
 /**
- * Verifies a passkey sign-in. $purpose is 'second-step' or 'sign-in'.
+ * Verifies a passkey sign-in. $purpose is 'second-step', 'sign-in' or 'reauth'.
  * Returns the member it belongs to.
  */
 function passkey_verify_login(array $in, string $purpose): array
@@ -371,7 +374,7 @@ function passkey_verify_login(array $in, string $purpose): array
     if (!$pk) {
         throw new RuntimeException('That passkey isn\'t registered here. It may have been removed.');
     }
-    if ($purpose === 'second-step' && (int) $pk['user_id'] !== (int) $c['uid']) {
+    if (($purpose === 'second-step' || $purpose === 'reauth') && (int) $pk['user_id'] !== (int) $c['uid']) {
         throw new RuntimeException('That passkey belongs to a different account.');
     }
 
@@ -382,7 +385,7 @@ function passkey_verify_login(array $in, string $purpose): array
     if (!($flags & 0x01)) {
         throw new RuntimeException('Passkey: you need to confirm on your device');
     }
-    if ($purpose === 'sign-in' && !($flags & 0x04)) {
+    if (($purpose === 'sign-in' || $purpose === 'reauth') && !($flags & 0x04)) {
         throw new RuntimeException('Your device didn\'t confirm it\'s you (fingerprint, face or PIN). Please try again.');
     }
 

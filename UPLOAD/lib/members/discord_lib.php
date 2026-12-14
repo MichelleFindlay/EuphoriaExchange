@@ -31,6 +31,39 @@ function discord_parse_ids(string $text): array
     return array_values(array_unique($m[0]));
 }
 
+/**
+ * What in a pasted list of role IDs isn't one: role names ("Verified", "@Verified") and other
+ * text. Role mentions copied from Discord (<@&123…>) count as IDs. Empty when it's all fine.
+ */
+function discord_non_ids(string $text): array
+{
+    $bad = [];
+    foreach (preg_split('/[\s,;]+/u', trim($text)) ?: [] as $part) {
+        if ($part !== '' && !preg_match('/^(<@&)?\d{15,25}>?$/', $part)) {
+            $bad[] = mb_substr($part, 0, 40);
+        }
+    }
+    return $bad;
+}
+
+/**
+ * A Discord invite as https://discord.gg/CODE, from however it was pasted: with or without
+ * https:// or www., discord.gg/… or discord.com/invite/…, a trailing slash or ?… on the end,
+ * or just the code. '' for an empty box; null if it isn't a Discord invite.
+ */
+function discord_invite_url(string $text): ?string
+{
+    $text = trim($text);
+    if ($text === '') {
+        return '';
+    }
+    if (preg_match('~^(?:https?://)?(?:www\.)?(?:discord\.gg|discord(?:app)?\.com/invite)/([A-Za-z0-9-]{2,40})/?(?:[?#].*)?$~i', $text, $m)
+        || preg_match('~^([A-Za-z0-9-]{2,40})$~', $text, $m)) {
+        return 'https://discord.gg/' . $m[1];
+    }
+    return null;
+}
+
 function discord_id_valid(string $id): bool
 {
     return (bool) preg_match('/^\d{15,25}$/', $id);

@@ -1285,6 +1285,54 @@
     }
   }
 
+  // Admin: "Use a passkey" to confirm it's you before a sensitive change (instead of the password).
+  // In a form's own box, the box goes and Save is ready; in the box at the top, the page reloads.
+  document.querySelectorAll('[data-reauth-passkey]').forEach(function (btn) {
+    if (!hasPasskeys) return;
+    btn.hidden = false;
+    var errBox = btn.parentNode.querySelector('.reauth-passkey-error');
+    btn.addEventListener('click', function () {
+      var csrf = btn.getAttribute('data-csrf');
+      if (errBox) errBox.hidden = true;
+      btn.disabled = true;
+      passkeyApi('reauth-options', csrf).then(function (opts) {
+        opts.challenge = b64urlToBuf(opts.challenge);
+        credIds(opts.allowCredentials);
+        return navigator.credentials.get({ publicKey: opts });
+      }).then(function (cred) {
+        var r = cred.response;
+        return passkeyApi('reauth', csrf, {
+          credential: JSON.stringify({
+            id: cred.id,
+            clientDataJSON: bufToB64url(r.clientDataJSON),
+            authenticatorData: bufToB64url(r.authenticatorData),
+            signature: bufToB64url(r.signature),
+            userHandle: r.userHandle ? bufToB64url(r.userHandle) : ''
+          })
+        });
+      }).then(function (data) {
+        // Confirmed for a while: every form on the page can save now.
+        if (document.getElementById('admin-reauth')) document.getElementById('admin-reauth').hidden = true;
+        document.querySelectorAll('.reauth-field').forEach(function (field) {
+          var form = field.closest('form');
+          var done = document.createElement('p');
+          done.className = 'flash flash-success reauth-done';
+          done.setAttribute('role', 'status');
+          done.textContent = 'Confirmed with your passkey for ' + (data.minutes || 15) + ' minutes. You can save now.';
+          field.parentNode.replaceChild(done, field);
+          if (form) form.querySelectorAll('button[type=submit], button:not([type])').forEach(function (b) {
+            if (b.form !== form) return; // e.g. a test message button that sends another form
+            b.disabled = false;
+            b.removeAttribute('aria-describedby');
+          });
+        });
+      }).catch(function (err) {
+        btn.disabled = false;
+        if (errBox) { errBox.textContent = passkeyMessage(err); errBox.hidden = false; }
+      });
+    });
+  });
+
   // Browse category menu: click (or hover, with a mouse) a section tab to open it; one open at
   // a time; click outside or press Esc to close. Inside, pointing at (or focusing) a category
   // shows its subcategories; on a touch screen the first tap shows them, a second opens it.
@@ -3145,6 +3193,28 @@
   var openIfLinked = function () { if (window.location.hash === '#pause') fold.open = true; };
   openIfLinked();
   window.addEventListener('hashchange', openIfLinked);
+})();
+
+/* Admin forms whose changes need the admin's password: the save button is greyed out until
+   something is typed in the form's password box. (Without JavaScript, the box is required anyway.) */
+(function () {
+  document.querySelectorAll('input[data-reauth-input]').forEach(function (box) {
+    var form = box.form;
+    if (!form) return;
+    // Only this form's own buttons (not ones inside it that send another form, like test messages).
+    var buttons = Array.prototype.filter.call(form.querySelectorAll('button[type=submit], button:not([type])'), function (b) { return b.form === form; });
+    var note = document.getElementById(box.id + '-note');
+    var update = function () {
+      var empty = box.value === '';
+      buttons.forEach(function (b) {
+        b.disabled = empty;
+        if (note) { if (empty) b.setAttribute('aria-describedby', note.id); else b.removeAttribute('aria-describedby'); }
+      });
+      if (note) note.hidden = !empty;
+    };
+    box.addEventListener('input', update);
+    update();
+  });
 })();
 
 /* Profile QR code: closes on Escape or a click elsewhere; the link box selects itself for copying. */

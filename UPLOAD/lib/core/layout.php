@@ -571,9 +571,15 @@ function parse_trusted_links(string $raw): array
 }
 
 /** The trusted websites set in Admin → Settings. */
+/**
+ * Trusted until an admin saves their own list (they can take it off): the project's own
+ * GitHub pages, which the footer links to (the code, its licence, reporting a bug).
+ */
+const TRUSTED_LINKS_DEFAULT = "github.com/michellefindlay/euphoriaexchange";
+
 function trusted_link_patterns(): array
 {
-    return parse_trusted_links((string) (setting('trusted_links') ?? ''))[0];
+    return parse_trusted_links((string) (setting('trusted_links') ?? TRUSTED_LINKS_DEFAULT))[0];
 }
 
 /** Whether a link to another website is on the trusted list, so it opens without the warning. */

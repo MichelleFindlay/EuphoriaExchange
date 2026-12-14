@@ -1041,6 +1041,33 @@ try {
     [, $page, $adminCookies] = http('GET', $base . 'admin?tab=reports', $adminCookies);
     preg_match('/name="csrf" value="([^"]+)"/', $page, $m);
     $adminCsrf = $m[1] ?? '';
+    // Discord settings need the admin's password: without it nothing is saved (and the panel says so);
+    // with it typed in the form's own box, everything saves in one go, invite links however pasted.
+    $discordForm = ['csrf' => $adminCsrf, 'action' => 'save_discord', 'discord_verify_enabled' => '1', 'discord_client_id' => '123456789012345678',
+        'discord_guild_id' => '223456789012345678', 'discord_role_ids' => '323456789012345678, <@&423456789012345678>', 'discord_invite_url' => 'discord.gg/SmokeTest1/', 'discord_role_hint' => 'Ask for the Verified role.'];
+    $db->exec("DELETE FROM settings WHERE name = 'discord_invite_url'");
+    http('POST', $base . 'admin?tab=settings', $adminCookies, $discordForm);
+    [, $settingsPage] = http('GET', $base . 'admin?tab=settings', $adminCookies);
+    $unsavedInvite = $db->query("SELECT value FROM settings WHERE name = 'discord_invite_url'")->fetchColumn();
+    if ($unsavedInvite !== false || !str_contains($settingsPage, 'Nothing was saved') || !str_contains($settingsPage, 'name="reauth_password"')) {
+        $problems[] = '[admin] Discord settings without the password should save nothing and say why, in the Discord panel';
+    }
+    http('POST', $base . 'admin?tab=settings', $adminCookies, $discordForm + ['reauth_password' => $password]);
+    $savedInvite = (string) $db->query("SELECT value FROM settings WHERE name = 'discord_invite_url'")->fetchColumn();
+    $savedRoles = (string) $db->query("SELECT value FROM settings WHERE name = 'discord_role_ids'")->fetchColumn();
+    if ($savedInvite !== 'https://discord.gg/SmokeTest1' || $savedRoles !== '323456789012345678,423456789012345678') {
+        $problems[] = "[admin] Discord settings with the password should save the roles and invite link (got \"{$savedRoles}\", \"{$savedInvite}\")";
+    }
+    $db->exec("UPDATE settings SET value = '323456789012345678' WHERE name = 'discord_role_ids'");
+    // Community chat: each chat has its own test message button; one not set up says what's missing, in the panel.
+    [, $settingsPage] = http('GET', $base . 'admin?tab=settings', $adminCookies);
+    http('POST', $base . 'admin?tab=settings', $adminCookies, ['csrf' => $adminCsrf, 'action' => 'test_chat', 'target' => 'matrix']);
+    [, $chatPage] = http('GET', $base . 'admin?tab=settings', $adminCookies);
+    if (!str_contains($settingsPage, 'name="target" value="discord"') || !str_contains($settingsPage, 'name="target" value="matrix"')
+        || !str_contains($chatPage, 'Save the Matrix server, room ID and access token first')) {
+        $problems[] = '[admin] Community chat should have a test message button for Discord and Matrix, explaining when one isn\'t set up';
+    }
+    $db->exec("UPDATE settings SET value = 'https://discord.gg/smoketest' WHERE name = 'discord_invite_url'");
     $reportId = (int) $db->query("SELECT id FROM member_reports WHERE details = 'Smoke test bundle report'")->fetchColumn();
     if ($reportId) {
         http('POST', $base . 'admin?tab=reports', $adminCookies, ['csrf' => $adminCsrf, 'action' => 'resolve_report', 'id' => $reportId, 'tell_reporter' => '1']);

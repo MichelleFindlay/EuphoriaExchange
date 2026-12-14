@@ -7,6 +7,7 @@ require __DIR__ . '/bootstrap.php';
  *   register-options / register        add a passkey to your account (logged in, needs the password)
  *   second-step-options / second-step  use a passkey after your password
  *   sign-in-options / sign-in          sign in with a passkey alone
+ *   reauth-options / reauth            an admin confirming it's them before a sensitive change
  * Every request is a POST with the CSRF token.
  */
 
@@ -77,6 +78,37 @@ try {
                 throw $ex;
             }
             json_response(['ok' => true, 'redirect' => complete_login($verified, (string) $_SESSION['twofa']['next'])]);
+
+        /* --- An admin confirming it's them (instead of retyping the password) --- */
+        case 'reauth-options':
+            $user = current_user();
+            if (!$user || !is_approved($user) || empty($user['is_admin'])) {
+                json_response(['error' => 'Only admins confirm changes this way.'], 403);
+            }
+            if (too_many_login_attempts((int) $user['id'])) {
+                json_response(['error' => 'Too many failed attempts. Please wait a few minutes and try again.'], 429);
+            }
+            json_response(passkey_login_options($user, 'reauth'));
+
+        case 'reauth':
+            $user = current_user();
+            if (!$user || !is_approved($user) || empty($user['is_admin'])) {
+                json_response(['error' => 'Only admins confirm changes this way.'], 403);
+            }
+            if (too_many_login_attempts((int) $user['id'])) {
+                json_response(['error' => 'Too many failed attempts. Please wait a few minutes and try again.'], 429);
+            }
+            try {
+                $verified = passkey_verify_login($credential, 'reauth');
+            } catch (RuntimeException $ex) {
+                record_failed_login((int) $user['id']);
+                throw $ex;
+            }
+            if ((int) $verified['id'] !== (int) $user['id']) {
+                json_response(['error' => 'That passkey belongs to a different account.'], 403);
+            }
+            admin_mark_confirmed($user);
+            json_response(['ok' => true, 'minutes' => ADMIN_REAUTH_MINUTES]);
 
         /* --- Signing in with a passkey alone --- */
         case 'sign-in-options':

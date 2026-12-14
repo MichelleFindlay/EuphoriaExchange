@@ -46,6 +46,29 @@ $moderatorTabs = array_filter([
  */
 const ADMIN_REAUTH_ACTIONS = ['save_email', 'make_admin', 'reset_2fa', 'delete', 'updates_install', 'updates_auto_save', 'save_chat', 'save_discord'];
 const ADMIN_REAUTH_TABS = ['users', 'email', 'updates', 'settings'];
+/** A password box for a form whose change needs the admin's password, while it isn't confirmed. */
+/** How this admin can confirm it's them, for the labels: password, plus an authenticator code if they use one. */
+$reauthWhat = !empty($admin['totp_secret']) ? 'Your password or authenticator code' : 'Your password';
+/** "Use a passkey" (shown by app.js when the browser supports passkeys and the admin has one). */
+$reauthPasskey = static function () use ($admin): string {
+    if (!function_exists('passkeys_available') || !passkeys_available() || passkey_count((int) $admin['id']) === 0) {
+        return '';
+    }
+    return '<button type="button" class="button small ghost reauth-passkey" data-reauth-passkey data-csrf="' . e(csrf_token()) . '" hidden>'
+        . '<svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><circle cx="8" cy="8" r="4"/><path d="M10.8 10.8 20 20M16 16l2-2M18 18l2-2"/></svg>Use a passkey</button>'
+        . '<span class="reauth-passkey-error flash flash-error" role="alert" hidden></span>';
+};
+/** The box for confirming it's you, in a form whose change needs it (while it isn't confirmed). */
+$reauthField = static function (string $id) use ($admin, $reauthWhat, $reauthPasskey): string {
+    if (admin_recently_confirmed($admin)) {
+        return '';
+    }
+    return '<div class="reauth-field"><label for="' . e($id) . '">' . e($reauthWhat) . ' <span class="hint">needed to save this; then not again for '
+        . ADMIN_REAUTH_MINUTES . ' minutes</span></label>'
+        . '<div class="reauth-row"><input id="' . e($id) . '" name="reauth_password" type="password" autocomplete="current-password" required data-reauth-input>'
+        . $reauthPasskey() . '</div>'
+        . '<p class="hint reauth-waiting" id="' . e($id) . '-note" hidden>Saving is greyed out until you confirm it\'s you.</p></div>';
+};
 $visibleTabs = $isSiteAdmin ? ADMIN_TABS : $moderatorTabs;
 $requestedTab = input($_GET, 'tab', 20);
 if (!$isSiteAdmin && isset(ADMIN_TABS[$requestedTab]) && !isset($moderatorTabs[$requestedTab])) {
@@ -81,18 +104,30 @@ if (is_post()) {
     $postId = (int) ($_POST['id'] ?? 0);
 
     if ($action === 'reauth') {
-        $problem = current_password_problem($admin, is_string($_POST['current_password'] ?? null) ? $_POST['current_password'] : '');
+        $problem = admin_reauth_problem($admin, is_string($_POST['current_password'] ?? null) ? $_POST['current_password'] : '');
         if ($problem === '') {
             admin_mark_confirmed($admin);
-            flash('success', 'Password confirmed. You can make sensitive changes for the next ' . ADMIN_REAUTH_MINUTES . ' minutes.');
+            flash('success', 'Confirmed. You can make sensitive changes for the next ' . ADMIN_REAUTH_MINUTES . ' minutes.');
         } else {
             flash('error', $problem);
         }
         redirect($back);
     }
     if (in_array($action, ADMIN_REAUTH_ACTIONS, true) && !admin_recently_confirmed($admin)) {
-        flash('error', 'That change needs your password again. Confirm it below, then try again.');
-        redirect($back . '#admin-reauth');
+        // These forms carry their own password box (admin_reauth_field()), so confirming and
+        // saving is one step. Without it, or with the wrong password, nothing is changed.
+        $inlinePassword = is_string($_POST['reauth_password'] ?? null) ? $_POST['reauth_password'] : '';
+        $inlineProblem = $inlinePassword === '' ? 'That change needs you to confirm it\'s you: type your password (or an authenticator code) above the save button, or use a passkey.' : admin_reauth_problem($admin, $inlinePassword);
+        if ($inlineProblem !== '') {
+            $message = 'Nothing was saved. ' . $inlineProblem;
+            flash('error', $message);
+            if ($action === 'save_discord') {
+                $_SESSION['discord_notes'] = [['error', $message]];
+            }
+            $anchors = ['save_discord' => 'discord-verification', 'save_chat' => 'community-chat'];
+            redirect($back . '#' . ($anchors[$action] ?? 'admin-reauth'));
+        }
+        admin_mark_confirmed($admin);
     }
 
     switch ($action) {
@@ -343,19 +378,31 @@ if (is_post()) {
             redirect('admin?tab=settings#community-chat');
 
         case 'test_chat':
+            // One chat (target=discord or matrix, from its own button), or every one set up.
+            // The result shows in the Community chat panel, where the page opens.
             $targets = chat_targets();
-            if (!$targets) {
-                flash('error', 'Add a Discord webhook or a Matrix room first.');
+            $asked = input($_POST, 'target', 20);
+            $notes = [];
+            if ($asked !== '' && isset(CHAT_TARGET_NAMES[$asked])) {
+                $targets = array_intersect_key($targets, [$asked => true]);
+                if (!$targets) {
+                    $notes[] = ['error', $asked === 'discord'
+                        ? 'Save a Discord webhook address first, then send a test message.'
+                        : 'Save the Matrix server, room ID and access token first, then send a test message.'];
+                }
+            } elseif (!$targets) {
+                $notes[] = ['error', 'Add a Discord webhook or a Matrix room first.'];
             }
             foreach (array_keys($targets) as $target) {
                 try {
                     deliver_chat(['target' => $target, 'txn' => bin2hex(random_bytes(12)),
-                        'text' => 'Test post from ' . site_name() . '. New listings and events will appear here like this.' . "\n" . site_url()]);
-                    flash('success', 'Test post sent to ' . CHAT_TARGET_NAMES[$target] . '.');
+                        'text' => 'Test message from ' . site_name() . '. New listings and events will appear here like this.' . "\n" . site_url()]);
+                    $notes[] = ['success', 'Test message sent to ' . CHAT_TARGET_NAMES[$target] . '. Check the ' . ($target === 'discord' ? 'channel' : 'room') . ' to see it.'];
                 } catch (Throwable $ex) {
-                    flash('error', 'The ' . CHAT_TARGET_NAMES[$target] . ' test post failed: ' . $ex->getMessage());
+                    $notes[] = ['error', 'The ' . CHAT_TARGET_NAMES[$target] . ' test message failed: ' . $ex->getMessage()];
                 }
             }
+            $_SESSION['chat_notes'] = $notes;
             redirect('admin?tab=settings#community-chat');
 
         /* --- Discord verification --- */
@@ -363,7 +410,9 @@ if (is_post()) {
             $problems = [];
             $clientId = trim(input($_POST, 'discord_client_id', 40));
             $guildId = trim(input($_POST, 'discord_guild_id', 40));
-            $roleIds = discord_parse_ids(input($_POST, 'discord_role_ids', 1000));
+            $roleText = input($_POST, 'discord_role_ids', 1000);
+            $roleIds = discord_parse_ids($roleText);
+            $roleNonIds = discord_non_ids($roleText);
             if ($clientId !== '' && !discord_id_valid($clientId)) {
                 $problems[] = 'The application ID should be a long number (Discord Developer Portal → your application → General Information), so it wasn\'t changed.';
             } else {
@@ -374,7 +423,14 @@ if (is_post()) {
             } else {
                 set_setting('discord_guild_id', $guildId);
             }
-            set_setting('discord_role_ids', implode(',', $roleIds));
+            if ($roleNonIds) {
+                // Not saved, so a role name typed by mistake doesn't wipe the roles that were there.
+                $roleIds = discord_settings()['role_ids'];
+                $problems[] = 'Role IDs must be the long numbers from Discord, not names: “' . implode('”, “', $roleNonIds) . '” isn\'t one, so the roles weren\'t changed. '
+                    . 'Turn on Developer Mode (User Settings → Advanced), then Server Settings → Roles → right-click the role → Copy Role ID.';
+            } else {
+                set_setting('discord_role_ids', implode(',', $roleIds));
+            }
             // Secrets, like the SMTP password: never shown again, and blank keeps the saved one.
             foreach (['discord_client_secret' => 'clear_discord_secret', 'discord_bot_token' => 'clear_discord_bot'] as $name => $clear) {
                 $value = trim(is_string($_POST[$name] ?? null) ? $_POST[$name] : '');
@@ -385,22 +441,25 @@ if (is_post()) {
                 }
             }
             set_setting('discord_role_hint', input($_POST, 'discord_role_hint', 300));
-            $invite = trim(input($_POST, 'discord_invite_url', 300));
-            if ($invite !== '' && !preg_match('~^https://(discord\.gg|discord\.com/invite)/[A-Za-z0-9\-]+$~', $invite)) {
-                $problems[] = 'The invite link should look like https://discord.gg/abc123, so it wasn\'t changed.';
+            $invite = discord_invite_url(input($_POST, 'discord_invite_url', 300));
+            if ($invite === null) {
+                $problems[] = 'The invite link should be a Discord invite, like https://discord.gg/abc123 (in Discord: right-click the server → Invite People → Copy), so it wasn\'t changed.';
             } else {
                 set_setting('discord_invite_url', $invite);
             }
             set_setting('discord_verify_enabled', !empty($_POST['discord_verify_enabled']) ? '1' : '0');
             record_admin_action($adminId, 'save_discord_settings', 'setting', null, 'Discord verification',
                 (setting('discord_verify_enabled') === '1' ? 'On' : 'Off') . '; server ' . ($guildId ?: 'not set') . '; roles ' . (implode(', ', $roleIds) ?: 'none'));
-            foreach ($problems as $problem) {
-                flash('error', $problem);
-            }
+            // Shown in the Discord panel itself (the page opens there, below the usual messages).
+            $notes = array_map(fn ($p) => ['error', $p], $problems);
             if (setting('discord_verify_enabled') === '1' && !discord_verify_ready()) {
-                flash('info', 'Discord verification is switched on, but it needs the application ID, client secret, server ID and at least one role before members can use it.');
+                $notes[] = ['info', 'Discord verification is switched on, but it needs the application ID, client secret, server ID and at least one role before members can use it.'];
             }
-            flash('success', 'Discord verification settings saved.');
+            $saved = discord_settings();
+            $notes[] = [$problems ? 'info' : 'success', ($problems ? 'The other Discord settings were saved. ' : 'Discord settings saved. ')
+                . 'Now: ' . ($saved['enabled'] ? 'on' : 'off') . '; ' . count($saved['role_ids']) . ' role' . (count($saved['role_ids']) === 1 ? '' : 's')
+                . '; invite link ' . ($saved['invite'] !== '' ? $saved['invite'] : 'none') . '.'];
+            $_SESSION['discord_notes'] = $notes;
             redirect('admin?tab=settings#discord-verification');
 
         case 'discord_recheck_now':
@@ -1168,10 +1227,11 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
     <form method="post" class="admin-panel inline-confirm" id="admin-reauth">
         <?= csrf_field() ?>
         <input type="hidden" name="action" value="reauth">
-        <p>Some changes on this page (email settings, making admins, turning off two-factor sign-in, deleting members, updates and backups) need your password again. It stays confirmed for <?= ADMIN_REAUTH_MINUTES ?> minutes.</p>
-        <label class="sr-only" for="admin-reauth-password">Your password</label>
-        <input id="admin-reauth-password" name="current_password" type="password" autocomplete="current-password" placeholder="Your password" required>
-        <button type="submit" class="button small">Confirm password</button>
+        <p>Some changes on this page (email settings, making admins, turning off two-factor sign-in, deleting members, updates and backups) need you to confirm it's you: your password<?= !empty($admin['totp_secret']) ? ', a code from your authenticator app' : '' ?> or a passkey. It stays confirmed for <?= ADMIN_REAUTH_MINUTES ?> minutes.</p>
+        <label class="sr-only" for="admin-reauth-password"><?= e($reauthWhat) ?></label>
+        <input id="admin-reauth-password" name="current_password" type="password" autocomplete="current-password" placeholder="<?= e($reauthWhat) ?>" required>
+        <button type="submit" class="button small">Confirm</button>
+        <?= $reauthPasskey() ?>
     </form>
 <?php endif; ?>
 
@@ -1945,6 +2005,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
         <label for="trusted_links">Websites to trust</label>
         <textarea id="trusted_links" name="trusted_links" rows="6" spellcheck="false" placeholder="nhs.uk&#10;*.gov.uk&#10;example.org/help/" aria-describedby="trusted-links-help"><?= e(implode("\n", trusted_link_patterns())) ?></textarea>
         <ul class="hint" id="trusted-links-help">
+            <li>The project's own GitHub pages (<code>github.com/michellefindlay/euphoriaexchange</code>, linked from the footer) are on the list to start with; take them off if you'd rather they weren't.</li>
             <li><code>example.org</code>: that website (and www.example.org), any page</li>
             <li><code>*.example.org</code>: example.org and all its subdomains, such as shop.example.org</li>
             <li><code>example.org/help/</code>: only pages that start with /help/; <code>*</code> in a path matches anything, such as <code>example.org/*.pdf</code></li>
@@ -1963,6 +2024,9 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
         <?= csrf_field() ?>
         <input type="hidden" name="action" value="save_chat">
         <h2>Community chat <span class="tag"><?= $chatTargets ? 'Posting to ' . e(implode(' and ', array_map(static fn (string $t): string => CHAT_TARGET_NAMES[$t], array_keys($chatTargets)))) : 'Off' ?></span></h2>
+        <?php foreach ($_SESSION['chat_notes'] ?? [] as [$noteType, $noteText]): ?>
+            <p class="flash flash-<?= e($noteType) ?>" role="<?= $noteType === 'error' ? 'alert' : 'status' ?>"><?= e($noteText) ?></p>
+        <?php endforeach; unset($_SESSION['chat_notes']); ?>
         <p class="hint">Post new listings and events to a Discord channel or Matrix room your group already uses, so people there see what's new. Each post has the title, category, size, price or type, and a link. It never includes who listed it, their area or photos. Anyone in that channel sees the posts<?= members_only() ? ', but the links only open for signed-in members, because the site is members-only' : '' ?>.</p>
 
         <fieldset>
@@ -1989,6 +2053,10 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
             <label class="check"><input type="checkbox" name="clear_discord" value="1"> Stop posting to Discord (remove the saved webhook)</label>
         <?php endif; ?>
         <p class="hint">Anyone with this address can post to the channel, so it's kept like a password and not shown again.</p>
+        <p class="chat-test-row">
+            <button type="submit" form="chat-test-form" name="target" value="discord" class="button small ghost"<?= isset($chatTargets['discord']) ? '' : ' disabled aria-describedby="chat-test-discord-note"' ?>>Send test message to Discord</button>
+            <?php if (!isset($chatTargets['discord'])): ?><span class="hint" id="chat-test-discord-note">Save a webhook address first.</span><?php endif; ?>
+        </p>
 
         <h3>Matrix</h3>
         <div class="charity-row">
@@ -2008,19 +2076,20 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
             <label class="check"><input type="checkbox" name="clear_matrix_token" value="1"> Stop posting to Matrix (remove the saved token)</label>
         <?php endif; ?>
         <p class="hint">Use an account made just for this, never your own: the token can do anything that account can. It's not shown again after saving.</p>
+        <p class="chat-test-row">
+            <button type="submit" form="chat-test-form" name="target" value="matrix" class="button small ghost"<?= isset($chatTargets['matrix']) ? '' : ' disabled aria-describedby="chat-test-matrix-note"' ?>>Send test message to Matrix</button>
+            <?php if (!isset($chatTargets['matrix'])): ?><span class="hint" id="chat-test-matrix-note">Save the server, room ID and access token first.</span><?php endif; ?>
+        </p>
 
         <p class="hint">Posts go out with emails and push alerts<?= cron_running() ? ' in the background, and failed ones are retried (see Background tasks above)' : '; set up cron (above) so failed posts are retried' ?>.</p>
+        <?= $reauthField('reauth-chat') ?>
         <button type="submit" class="button">Save community chat settings</button>
     </form>
-    <?php if ($chatTargets): ?>
-        <form method="post" class="admin-panel wide-panel" action="admin?tab=settings">
-            <?= csrf_field() ?>
-            <input type="hidden" name="action" value="test_chat">
-            <strong>Send a test post</strong>
-            <p class="hint">Posts a short test message to <?= e(implode(' and ', array_map(static fn (string $t): string => CHAT_TARGET_NAMES[$t], array_keys($chatTargets)))) ?> now, and shows the reply if it fails.</p>
-            <button class="button small">Send test post</button>
-        </form>
-    <?php endif; ?>
+    <?php // The test message buttons above (one for each chat) send this form. ?>
+    <form method="post" id="chat-test-form" action="admin?tab=settings" hidden>
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="test_chat">
+    </form>
 
     <?php
     $discord = discord_settings();
@@ -2031,6 +2100,9 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
         <?= csrf_field() ?>
         <input type="hidden" name="action" value="save_discord">
         <h2>Discord verification <span class="tag"><?= discord_verify_ready() ? 'On' : 'Off' ?></span></h2>
+        <?php foreach ($_SESSION['discord_notes'] ?? [] as [$noteType, $noteText]): ?>
+            <p class="flash flash-<?= e($noteType) ?>" role="<?= $noteType === 'error' ? 'alert' : 'status' ?>"><?= e($noteText) ?></p>
+        <?php endforeach; unset($_SESSION['discord_notes']); ?>
         <p class="hint">New members waiting for approval can sign in with Discord once. If they have one of the roles below in your Discord server, they're approved straight away; otherwise they wait for you as usual. The site keeps only their Discord username and ID (shown to admins only), and cancels Discord's login token straight after the check.</p>
         <?php if (!member_approval_on()): ?>
             <p class="flash flash-info">Member approval is switched off (above), so new members are approved anyway. Turn it on for Discord verification to make a difference.</p>
@@ -2092,6 +2164,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
             <p class="flash flash-error">The last re-check failed (<?= e(nice_date($discordError[0])) ?>): <?= e($discordError[1]) ?>. Check the bot token, and that the bot is in the server. Nobody was sent back because of it.</p>
         <?php endif; ?>
 
+        <?= $reauthField('reauth-discord') ?>
         <button type="submit" class="button">Save Discord settings</button>
     </form>
     <?php if (discord_recheck_ready()): ?>
@@ -2171,6 +2244,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
             <span><strong>Install stable releases automatically</strong><br>
             <span class="hint">When enabled, cron checks GitHub at most every six hours and installs a newer stable release. This is off by default. Automatic updates require the cron job to be running and PHP to be allowed to write the application files.</span></span>
         </label>
+        <?= $reauthField('reauth-auto-update') ?>
         <button type="submit" class="button">Save automatic update setting</button>
     </form>
 
@@ -2694,6 +2768,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
             </label>
         <?php endforeach; ?>
 
+        <?= $reauthField('reauth-email') ?>
         <button type="submit" class="button">Save email settings</button>
     </form>
 

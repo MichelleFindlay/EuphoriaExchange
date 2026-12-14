@@ -3152,3 +3152,18 @@ form.reply.is-dropping .composer-row::after {
     /* Centred on the screen, so it's never cut off by the edge. */
     .profile-qr-panel { position: fixed; top: 50%; left: 50%; right: auto; transform: translate(-50%, -50%); z-index: 1000; max-height: 90vh; overflow-y: auto; }
 }
+
+/* Admin: the password box on forms whose changes need it (confirm and save in one step). */
+.reauth-field { margin: 14px 0 4px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
+.reauth-field label { margin-top: 0; }
+.reauth-field input { max-width: 22rem; }
+.button:disabled, .button[disabled] { opacity: .45; cursor: not-allowed; filter: grayscale(1); }
+.reauth-waiting { margin: 6px 0 0; }
+.reauth-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.reauth-row input { flex: 1 1 14rem; margin: 0; }
+.reauth-passkey { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+.reauth-passkey svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.reauth-passkey-error { flex-basis: 100%; margin: 4px 0 0; }
+#admin-reauth .reauth-passkey { margin-left: 4px; }
+.chat-test-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 14px; }
+.chat-test-row .button[type=submit] { margin: 0; }

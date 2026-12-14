@@ -453,6 +453,14 @@ $assert(chat_matrix_room_valid('!AbCdEf123:matrix.org') && !chat_matrix_room_val
 $assert(discord_parse_ids("123456789012345678, 234567890123456789\n123456789012345678 junk 42") === ['123456789012345678', '234567890123456789'],
     'Discord role IDs are read from a pasted list, without duplicates or short numbers');
 $assert(discord_id_valid('123456789012345678') && !discord_id_valid('12345') && !discord_id_valid('12345678901234567x'), 'Discord IDs are long numbers');
+$assert(discord_non_ids("123456789012345678, <@&234567890123456789>\n") === [] && discord_non_ids('@Verified, 123456789012345678') === ['@Verified']
+    && discord_parse_ids('<@&234567890123456789>') === ['234567890123456789'],
+    'role names in the Role IDs box are reported (not silently dropped); copied role mentions count as IDs');
+$assert(discord_invite_url('https://discord.gg/AbC-12') === 'https://discord.gg/AbC-12' && discord_invite_url('discord.gg/AbC12/') === 'https://discord.gg/AbC12'
+    && discord_invite_url('https://discord.com/invite/AbC12?event=1') === 'https://discord.gg/AbC12' && discord_invite_url('www.discord.gg/AbC12') === 'https://discord.gg/AbC12'
+    && discord_invite_url('AbC12') === 'https://discord.gg/AbC12' && discord_invite_url('') === ''
+    && discord_invite_url('https://evil.example/discord.gg/x') === null && discord_invite_url('https://discord.gg.evil.example/x') === null,
+    'Discord invite links are accepted however they were pasted, and nothing else is');
 $assert(discord_roles_match(['111111111111111111', '222222222222222222'], ['222222222222222222'])
     && !discord_roles_match(['111111111111111111'], ['222222222222222222']) && !discord_roles_match([], ['222222222222222222']),
     'any one required Discord role is enough, and no roles is not');
@@ -951,6 +959,10 @@ $assert(url_is_trusted('https://example.org/help/page', $trustedPatterns) && !ur
     && url_is_trusted('http://files.example/docs/a.pdf', $trustedPatterns) && !url_is_trusted('http://files.example/a.exe', $trustedPatterns)
     && !url_is_trusted('https://user@example.org/help/', $trustedPatterns) && !url_is_trusted('javascript:alert(1)', $trustedPatterns),
     'a trusted path only covers pages under it, and * in a path matches anything');
+$assert(url_is_trusted('https://github.com/MichelleFindlay/EuphoriaExchange/issues', parse_trusted_links(TRUSTED_LINKS_DEFAULT)[0])
+    && url_is_trusted('https://github.com/MichelleFindlay/EuphoriaExchange', parse_trusted_links(TRUSTED_LINKS_DEFAULT)[0])
+    && !url_is_trusted('https://github.com/someone-else/thing', parse_trusted_links(TRUSTED_LINKS_DEFAULT)[0]),
+    'the project\'s own GitHub pages are trusted to start with, not the rest of GitHub');
 $_SERVER['HTTP_HOST'] = 'swap.example';
 $routed = route_external_links('<a href="https://other.example/x?a=1&amp;b=2">x</a> <a href="https://swap.example/listing?id=1">us</a> '
     . '<a class="exit-button" id="quick-exit" href="https://www.bbc.co.uk/weather">Exit</a> <a href="listing?id=2">in</a> <a href="https://discord.gg/abc" data-direct>join</a>');

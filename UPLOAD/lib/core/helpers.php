@@ -348,6 +348,33 @@ function admin_mark_confirmed(array $user): void
 }
 
 /**
+ * Checks what an admin typed to confirm it's them: their password, or a 6-digit code from
+ * their authenticator app (passwords are at least 10 characters, so the two can't be confused).
+ * A passkey confirms through passkey.php instead. Wrong tries count like wrong passwords.
+ * Returns '' when it's right, otherwise a message to show.
+ */
+function admin_reauth_problem(array $user, string $typed): string
+{
+    $code = preg_replace('/\s+/', '', $typed);
+    if (preg_match('/^\d{6}$/', (string) $code) && !empty($user['totp_secret']) && function_exists('totp_match')) {
+        $userId = (int) $user['id'];
+        if (too_many_login_attempts($userId)) {
+            return 'Too many wrong tries. Please wait ' . (int) config('login_window_minutes') . ' minutes and try again.';
+        }
+        $step = totp_match((string) $user['totp_secret'], (string) $code, $user['totp_last_step'] !== null ? (int) $user['totp_last_step'] : null);
+        if ($step === null) {
+            record_failed_login($userId);
+            return 'That code didn\'t work. Codes change every 30 seconds; try the newest one, or use your password.';
+        }
+        db()->prepare('UPDATE users SET totp_last_step = ? WHERE id = ?')->execute([$step, $userId]); // each code works once
+        return '';
+    }
+    $problem = current_password_problem($user, $typed);
+    return $problem === 'That isn\'t your current password.' && !empty($user['totp_secret'])
+        ? 'That isn\'t your current password or a current code from your authenticator app.' : $problem;
+}
+
+/**
  * Validates the shared sign-up fields (used by registration and admin setup).
  * Returns [array $values, string $password, array $errors].
  */
