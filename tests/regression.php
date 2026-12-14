@@ -97,8 +97,8 @@ $assert($detailParams === ['%Uniq\\%%'], 'detail filter values are parameterized
 ]);
 $assert(str_contains($sizeProfileSql, 'l.category IN (?, ?)') && str_contains($sizeProfileSql, 'l.size REGEXP ?'), 'size matches are scoped to matching categories and exact size tokens');
 $assert($sizeProfileParams === [
-    'clothing', 'accessories', '(^|[^[:alnum:]])(UK 14|M)([^[:alnum:]]|$)',
-    'shoes', '(^|[^[:alnum:]])(EU 42)([^[:alnum:]]|$)',
+    'clothing', 'accessories', '(^|[^[:alnum:].])(UK 14|M)([^[:alnum:].]|$)',
+    'shoes', '(^|[^[:alnum:].])(EU 42)([^[:alnum:].]|$)',
 ], 'size profile terms are parameterized in SQL order, and clothing sizes also cover accessories');
 $assert(size_profile_filter(['size_clothing' => '', 'size_shoes' => '', 'size_gear' => '']) === ['', []], 'empty size profiles do not add a browse filter');
 $assert(in_array('scam', MEMBER_REPORT_REASONS, true), 'report form offers scam as a reason');

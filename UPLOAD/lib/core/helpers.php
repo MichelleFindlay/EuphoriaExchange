@@ -200,7 +200,8 @@ function size_profile_filter(array $user): array
             ']' => '\]', '{' => '\{', '}' => '\}', '|' => '\|',
         ]), $terms);
         array_push($params, ...$categories);
-        $params[] = '(^|[^[:alnum:]])(' . implode('|', $quotedTerms) . ')([^[:alnum:]]|$)';
+        // A dot counts as part of a size (like the Size filter), so "UK 7" doesn't match "UK 7.5".
+        $params[] = '(^|[^[:alnum:].])(' . implode('|', $quotedTerms) . ')([^[:alnum:].]|$)';
         $clauses[] = '(l.category IN (' . implode(', ', array_fill(0, count($categories), '?')) . ') AND l.size REGEXP ?)';
     }
     return [$clauses ? '(' . implode(' OR ', $clauses) . ')' : '', $params];
@@ -221,7 +222,7 @@ function listing_fits_sizes(array $listing, array $user): bool
         if (!in_array((string) ($listing['category'] ?? ''), $categories, true)) {
             continue;
         }
-        $pattern = '/(^|[^\p{L}\p{N}])(' . implode('|', array_map(static fn (string $t): string => preg_quote($t, '/'), $terms)) . ')([^\p{L}\p{N}]|$)/iu';
+        $pattern = '/(^|[^\p{L}\p{N}.])(' . implode('|', array_map(static fn (string $t): string => preg_quote($t, '/'), $terms)) . ')([^\p{L}\p{N}.]|$)/iu';
         if (preg_match($pattern, $size) === 1) {
             return true;
         }
