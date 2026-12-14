@@ -464,7 +464,7 @@ function render_meetup_card(?array $m): string
         . ($c['when'] !== '' ? '<p class="meetup-card-when">' . e($c['when']) . '</p>' : '')
         . ($c['location'] !== '' ? '<p class="meetup-card-where">' . e($c['location']) . '</p>' : '')
         . '<p class="meetup-card-links">'
-        . ($c['map'] !== '' ? '<a href="' . e($c['map']) . '" target="_blank" rel="noopener noreferrer">Open map<span class="sr-only"> (opens OpenStreetMap in a new tab)</span></a> · ' : '')
+        . ($c['map'] !== '' ? '<a href="' . e($c['map']) . '" target="_blank" rel="noopener noreferrer" data-direct>Open map<span class="sr-only"> (opens OpenStreetMap in a new tab)</span></a> · ' : '')
         . '<a href="' . e($c['link']) . '">Details</a></p></div></div>';
 }
 

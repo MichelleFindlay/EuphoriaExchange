@@ -937,6 +937,7 @@
         map.href = c.map;
         map.target = '_blank';
         map.rel = 'noopener noreferrer';
+        map.setAttribute('data-direct', ''); // the site's own map link: no "leaving" warning
         map.textContent = 'Open map';
         var mapNote = document.createElement('span');
         mapNote.className = 'sr-only';

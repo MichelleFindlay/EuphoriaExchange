@@ -565,7 +565,8 @@ try {
     // Pinning keeps a conversation at the top of the inbox, marked as pinned.
     http('POST', $base . 'conversation-action', $cookies, ['csrf' => $csrf, 'listing_id' => $listingId, 'with_id' => $sellerId, 'action' => 'pin']);
     [, $inbox] = http('GET', $base . 'messages', $cookies);
-    if (!preg_match('/<li class="[^"]*pinned[^"]*">\s*<a href="' . preg_quote($threadLink, '/') . '/', $inbox)) {
+    // (The row starts with its select tick box, so the link isn't straight after the <li>.)
+    if (!preg_match('/<li class="[^"]*pinned[^"]*"[^>]*>(?:(?!<\/li>).)*?<a href="' . preg_quote($threadLink, '/') . '/s', $inbox)) {
         $problems[] = '[member] a pinned conversation should show as pinned in the inbox';
     }
     http('POST', $base . 'conversation-action', $cookies, ['csrf' => $csrf, 'listing_id' => $listingId, 'with_id' => $sellerId, 'action' => 'unpin']);
