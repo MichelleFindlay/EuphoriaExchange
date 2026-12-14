@@ -34,7 +34,7 @@ $stmt = db()->prepare(
              WHERE f.followed_id = u.id AND follower.approval = 'approved' AND follower.is_banned = 0{$verifiedFollower}) AS follower_count,
             (SELECT COUNT(*) FROM member_follows f JOIN users followed ON followed.id = f.followed_id
              WHERE f.follower_id = u.id AND followed.approval = 'approved' AND followed.is_banned = 0{$verifiedFollowed}) AS following_count
-     FROM users u WHERE u.id = ? AND u.is_banned = 0"
+     FROM users u WHERE u.id = ? AND u.is_banned = 0 AND u.is_system = 0" // not the site's own account
 );
 $stmt->execute([$memberId]);
 $member = $stmt->fetch();

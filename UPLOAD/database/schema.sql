@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS users (
     quick_replies_folded TINYINT(1) NOT NULL DEFAULT 0,
     read_receipts TINYINT(1) NOT NULL DEFAULT 0,
     hidden_badges VARCHAR(255) NOT NULL DEFAULT '',
-    manual_badges VARCHAR(100) NOT NULL DEFAULT '',
+    manual_badges VARCHAR(255) NOT NULL DEFAULT '',
     messages_paused_until DATETIME NULL,
     review_until  DATETIME NULL,
     discord_dm    TINYINT(1) NOT NULL DEFAULT 1,
@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS users (
     discord_role_ok TINYINT(1) NOT NULL DEFAULT 0,
     discord_checked_at DATETIME NULL,
     approved_by_discord TINYINT(1) NOT NULL DEFAULT 0,
+    is_system     TINYINT(1)   NOT NULL DEFAULT 0,        -- the site's own account (lib/members/site_account_lib.php)
     created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY users_username (username),
     UNIQUE KEY users_email (email),

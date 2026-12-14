@@ -146,6 +146,7 @@ foreach ([
     'community/chat_lib.php',
     'members/trust_lib.php',
     'members/badges_lib.php',
+    'members/site_account_lib.php',
     'listings/size_lib.php',
     'community/scam_lib.php',
     'listings/offer_lib.php',

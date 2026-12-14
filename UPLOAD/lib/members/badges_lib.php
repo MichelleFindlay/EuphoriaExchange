@@ -43,6 +43,40 @@ const MANUAL_BADGES = [
     'welcomer' => ['Welcomer', 'Helps new members find their feet.'],
 ];
 
+/**
+ * Any other badge can be given by hand too (Members → Give badge), say to a long-standing member
+ * from before the site counted swaps. Given, it reads like this unless they've earned it anyway.
+ * Site team and Years as a member aren't given: they come from the member's role and join date.
+ */
+const GIVEN_BADGE_TEXT = [
+    'verified'  => 'Confirmed as a member of the community by the site team.',
+    'swaps'     => 'Recognised by the site team for their good swaps.',
+    'shows_up'  => 'Recognised by the site team for keeping their meet-ups.',
+    'quick'     => 'Recognised by the site team for replying quickly.',
+    'gifter'    => 'Recognised by the site team for giving things away for free.',
+    'skills'    => 'Recognised by the site team for sharing their time and skills.',
+    'giving'    => 'Recognised by the site team for giving back to charity.',
+    'wishes'    => 'Recognised by the site team for finding things members were looking for.',
+    'events'    => 'Recognised by the site team as a regular at swap events.',
+    'clear_out' => 'Recognised by the site team for finding new homes for lots of things.',
+    'lister'    => 'Recognised by the site team for their clear, helpful listings.',
+    'describes' => 'Recognised by the site team for describing their photos for members who use screen readers.',
+];
+
+/** Every badge an admin can give by hand: key => [name, meaning], in the badges' display order. */
+function giveable_badges(): array
+{
+    $out = [];
+    foreach (array_keys(PROFILE_BADGES) as $key) {
+        if (isset(MANUAL_BADGES[$key])) {
+            $out[$key] = MANUAL_BADGES[$key];
+        } elseif (isset(GIVEN_BADGE_TEXT[$key])) {
+            $out[$key] = [PROFILE_BADGE_NAMES[$key], GIVEN_BADGE_TEXT[$key]];
+        }
+    }
+    return $out;
+}
+
 /** Badges an admin has switched off for the whole site (Settings). */
 function site_disabled_badges(): array
 {
@@ -167,8 +201,9 @@ function badge_rules(array $f): array
         $tier = $years >= 5 ? 5 : ($years >= 2 ? 2 : 1);
         $out['years'] = [$plural($tier, 'year') . ($tier > 1 ? '+' : ''), 'A member for ' . ($years >= 2 ? 'over ' : '') . $plural($years >= 2 ? $years : 1, 'year') . '.'];
     }
-    foreach (MANUAL_BADGES as $key => $badge) {
-        if (in_array($key, $f['manual'] ?? [], true)) {
+    // Given by an admin: kept as earned if they've earned it anyway (with its own wording and tier).
+    foreach (giveable_badges() as $key => $badge) {
+        if (in_array($key, $f['manual'] ?? [], true) && !isset($out[$key])) {
             $out[$key] = $badge;
         }
     }

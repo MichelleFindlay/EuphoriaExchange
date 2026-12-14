@@ -169,7 +169,7 @@ if (is_post()) {
     verify_csrf();
     $action = input($_POST, 'action', 30);
     $moderatorActions = array_merge(
-        $can('review') ? ['approve', 'reject', 'approve_bundle', 'reject_bundle'] : [],
+        $can('review') ? ['approve', 'reject', 'approve_bundle', 'reject_bundle', 'site_reply', 'site_reply_done'] : [],
         $can('approve_members') ? ['approve_member', 'reject_member'] : [],
         $can('reports') ? ['resolve_report', 'dismiss_report', 'claim_report', 'unclaim_report', 'report_team_note',
             'hide_message', 'unhide_message', 'hide_photo', 'unhide_photo'] : [],
@@ -757,19 +757,40 @@ if (is_post()) {
             flash('success', 'Note added to their team history.');
             redirect($back);
 
+        case 'give_badge':
+        case 'take_badge':
         case 'toggle_badge':
-            // Badges that can't be worked out (Event host, Welcomer) are given by admins.
+            // Members → Give badge: any badge but Site team and Years as a member (those come from
+            // their role and join date). Event host and Welcomer can only be given this way.
             $badgeWho = (int) ($_POST['user_id'] ?? 0);
             $badgeKey = input($_POST, 'badge', 20);
-            if (isset(MANUAL_BADGES[$badgeKey])) {
-                $badgeStmt = db()->prepare('SELECT manual_badges FROM users WHERE id = ?');
-                $badgeStmt->execute([$badgeWho]);
-                $given = array_values(array_filter(explode(',', (string) $badgeStmt->fetchColumn())));
-                $given = in_array($badgeKey, $given, true) ? array_values(array_diff($given, [$badgeKey])) : [...$given, $badgeKey];
-                db()->prepare('UPDATE users SET manual_badges = ? WHERE id = ?')->execute([implode(',', $given), $badgeWho]);
-                flash('success', 'Badge updated.');
+            $badgeStmt = db()->prepare('SELECT username, manual_badges FROM users WHERE id = ?');
+            $badgeStmt->execute([$badgeWho]);
+            $badgeMember = $badgeStmt->fetch();
+            $giveable = giveable_badges();
+            if (!$badgeMember || !isset($giveable[$badgeKey])) {
+                flash('error', 'Choose a badge to give.');
+                redirect($back);
             }
-            redirect($back);
+            $given = array_values(array_intersect(array_filter(explode(',', (string) $badgeMember['manual_badges'])), array_keys($giveable)));
+            $had = in_array($badgeKey, $given, true);
+            $giving = $action === 'give_badge' || ($action === 'toggle_badge' && !$had);
+            if ($giving !== $had) {
+                $given = $giving ? [...$given, $badgeKey] : array_values(array_diff($given, [$badgeKey]));
+                db()->prepare('UPDATE users SET manual_badges = ? WHERE id = ?')->execute([implode(',', $given), $badgeWho]);
+                record_admin_action($adminId, $giving ? 'give_badge' : 'take_badge', 'user', $badgeWho, $badgeMember['username'], $giveable[$badgeKey][0]);
+                if ($giving) {
+                    try {
+                        create_notification($badgeWho, 'badge_given', 'You\'ve been given a badge: ' . $giveable[$badgeKey][0],
+                            $giveable[$badgeKey][1] . ' It shows on your profile; you can hide it in Account → What other members see.', 'member?id=' . $badgeWho);
+                    } catch (Throwable) {
+                        // the badge still stands
+                    }
+                }
+            }
+            flash('success', ($giving ? 'Gave ' : 'Took away ') . $badgeMember['username'] . '\'s ' . $giveable[$badgeKey][0] . ' badge.'
+                . ($giving && in_array($badgeKey, site_disabled_badges(), true) ? ' That badge is switched off for the site (Settings → Joining & privacy → Badges), so it won\'t show until it\'s switched back on.' : ''));
+            redirect($back . '#member-' . $badgeWho);
 
         case 'create_invite':
             $inviteCode = create_invite_code($adminId, (int) ($_POST['uses'] ?? 1), (int) ($_POST['days'] ?? 14), input($_POST, 'note', 100));
@@ -855,7 +876,8 @@ if (is_post()) {
                 record_admin_action($adminId, 'approve_listing', 'listing', $postId, $listing['title']);
                 chat_announce_listing($postId); // to the community chat, if set up
                 if ($ownerId !== $adminId) {
-                    send_message($postId, $adminId, $ownerId,
+                    // From the site's own account, not whoever reviewed it (replies reach the whole team).
+                    send_message($postId, site_account_id(), $ownerId,
                         "Good news: your listing \"{$listing['title']}\" has been approved and is now live.");
                     $stmt = db()->prepare('SELECT * FROM users WHERE id = ?');
                     $stmt->execute([$ownerId]);
@@ -870,7 +892,7 @@ if (is_post()) {
                     ->execute([$reason, $postId]);
                 record_admin_action($adminId, 'reject_listing', 'listing', $postId, $listing['title'], $reason);
                 if ($ownerId !== $adminId) {
-                    send_message($postId, $adminId, $ownerId,
+                    send_message($postId, site_account_id(), $ownerId,
                         "Your listing \"{$listing['title']}\" wasn't approved."
                         . ($reason !== '' ? "\n\nReason: {$reason}" : '')
                         . "\n\nYou can edit it and send it for review again, or reply here if you have a question.");
@@ -878,6 +900,35 @@ if (is_post()) {
                 flash('success', 'Not approved. The lister has been sent a message.');
             }
             redirect('admin?tab=review');
+
+        case 'site_reply':
+        case 'site_reply_done':
+            // Replies to the site's own account (Review tab): answer as the site, or mark handled.
+            $replyMember = (int) ($_POST['member_id'] ?? 0);
+            $replyListing = (int) ($_POST['listing_id'] ?? 0);
+            if ($action === 'site_reply') {
+                $replyBody = input($_POST, 'body', 2000);
+                $listingStmt = db()->prepare('SELECT * FROM listings WHERE id = ?');
+                $listingStmt->execute([$replyListing]);
+                $replyListingRow = $listingStmt->fetch();
+                $memberStmt = db()->prepare('SELECT * FROM users WHERE id = ? AND is_system = 0');
+                $memberStmt->execute([$replyMember]);
+                $replyTo = $memberStmt->fetch();
+                if ($replyBody === '' || !$replyListingRow || !$replyTo) {
+                    flash('error', 'Write a reply first.');
+                    redirect('admin?tab=review#site-replies');
+                }
+                send_message($replyListing, site_account_id(), $replyMember, $replyBody);
+                record_admin_action($adminId, 'site_reply', 'user', $replyMember, $replyTo['username'], mb_strimwidth($replyBody, 0, 200, '…'));
+                try {
+                    send_message_notification($replyTo, ['id' => site_account_id(), 'display_name' => site_name()], $replyListingRow);
+                } catch (Throwable) {
+                    // the reply is still there for them to read
+                }
+            }
+            site_account_mark_handled($replyListing, $replyMember);
+            flash('success', $action === 'site_reply' ? 'Reply sent from ' . site_name() . '.' : 'Marked as handled.');
+            redirect('admin?tab=review#site-replies');
 
         case 'approve_bundle':
         case 'reject_bundle':
@@ -1259,7 +1310,7 @@ if (is_post()) {
 /* ---------- Data for the page ---------- */
 $stats = db()->query(
     "SELECT
-        (SELECT COUNT(*) FROM users) AS members,
+        (SELECT COUNT(*) FROM users WHERE is_system = 0) AS members,
         (SELECT COUNT(*) FROM users WHERE is_banned = 1) AS suspended,
         (SELECT COUNT(*) FROM listings WHERE status = 'active') AS live,
         (SELECT COUNT(*) FROM messages) AS message_count"
@@ -1288,6 +1339,9 @@ if ($tab === 'overview') {
     }
     if ($can('review') && ($n = pending_count())) {
         $overviewTodo[] = [$plural($n, 'listing to review', 'listings to review'), 'admin?tab=review'];
+    }
+    if ($can('review') && ($n = site_account_reply_count())) {
+        $overviewTodo[] = [$plural($n, 'reply to ' . site_name(), 'replies to ' . site_name()), 'admin?tab=review#site-replies'];
     }
     if ($can('reports') && ($n = (int) db()->query("SELECT COUNT(*) FROM member_reports WHERE status = 'open'")->fetchColumn())) {
         $overviewTodo[] = [$plural($n, 'open report', 'open reports'), 'admin?tab=reports'];
@@ -1360,11 +1414,11 @@ if ($tab === 'overview') {
     $formValues ??= ['body' => '', 'link_url' => '', 'audience' => 'everyone', 'ends_on' => '', 'push' => false];
 } elseif ($tab === 'users') {
     $sql = "SELECT u.*, (SELECT COUNT(*) FROM listings l WHERE l.user_id = u.id AND l.status <> 'removed') AS listing_count,
-                (SELECT COUNT(*) FROM member_warnings w WHERE w.user_id = u.id) AS warning_count FROM users u";
+                (SELECT COUNT(*) FROM member_warnings w WHERE w.user_id = u.id) AS warning_count FROM users u WHERE u.is_system = 0"; // not the site's own account
     $params = [];
     if ($q !== '') {
         // Searching by email would show whose address it is, so only for those allowed to see emails.
-        $sql .= $can('see_emails') ? ' WHERE u.username LIKE ? OR u.display_name LIKE ? OR u.email LIKE ?' : ' WHERE u.username LIKE ? OR u.display_name LIKE ?';
+        $sql .= $can('see_emails') ? ' AND (u.username LIKE ? OR u.display_name LIKE ? OR u.email LIKE ?)' : ' AND (u.username LIKE ? OR u.display_name LIKE ?)';
         $params = $can('see_emails') ? [$like, $like, $like] : [$like, $like];
     }
     $stmt = db()->prepare($sql . ' ORDER BY u.created_at DESC LIMIT 100');
@@ -1502,6 +1556,39 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
 <?php elseif ($tab === 'review'): ?>
     <?= render_reason_list('listing-reasons', REVIEW_REASONS_LISTING) ?>
     <?= render_reason_list('member-reasons', REVIEW_REASONS_MEMBER) ?>
+    <?php // Members' replies to messages from the site (approved, not approved): answered as the site. ?>
+    <?php if ($can('review') && ($siteReplies = site_account_replies())): $siteId = site_account_id(); ?>
+        <section class="admin-panel wide-panel" id="site-replies">
+            <h2>Replies to <?= e(site_name()) ?> <span class="badge"><?= count($siteReplies) ?></span></h2>
+            <p class="hint">Members who replied to a message from the site, such as a listing that wasn't approved. Your reply comes from <?= e(site_name()) ?>, not from you.</p>
+            <?php foreach ($siteReplies as $sr): ?>
+                <article class="review-card site-reply">
+                    <h3><?= e($sr['display_name']) ?> <span class="meta">@<?= e($sr['username']) ?> about <a href="listing?id=<?= (int) $sr['listing_id'] ?>"><?= e($sr['title']) ?></a></span></h3>
+                    <ol class="site-reply-thread">
+                        <?php foreach (site_account_thread((int) $sr['listing_id'], (int) $sr['member_id']) as $tm): ?>
+                            <li class="<?= (int) $tm['sender_id'] === $siteId ? 'from-site' : 'from-member' ?>">
+                                <strong><?= (int) $tm['sender_id'] === $siteId ? e(site_name()) : e($sr['display_name']) ?></strong>
+                                <span class="meta"><?= e(nice_date($tm['created_at'])) ?></span><br>
+                                <?= nl2br(e((string) $tm['body'])) ?>
+                            </li>
+                        <?php endforeach; ?>
+                    </ol>
+                    <form method="post" class="site-reply-form">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="site_reply">
+                        <input type="hidden" name="listing_id" value="<?= (int) $sr['listing_id'] ?>">
+                        <input type="hidden" name="member_id" value="<?= (int) $sr['member_id'] ?>">
+                        <label for="site-reply-<?= (int) $sr['listing_id'] ?>-<?= (int) $sr['member_id'] ?>">Reply as <?= e(site_name()) ?></label>
+                        <textarea id="site-reply-<?= (int) $sr['listing_id'] ?>-<?= (int) $sr['member_id'] ?>" name="body" rows="3" maxlength="2000" required></textarea>
+                        <div class="review-actions">
+                            <button type="submit" class="button small">Send reply</button>
+                        </div>
+                    </form>
+                    <?= $button('site_reply_done', ['listing_id' => $sr['listing_id'], 'member_id' => $sr['member_id']], 'Mark handled without replying') ?>
+                </article>
+            <?php endforeach; ?>
+        </section>
+    <?php endif; ?>
     <?php if ($can('approve_members') && ($pendingMembers || member_approval_on())): ?>
         <h2>New members</h2>
         <?php if (!member_approval_on()): ?>
@@ -1896,6 +1983,9 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                         'reject_member' => 'Rejected member',
                         'approve_listing' => 'Approved listing',
                         'reject_listing' => 'Rejected listing',
+                        'site_reply' => 'Replied as the site',
+                        'give_badge' => 'Gave a badge',
+                        'take_badge' => 'Took away a badge',
                         'remove_listing' => 'Removed listing',
                         'approve_bundle' => 'Approved bundle',
                         'reject_bundle' => 'Rejected bundle',
@@ -2719,8 +2809,9 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
         <table class="list-table">
             <thead><tr><th>Member</th><th>Email</th><th>Joined</th><th>Listings</th><th>Status</th><th>Actions</th></tr></thead>
             <tbody>
-            <?php foreach ($users as $u): $self = (int) $u['id'] === $adminId; ?>
-                <tr class="<?= $u['is_banned'] ? 'is-done' : '' ?>">
+            <?php foreach ($users as $u): $self = (int) $u['id'] === $adminId;
+                $givenBadges = array_values(array_intersect(array_keys(giveable_badges()), array_filter(explode(',', (string) ($u['manual_badges'] ?? ''))))); ?>
+                <tr class="<?= $u['is_banned'] ? 'is-done' : '' ?>" id="member-<?= (int) $u['id'] ?>">
                     <td><strong><?= e($u['display_name']) ?></strong><br><span class="meta">@<?= e($u['username']) ?></span></td>
                     <td><?= $can('see_emails') ? e($u['email']) : '<span class="meta">hidden</span>' ?></td>
                     <td><?= e(nice_date($u['created_at'])) ?></td>
@@ -2747,7 +2838,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                         <?php endif; ?>
                         <?php if (messaging_paused($u)): ?><span class="tag tag-warning">messages paused until <?= e(date('j M', strtotime($u['messages_paused_until'] . ' UTC'))) ?></span><?php endif; ?>
                         <?php if (listings_under_review($u)): ?><span class="tag tag-warning">listings reviewed until <?= e(date('j M', strtotime($u['review_until'] . ' UTC'))) ?></span><?php endif; ?>
-                        <?php foreach (array_filter(explode(',', (string) ($u['manual_badges'] ?? ''))) as $given): ?><?php if (isset(MANUAL_BADGES[$given])): ?><span class="tag"><?= PROFILE_BADGES[$given][0] ?> <?= e(MANUAL_BADGES[$given][0]) ?></span><?php endif; ?><?php endforeach; ?>
+                        <?php foreach ($givenBadges as $given): ?><span class="tag" title="Badge given by the team"><?= PROFILE_BADGES[$given][0] ?> <?= e(giveable_badges()[$given][0]) ?></span><?php endforeach; ?>
                         <?php if ($dupes = returning_member_hints($u)): ?>
                             <?php foreach ($dupes as $hint): ?><span class="tag tag-warning" title="A hint to look into, not proof"><?= e($hint) ?></span><?php endforeach; ?>
                         <?php endif; ?>
@@ -2806,8 +2897,25 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                                     <button class="button small ghost">Apply</button>
                                 </form>
                                 <?php if ($isSiteAdmin): ?>
-                                    <?php foreach (MANUAL_BADGES as $badgeKey => [$badgeName]): $hasBadge = in_array($badgeKey, explode(',', (string) ($u['manual_badges'] ?? '')), true); ?>
-                                        <?= $button('toggle_badge', ['user_id' => $u['id'], 'badge' => $badgeKey], ($hasBadge ? 'Take away ' : 'Give ') . PROFILE_BADGES[$badgeKey][0] . ' ' . $badgeName) ?>
+                                    <?php // Give badge: any badge but Site team and Years as a member; the member is told. ?>
+                                    <?php $toGive = array_diff_key(giveable_badges(), array_flip($givenBadges)); $offSite = site_disabled_badges(); ?>
+                                    <?php if ($toGive): ?>
+                                        <form method="post" class="badge-form">
+                                            <?= csrf_field() ?>
+                                            <input type="hidden" name="action" value="give_badge">
+                                            <input type="hidden" name="user_id" value="<?= (int) $u['id'] ?>">
+                                            <label class="sr-only" for="give-badge-<?= (int) $u['id'] ?>">Badge to give <?= e($u['username']) ?></label>
+                                            <select id="give-badge-<?= (int) $u['id'] ?>" name="badge" required>
+                                                <option value="">Choose a badge…</option>
+                                                <?php foreach ($toGive as $badgeKey => [$badgeName]): ?>
+                                                    <option value="<?= e($badgeKey) ?>"><?= PROFILE_BADGES[$badgeKey][0] ?> <?= e($badgeName) ?><?= in_array($badgeKey, $offSite, true) ? ' (switched off for the site)' : '' ?></option>
+                                                <?php endforeach; ?>
+                                            </select>
+                                            <button class="button small ghost">Give badge</button>
+                                        </form>
+                                    <?php endif; ?>
+                                    <?php foreach ($givenBadges as $badgeKey): ?>
+                                        <?= $button('take_badge', ['user_id' => $u['id'], 'badge' => $badgeKey], 'Take away ' . PROFILE_BADGES[$badgeKey][0] . ' ' . giveable_badges()[$badgeKey][0], 'ghost', 'Take away ' . $u['username'] . '\'s ' . giveable_badges()[$badgeKey][0] . ' badge? They aren\'t told.') ?>
                                     <?php endforeach; ?>
                                     <?= $button('ban', ['user_id' => $u['id']], 'Suspend', 'ghost', 'Suspend ' . $u['username'] . '? They won\'t be able to log in and their listings will be hidden.') ?>
                                 <?php endif; ?>

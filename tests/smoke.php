@@ -1141,6 +1141,47 @@ try {
         || !str_contains($findPage, 'section=connections#discord-verification') || !str_contains($findPage, 'data-unsaved-warn')) {
         $problems[] = '[admin] searching Settings should go straight to a single match and list several, on pages that warn about unsaved changes';
     }
+    // Review messages come from the site's own account (named after the site), not the reviewer; a
+    // reply to it reaches the team in Review, and the team answers as the site.
+    $reviewId = $newListing($sellerId, ['status' => 'pending', 'title' => 'Smoke site message']);
+    http('POST', $base . 'admin?tab=review', $adminCookies, ['csrf' => $adminCsrf, 'action' => 'reject', 'id' => $reviewId, 'reason' => 'Needs a photo']);
+    $siteSender = $db->query("SELECT u.id, u.username, u.display_name, u.is_system FROM messages m JOIN users u ON u.id = m.sender_id
+        WHERE m.listing_id = {$reviewId} AND m.recipient_id = {$sellerId} ORDER BY m.id LIMIT 1")->fetch();
+    $siteName = (string) ($db->query("SELECT value FROM settings WHERE name = 'site_name'")->fetchColumn() ?: '');
+    $siteAccountId = (int) ($siteSender['id'] ?? 0);
+    $replyCookies = login($base, 'seller', $password);
+    [, $threadPage, $replyCookies] = http('GET', $base . "messages?listing={$reviewId}&with={$siteAccountId}", $replyCookies);
+    preg_match('/name="csrf" value="([^"]+)"/', $threadPage, $rm);
+    http('POST', $base . "messages?listing={$reviewId}&with={$siteAccountId}", $replyCookies, ['csrf' => $rm[1] ?? '', 'body' => 'What sort of photo?']);
+    [, $reviewPage] = http('GET', $base . 'admin?tab=review', $adminCookies);
+    [, $membersList] = http('GET', $base . 'admin?tab=users', $adminCookies);
+    [, $siteProfile] = http('GET', $base . "member?id={$siteAccountId}", $replyCookies);
+    http('POST', $base . 'admin?tab=review', $adminCookies, ['csrf' => $adminCsrf, 'action' => 'site_reply', 'listing_id' => $reviewId, 'member_id' => $sellerId, 'body' => 'One of the label, please.']);
+    $teamReply = $db->query("SELECT sender_id FROM messages WHERE listing_id = {$reviewId} AND recipient_id = {$sellerId} AND body = 'One of the label, please.'")->fetchColumn();
+    $stillWaiting = (int) $db->query("SELECT COUNT(*) FROM messages WHERE listing_id = {$reviewId} AND recipient_id = {$siteAccountId} AND read_at IS NULL")->fetchColumn();
+    if (!$siteSender || (int) $siteSender['id'] === $adminId || !(int) $siteSender['is_system'] || ($siteName !== '' && $siteSender['display_name'] !== mb_substr($siteName, 0, 50))
+        || !str_contains($threadPage, 'Replies here go to the site team') || !str_contains($reviewPage, 'id="site-replies"') || !str_contains($reviewPage, 'What sort of photo?')
+        || str_contains($membersList, '@' . $siteSender['username']) || !str_contains($siteProfile, 'Member not found')
+        || (int) $teamReply !== $siteAccountId || $stillWaiting !== 0) {
+        $problems[] = '[admin] review messages should come from the site\'s own account (named after the site), with replies answered by the team from Review';
+    }
+    $db->exec("DELETE FROM listings WHERE id = {$reviewId}");
+    // Members → Give badge: any badge (not Site team), the member is told, and it can be taken away again.
+    $badgesBefore = (string) $db->query("SELECT manual_badges FROM users WHERE id = {$memberId}")->fetchColumn();
+    [$giveStatus, , , $giveHeaders] = http('POST', $base . 'admin?tab=users', $adminCookies, ['csrf' => $adminCsrf, 'action' => 'give_badge', 'user_id' => $memberId, 'badge' => 'lister']);
+    http('POST', $base . 'admin?tab=users', $adminCookies, ['csrf' => $adminCsrf, 'action' => 'give_badge', 'user_id' => $memberId, 'badge' => 'team']);
+    $badgesGiven = (string) $db->query("SELECT manual_badges FROM users WHERE id = {$memberId}")->fetchColumn();
+    $toldBadge = (int) $db->query("SELECT COUNT(*) FROM notifications WHERE user_id = {$memberId} AND type = 'badge_given'")->fetchColumn();
+    [, $membersPage] = http('GET', $base . 'admin?tab=users&q=member', $adminCookies);
+    http('POST', $base . 'admin?tab=users', $adminCookies, ['csrf' => $adminCsrf, 'action' => 'take_badge', 'user_id' => $memberId, 'badge' => 'lister']);
+    $badgesTaken = (string) $db->query("SELECT manual_badges FROM users WHERE id = {$memberId}")->fetchColumn();
+    $db->prepare('UPDATE users SET manual_badges = ? WHERE id = ?')->execute([$badgesBefore, $memberId]);
+    if ($giveStatus !== 302 || !preg_grep('/^Location:\s*admin\?tab=users#member-' . $memberId . '$/i', $giveHeaders)
+        || !in_array('lister', explode(',', $badgesGiven), true) || in_array('team', explode(',', $badgesGiven), true) || $toldBadge < 1
+        || !str_contains($membersPage, 'Take away 📸 Great lister') || !str_contains($membersPage, 'name="badge" required')
+        || in_array('lister', explode(',', $badgesTaken), true)) {
+        $problems[] = '[admin] Give badge should give any badge but Site team, tell the member, show "Take away", and take it away again';
+    }
     // The Overview is the admin home: what's waiting, as links, and what needs an admin.
     $db->exec("UPDATE users SET approval = 'pending' WHERE id = {$memberId}");
     [, $overviewPage] = http('GET', $base . 'admin', $adminCookies);

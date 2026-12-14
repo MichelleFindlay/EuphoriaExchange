@@ -671,6 +671,12 @@ $assert(messaging_paused(['messages_paused_until' => gmdate('Y-m-d H:i:s', time(
     'temporary restrictions last until their date, then end by themselves');
 $assert(array_keys(badge_rules(['manual' => ['welcomer', 'host', 'nonsense']])) === ['host', 'welcomer'],
     'badges given by admins show (in the fixed order); unknown ones are ignored');
+$givenBadges = badge_rules(['manual' => ['lister', 'team', 'years'], 'good_swaps' => 30]);
+$earnedAndGiven = badge_rules(['manual' => ['swaps'], 'good_swaps' => 30]);
+$assert(array_keys($givenBadges) === ['swaps', 'lister'] && str_contains($givenBadges['lister'][1], 'site team')
+    && $earnedAndGiven['swaps'][0] === 'Super swapper' && !isset(giveable_badges()['team']) && !isset(giveable_badges()['years'])
+    && isset(giveable_badges()['host'], giveable_badges()['verified']) && strlen(implode(',', array_keys(giveable_badges()))) <= 255,
+    'admins can give any badge but Site team and Years; one they\'ve earned anyway keeps its earned wording, and all of them fit');
 $noBadges = badge_rules([]);
 $someBadges = badge_rules(['good_swaps' => 30, 'meetups_kept' => 4, 'meetups_missed' => 0, 'free_given' => 5, 'years' => 3,
     'listings_total' => 10, 'listings_complete' => 7, 'photos_total' => 10, 'photos_described' => 9, 'team' => true]);

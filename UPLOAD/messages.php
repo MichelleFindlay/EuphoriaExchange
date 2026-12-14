@@ -18,7 +18,7 @@ if ($listingId && $withId) {
     $stmt->execute([$listingId]);
     $listing = $stmt->fetch();
 
-    $stmt = db()->prepare('SELECT id, email, display_name, pronouns, email_notify_new_message, is_banned, approval, email_verified_at, listings_paused_at, away_message, away_until, away_autoreply, read_receipts FROM users WHERE id = ?');
+    $stmt = db()->prepare('SELECT id, email, display_name, pronouns, email_notify_new_message, is_banned, approval, email_verified_at, listings_paused_at, away_message, away_until, away_autoreply, read_receipts, is_system FROM users WHERE id = ?');
     $stmt->execute([$withId]);
     $other = $stmt->fetch();
 
@@ -251,7 +251,12 @@ if ($listingId && $withId) {
         <section class="message-conversation" aria-label="Conversation">
     <a class="message-mobile-back" href="messages<?= e(preg_replace('/^&/', '?', message_list_keep($sideFolder, $sideFilter))) ?>">&larr; <?= match ($sideFolder) { 'archived' => 'Archived conversations', 'snoozed' => 'Snoozed conversations', default => 'All messages' } ?></a>
     <div class="thread-head">
+        <?php if (!empty($other['is_system'])): // the site's own account: messages from the team ?>
+            <h1><?= e($other['display_name']) ?> <span class="tag">Site team</span></h1>
+            <p class="hint">Messages from the site, such as whether your listing was approved. Replies here go to the site team.</p>
+        <?php else: ?>
         <h1><a href="member?id=<?= (int) $other['id'] ?>"><?= e($other['display_name']) ?></a> <?php if ($other['pronouns'] !== ''): ?><span class="pronouns">(<?= e($other['pronouns']) ?>)</span><?php endif; ?></h1>
+        <?php endif; ?>
         <p>About:
             <?php if ($listing['status'] === 'removed' || ($listing['status'] !== 'active' && $ownerId !== $me)): ?>
                 <?= e($listing['title']) ?>
