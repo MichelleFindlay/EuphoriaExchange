@@ -6,13 +6,21 @@
   // so pressing Back doesn't come back here. Esc twice in a row does the same.
   var exitLink = document.getElementById('quick-exit');
   if (exitLink) {
+    var exiting = false;
     var quickExit = function () {
+      if (exiting) return;
+      exiting = true;
+      window.eeExiting = true; // so nothing (like an unsaved-changes question) can hold the exit up
       var url = exitLink.href;
+      // Hide the page at once. The tidying up can't stop the exit, even where the browser refuses
+      // it (Firefox throws on service workers in private windows or with cookies blocked).
+      try { document.title = 'Weather'; document.body.style.display = 'none'; } catch (e) { /* carry on */ }
       try { window.localStorage.removeItem('ee-recently-viewed'); } catch (e) { /* storage unavailable */ }
-      if (window.eeClearSavedPages) window.eeClearSavedPages(); // conversations kept for offline reading
-      document.title = 'Weather';
-      document.body.style.display = 'none';
-      window.location.replace(url);
+      try { if (window.eeClearSavedPages) window.eeClearSavedPages(); } catch (e) { /* conversations kept for offline reading */ }
+      // In Firefox, Esc is also the browser's Stop key: going straight from the key press gets the
+      // new page cancelled by that same press. So go just after it, and again if it was stopped anyway.
+      setTimeout(function () { window.location.replace(url); }, 0);
+      setTimeout(function () { window.location.replace(url); }, 1200);
     };
     exitLink.addEventListener('click', function (ev) {
       ev.preventDefault();
@@ -20,7 +28,8 @@
     });
     var lastEsc = 0;
     document.addEventListener('keydown', function (ev) {
-      if (ev.key !== 'Escape') return;
+      if (ev.key !== 'Escape' && ev.key !== 'Esc' && ev.keyCode !== 27) return;
+      if (ev.repeat || ev.isComposing) return; // a held key, or closing a typing (IME) box
       var panel = document.getElementById('a11y-panel');
       if (panel && !panel.hidden) return; // Esc closes the accessibility panel first
       var notifications = document.getElementById('notify-panel');
@@ -31,11 +40,12 @@
       if (accountMenu && !accountMenu.hidden) return; // ...and the account menu
       var openTip = document.querySelector('.help-tip.is-open, .help-tip:focus-within');
       if (openTip && !openTip.classList.contains('is-dismissed')) return; // ...and an open help note
-      if (document.querySelector('dialog.lightbox[open]')) return; // ...and the photo viewer
+      if (document.querySelector('dialog[open]')) return; // ...and the photo viewer and other pop-ups
       if (document.querySelector('.tb-menu[open]')) return; // ...and a conversation toolbar menu
       if (document.querySelector('.emoji-popover, .composer-panel:not([hidden])')) return; // ...and the emoji, GIF and photo panels
       var now = Date.now();
       if (now - lastEsc < 1000) {
+        ev.preventDefault(); // not the browser's own Esc (Stop, in Firefox) as well
         quickExit();
       }
       lastEsc = now;
@@ -121,6 +131,39 @@
       if (!a11yPanel.hidden && !a11yPanel.contains(ev.target) && !a11yToggle.contains(ev.target)) closePanel();
     });
     a11yToggle.hidden = false;
+  }
+
+  // Phones: if the site name doesn't fit between the logo and the icons, show just the logo
+  // (the name stays for screen readers). Without JavaScript the name is cut short with "…" instead.
+  var brand = document.querySelector('.site-header .brand');
+  var brandName = brand && brand.querySelector('.brand-name');
+  if (brandName && !brandName.classList.contains('sr-only')) {
+    var phone = window.matchMedia ? window.matchMedia('(max-width: 600px)') : null;
+    var fitBrand = function () {
+      brand.classList.remove('brand-name-clipped');
+      if (!phone || !phone.matches) return;
+      // Measured with the name showing: wider than its room means it's been cut short.
+      if (brandName.scrollWidth > brandName.clientWidth + 1) brand.classList.add('brand-name-clipped');
+    };
+    var fitQueued = false;
+    var queueFit = function () {
+      if (fitQueued) return;
+      fitQueued = true;
+      window.requestAnimationFrame(function () { fitQueued = false; fitBrand(); });
+    };
+    fitBrand();
+    window.addEventListener('resize', queueFit);
+    window.addEventListener('load', queueFit); // the logo and fonts can change the room left
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(queueFit);
+    // The header's icons can change after load (a badge appearing, the theme button showing).
+    var headerInner = brand.parentElement;
+    if (window.ResizeObserver && headerInner) {
+      var lastHeaderWidth = -1;
+      new window.ResizeObserver(function () {
+        var w = headerInner.clientWidth;
+        if (w !== lastHeaderWidth) { lastHeaderWidth = w; queueFit(); }
+      }).observe(headerInner);
+    }
   }
 
   // Appearance toggle cycles through light, dark, and high-contrast modes.
@@ -230,7 +273,7 @@
       if (!panel || !list) return;
       var snapshot = proposals.map(function (item) {
         return [item.id, item.status, item.proposer_completed ? 1 : 0, item.recipient_completed ? 1 : 0,
-          item.feedback_given ? 1 : 0, item.can_give_feedback ? 1 : 0].join(':');
+          item.feedback_given ? 1 : 0, item.can_give_feedback ? 1 : 0, item.has_card ? 1 : 0].join(':');
       }).join('|');
       if (panel.dataset.proposalSnapshot === snapshot) return;
       while (list.firstChild) list.removeChild(list.firstChild);
@@ -275,7 +318,15 @@
           calendarLink.textContent = 'Add to calendar';
           card.appendChild(calendarLink);
         }
-        if (item.status === 'pending' || item.status === 'accepted') {
+        if (item.status === 'pending' && item.has_card) { // answered on its card in the chat, as messages.php
+          var inChat = document.createElement('p');
+          inChat.className = 'meta';
+          var inChatLink = document.createElement('a');
+          inChatLink.href = '#proposal-' + item.id;
+          inChatLink.textContent = item.recipient_id === Number(panel.dataset.userId) ? 'Accept or decline it in the conversation' : 'See it in the conversation';
+          inChat.appendChild(inChatLink);
+          card.appendChild(inChat);
+        } else if (item.status === 'pending' || item.status === 'accepted') {
           var userId = Number(panel.dataset.userId);
           var ownCompletion = item.proposer_id === userId ? item.proposer_completed : item.recipient_completed;
           var actions = [];
@@ -897,6 +948,16 @@
         }
       });
     };
+    /* Meet-up suggestion cards (render_proposal_card() in meetup_lib.php), the same way: one that's
+       been accepted, declined or cancelled is swapped for its new state. */
+    var updateProposalCards = function (cards) {
+      document.querySelectorAll('.proposal-card[data-proposal-id]').forEach(function (card) {
+        var fresh = cards[card.getAttribute('data-proposal-id')];
+        if (fresh && fresh.status !== card.getAttribute('data-proposal-status')) {
+          card.replaceWith(offerCardFrom(fresh.html));
+        }
+      });
+    };
     // An event or place shared as a card (as render_meetup_card() in meetup_lib.php draws it).
     var renderMeetupCard = function (c) {
       var card = document.createElement('div');
@@ -1001,7 +1062,7 @@
           quote.appendChild(document.createTextNode(' ' + message.reply.text));
           row.appendChild(quote);
         }
-        if (message.body !== '' && !message.card_only && !message.offer_html) {
+        if (message.body !== '' && !message.card_only && !message.offer_html && !message.proposal_html) {
           var body = document.createElement('div');
           body.className = 'bubble-body';
           // Web addresses become links, as message_text_html() in PHP (other websites then go via the warning page).
@@ -1019,6 +1080,7 @@
           row.appendChild(body);
         }
         if (message.offer_html) row.appendChild(offerCardFrom(message.offer_html));
+        if (message.proposal_html) row.appendChild(offerCardFrom(message.proposal_html)); // a meet-up suggestion, answered here
         if (message.link_cards_html) row.appendChild(offerCardFrom(message.link_cards_html)); // listings linked in it
         if (message.meetup) row.appendChild(renderMeetupCard(message.meetup));
         var photos = renderMessagePhotos(message.photos, mine ? 'you' : messageThread.dataset.otherName);
@@ -1079,6 +1141,7 @@
         // Offers changed elsewhere (e.g. the other person answered): offer a refresh rather than
         // reloading straight away, so a half-typed message isn't lost.
         if (data.offer_cards) updateOfferCards(data.offer_cards);
+        if (data.proposal_cards) updateProposalCards(data.proposal_cards);
         var offerPanel = document.getElementById('offers');
         if (offerPanel && offerPanel.querySelector('.offer-list') && typeof data.offers_snapshot === 'string'
             && data.offers_snapshot !== offerPanel.getAttribute('data-offers-snapshot')) {
@@ -1284,6 +1347,54 @@
       });
     }
   }
+
+  // Admin: "Use a passkey" to confirm it's you before a sensitive change (instead of the password).
+  // In a form's own box, the box goes and Save is ready; in the box at the top, the page reloads.
+  document.querySelectorAll('[data-reauth-passkey]').forEach(function (btn) {
+    if (!hasPasskeys) return;
+    btn.hidden = false;
+    var errBox = btn.parentNode.querySelector('.reauth-passkey-error');
+    btn.addEventListener('click', function () {
+      var csrf = btn.getAttribute('data-csrf');
+      if (errBox) errBox.hidden = true;
+      btn.disabled = true;
+      passkeyApi('reauth-options', csrf).then(function (opts) {
+        opts.challenge = b64urlToBuf(opts.challenge);
+        credIds(opts.allowCredentials);
+        return navigator.credentials.get({ publicKey: opts });
+      }).then(function (cred) {
+        var r = cred.response;
+        return passkeyApi('reauth', csrf, {
+          credential: JSON.stringify({
+            id: cred.id,
+            clientDataJSON: bufToB64url(r.clientDataJSON),
+            authenticatorData: bufToB64url(r.authenticatorData),
+            signature: bufToB64url(r.signature),
+            userHandle: r.userHandle ? bufToB64url(r.userHandle) : ''
+          })
+        });
+      }).then(function (data) {
+        // Confirmed for a while: every form on the page can save now.
+        if (document.getElementById('admin-reauth')) document.getElementById('admin-reauth').hidden = true;
+        document.querySelectorAll('.reauth-field').forEach(function (field) {
+          var form = field.closest('form');
+          var done = document.createElement('p');
+          done.className = 'flash flash-success reauth-done';
+          done.setAttribute('role', 'status');
+          done.textContent = 'Confirmed with your passkey for ' + (data.minutes || 15) + ' minutes. You can save now.';
+          field.parentNode.replaceChild(done, field);
+          if (form) form.querySelectorAll('button[type=submit], button:not([type])').forEach(function (b) {
+            if (b.form !== form) return; // e.g. a test message button that sends another form
+            b.disabled = false;
+            b.removeAttribute('aria-describedby');
+          });
+        });
+      }).catch(function (err) {
+        btn.disabled = false;
+        if (errBox) { errBox.textContent = passkeyMessage(err); errBox.hidden = false; }
+      });
+    });
+  });
 
   // Browse category menu: click (or hover, with a mouse) a section tab to open it; one open at
   // a time; click outside or press Esc to close. Inside, pointing at (or focusing) a category
@@ -3147,6 +3258,457 @@
   window.addEventListener('hashchange', openIfLinked);
 })();
 
+/* Admin forms whose changes need the admin's password: the save button is greyed out until
+   something is typed in the form's password box. (Without JavaScript, the box is required anyway.) */
+(function () {
+  document.querySelectorAll('input[data-reauth-input]').forEach(function (box) {
+    var form = box.form;
+    if (!form) return;
+    // Only this form's own buttons (not ones inside it that send another form, like test messages).
+    var buttons = Array.prototype.filter.call(form.querySelectorAll('button[type=submit], button:not([type])'), function (b) { return b.form === form; });
+    var note = document.getElementById(box.id + '-note');
+    var update = function () {
+      var empty = box.value === '';
+      buttons.forEach(function (b) {
+        b.disabled = empty;
+        if (note) { if (empty) b.setAttribute('aria-describedby', note.id); else b.removeAttribute('aria-describedby'); }
+      });
+      if (note) note.hidden = !empty;
+    };
+    box.addEventListener('input', update);
+    update();
+  });
+})();
+
+/* Reserve: picking someone puts their default end in the "Until" box (the end of the day
+   you've agreed to meet, or a few days ahead), unless you've already changed it yourself. */
+(function () {
+  Array.prototype.forEach.call(document.querySelectorAll('[data-reserve-form]'), function (form) {
+    var until = form.querySelector('input[name="reserve_until"]');
+    var pick = form.querySelector('select[name="reserve_for"]');
+    var typed = form.querySelector('input[name="reserve_for_username"]');
+    if (!until) return;
+    var touched = false;
+    until.addEventListener('input', function () { touched = true; });
+    function follow() {
+      if (touched) return;
+      var source = typed && typed.value.trim() !== '' ? typed : (pick ? pick.options[pick.selectedIndex] : null);
+      if (source && source.getAttribute('data-until')) until.value = source.getAttribute('data-until');
+    }
+    if (pick) pick.addEventListener('change', follow);
+    if (typed) typed.addEventListener('input', follow);
+  });
+})();
+
+/* Account → Sizes: the "Chosen:" line at the top of each section, and each clothing tile's own
+   line, keep up as sizes are pressed (bras: each band chosen with each cup chosen, as they're
+   saved). One tile open at a time in each section. */
+(function () {
+  // What's chosen in a section or tile; withAuto adds the sizes set from UK ones.
+  var chosenIn = function (scope, withAuto) {
+    var values = function (selector) {
+      return Array.prototype.map.call(scope.querySelectorAll(selector), function (input) { return input.value; });
+    };
+    var chosen = values(withAuto ? 'input[type=checkbox]:checked:not([name$="_band[]"]):not([name$="_cup[]"])'
+      : 'input[type=checkbox]:checked:not([name$="_band[]"]):not([name$="_cup[]"]):not(:disabled), input[type=checkbox][data-was="1"]:disabled');
+    var cups = values('input[name$="_cup[]"]:checked');
+    values('input[name$="_band[]"]:checked').forEach(function (band) {
+      cups.forEach(function (cup) { chosen.push('UK ' + band + cup); });
+    });
+    return chosen;
+  };
+  Array.prototype.forEach.call(document.querySelectorAll('[data-size-profile]'), function (box) {
+    var line = box.querySelector('[data-size-chosen]');
+    var other = box.querySelector('input[name$="_other"]');
+    var tiles = Array.prototype.slice.call(box.querySelectorAll('[data-size-item]'));
+    var boxes = Array.prototype.slice.call(box.querySelectorAll('input[type=checkbox]'));
+    // Pressing a UK size ticks its equivalents (US, letter size, breast-form cup) and locks them,
+    // marked "auto"; taking it off frees them again, as they were.
+    var autoSet = function () {
+      var from = {};
+      var anyBand = !!box.querySelector('input[name$="_band[]"]:checked');
+      boxes.forEach(function (cb) {
+        if (!cb.checked || cb.disabled || !cb.hasAttribute('data-equiv')) return;
+        if (/_cup\[\]$/.test(cb.name) && !anyBand) return; // a cup counts once there's a band
+        cb.getAttribute('data-equiv').split('|').forEach(function (label) { if (!from[label]) from[label] = cb.value; });
+      });
+      boxes.forEach(function (cb) {
+        var chip = cb.parentNode;
+        var source = from[cb.value];
+        var kept = chip.querySelector('input[type=hidden][data-kept]');
+        if (source) {
+          if (!cb.disabled) {
+            cb.setAttribute('data-was', cb.checked ? '1' : '0');
+            if (cb.checked && !kept) {
+              kept = document.createElement('input');
+              kept.type = 'hidden';
+              kept.name = cb.name;
+              kept.value = cb.value;
+              kept.setAttribute('data-kept', '');
+              chip.appendChild(kept);
+            }
+          }
+          cb.checked = true;
+          cb.disabled = true;
+          chip.classList.add('is-auto');
+          chip.title = 'Set from ' + source;
+        } else if (cb.disabled && chip.classList.contains('is-auto')) {
+          cb.disabled = false;
+          cb.checked = cb.getAttribute('data-was') === '1';
+          cb.removeAttribute('data-was');
+          if (kept) chip.removeChild(kept);
+          chip.classList.remove('is-auto');
+          chip.removeAttribute('title');
+        }
+      });
+    };
+    var update = function () {
+      autoSet();
+      var chosen = chosenIn(box, false);
+      if (other) {
+        other.value.split(/[,;]+/).forEach(function (term) { term = term.trim(); if (term) chosen.push(term); });
+      }
+      if (line) line.textContent = chosen.length ? 'Chosen: ' + chosen.join(', ') : 'None chosen yet.';
+      if (typeof dialogChosen === 'function') dialogChosen();
+      tiles.forEach(function (tile) {
+        var inTile = chosenIn(tile === openTile && dialog ? dialog : tile, true); // its sizes are in the pop-up while it's open
+        if (other && tile.classList.contains('size-item-other')) { // "Anything else": what's typed
+          inTile = other.value.split(/[,;]+/).map(function (t) { return t.trim(); }).filter(Boolean);
+        }
+        var text = tile.querySelector('[data-size-item-chosen]');
+        if (text) text.textContent = inTile.join(', ');
+        tile.classList.toggle('has-chosen', inTile.length > 0);
+      });
+    };
+    // Tapping a tile asks for that one in a pop-up, so the tiles stay a tidy grid. (Without
+    // JavaScript, or a browser without <dialog>, the tile opens in place instead.)
+    var dialog = null;
+    if (typeof HTMLDialogElement === 'function' && tiles.length) {
+      dialog = document.createElement('dialog');
+      dialog.className = 'size-dialog';
+      dialog.innerHTML = '<div class="size-dialog-head"><span class="size-dialog-icon" aria-hidden="true"></span>'
+        + '<h3 class="size-dialog-title"></h3><button type="button" class="size-dialog-close" aria-label="Close">\u00d7</button></div>'
+        + '<p class="size-dialog-chosen" aria-live="polite"></p><div class="size-dialog-body"></div>'
+        + '<div class="size-dialog-foot"><button type="button" class="button size-dialog-done">Done</button></div>';
+      box.appendChild(dialog); // inside the form, so its tick boxes are saved with everything else
+      var openTile = null;
+      var dialogBody = dialog.querySelector('.size-dialog-body');
+      var closeDialog = function () { if (dialog.open) dialog.close(); };
+      dialog.querySelector('.size-dialog-close').addEventListener('click', closeDialog);
+      dialog.querySelector('.size-dialog-done').addEventListener('click', closeDialog);
+      dialog.addEventListener('click', function (ev) { if (ev.target === dialog) closeDialog(); }); // the backdrop
+      // Enter in the "Anything else" box is Done (not saving, or the wizard's next step).
+      dialog.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter' && ev.target.tagName === 'INPUT') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (/_other$/.test(ev.target.name || '')) closeDialog(); // in a calculator, Enter just does nothing
+        }
+      });
+      dialog.addEventListener('close', function () {
+        if (!openTile) return;
+        var content = dialogBody.firstElementChild;
+        if (content) openTile.appendChild(content); // the sizes go back into their tile
+        var summary = openTile.querySelector('summary');
+        openTile = null;
+        update();
+        if (summary) summary.focus();
+      });
+      tiles.forEach(function (tile) {
+        var summary = tile.querySelector('summary');
+        summary.addEventListener('click', function (ev) {
+          ev.preventDefault();
+          var content = tile.querySelector('.size-item-body');
+          if (!content) return;
+          openTile = tile;
+          dialog.querySelector('.size-dialog-title').textContent = tile.querySelector('.size-item-name').textContent;
+          dialog.querySelector('.size-dialog-icon').innerHTML = tile.querySelector('.size-item-icon').innerHTML;
+          dialogBody.appendChild(content);
+          update();
+          dialog.showModal();
+        });
+      });
+    }
+    var dialogChosen = function () {
+      if (!dialog || !dialog.open) return;
+      var line = dialog.querySelector('.size-dialog-chosen');
+      if (openTile && openTile.classList.contains('size-item-other')) { line.textContent = ''; return; } // a text box: nothing to list
+      var inDialog = chosenIn(dialog, true);
+      line.textContent = inDialog.length ? 'Chosen: ' + inDialog.join(', ') : 'Nothing chosen yet.';
+    };
+    box.addEventListener('change', update);
+    if (other) other.addEventListener('input', update);
+
+    // "How to measure" calculators: measurements in, a size out, and a button to choose it.
+    // (They have no names, so the measurements themselves are never sent or saved.)
+    var choose = function (selector, label, result) {
+      var target = box.querySelector(selector);
+      if (!target) { result.textContent = 'That size isn\'t in the list, so use Anything else.'; return; }
+      var use = document.createElement('button');
+      use.type = 'button';
+      use.className = 'button small';
+      use.textContent = target.checked ? label + ' is chosen' : 'Choose ' + label;
+      use.disabled = target.checked;
+      use.addEventListener('click', function () {
+        target.checked = true;
+        target.dispatchEvent(new Event('change', { bubbles: true }));
+        use.textContent = label + ' is chosen';
+        use.disabled = true;
+      });
+      result.appendChild(use);
+    };
+    var number = function (input) { var n = parseFloat(String(input.value).replace(',', '.')); return isFinite(n) && n > 0 ? n : null; };
+    var halfText = function (n) { return n % 1 === 0 ? String(n) : n.toFixed(1); };
+    Array.prototype.forEach.call(box.querySelectorAll('[data-bra-calc]'), function (calc) {
+      calc.hidden = false;
+      var under = calc.querySelector('[data-calc-under]');
+      var bust = calc.querySelector('[data-calc-bust]');
+      var unit = calc.querySelector('[data-calc-unit]');
+      var result = calc.querySelector('[data-calc-result]');
+      var cups = ['AA', 'A', 'B', 'C', 'D', 'DD', 'E', 'F', 'FF', 'G', 'GG', 'H'];
+      var work = function () {
+        result.textContent = '';
+        var u = number(under);
+        var b = number(bust);
+        if (u === null || b === null) return;
+        var scale = unit.value === 'cm' ? 1 / 2.54 : 1;
+        var band = Math.round(u * scale / 2) * 2;
+        var over = Math.max(0, Math.round(b * scale - band));
+        if (band < 24 || band > 60 || over >= cups.length) {
+          result.textContent = 'That\'s outside the sizes listed here. A fitting will help, and you can type your size under Anything else.';
+          return;
+        }
+        var cup = cups[over];
+        result.textContent = 'About UK ' + band + cup + '. ';
+        var bandBox = box.querySelector('input[name$="_band[]"][value="' + band + '"]');
+        var cupBox = box.querySelector('input[name$="_cup[]"][value="' + cup + '"]');
+        if (!bandBox || !cupBox) return;
+        var use = document.createElement('button');
+        use.type = 'button';
+        use.className = 'button small';
+        use.textContent = 'Choose ' + band + ' and ' + cup;
+        use.addEventListener('click', function () {
+          [bandBox, cupBox].forEach(function (cb) {
+            if (!cb.checked) { cb.checked = true; cb.dispatchEvent(new Event('change', { bubbles: true })); }
+          });
+          use.textContent = band + ' and ' + cup + ' are chosen';
+          use.disabled = true;
+        });
+        result.appendChild(use);
+      };
+      [under, bust, unit].forEach(function (el) { el.addEventListener('input', work); el.addEventListener('change', work); });
+    });
+    Array.prototype.forEach.call(box.querySelectorAll('[data-shoe-calc]'), function (calc) {
+      calc.hidden = false;
+      var foot = calc.querySelector('[data-calc-foot]');
+      var result = calc.querySelector('[data-calc-result]');
+      foot.addEventListener('input', function () {
+        result.textContent = '';
+        var cm = number(foot);
+        if (cm === null) return;
+        var uk = Math.round((cm - 19.75) / 0.85 * 2) / 2;
+        if (uk < 1 || uk > 15) {
+          result.textContent = 'That\'s outside the sizes listed here. Check the length is in centimetres.';
+          return;
+        }
+        var label = 'UK ' + halfText(uk);
+        result.textContent = 'About ' + label + '. ';
+        choose('input[type=checkbox][value="' + label + '"]', label, result);
+      });
+    });
+  });
+})();
+
+/* Account → Sizes: all on one page, with "Start sizing wizard" to go step by step instead:
+   clothing, footwear, gear, then "Check and save" (a summary with Change buttons, and Save).
+   Next says Skip while a step has nothing chosen; "Show all on one page" leaves the wizard.
+   ?wizard=1 starts it straight away. Without JavaScript it's all one page. */
+(function () {
+  var form = document.querySelector('form[data-size-steps]');
+  if (!form) return;
+  var sections = Array.prototype.slice.call(form.querySelectorAll('[data-size-profile]'));
+  var review = form.querySelector('[data-size-review]');
+  var list = form.querySelector('[data-size-review-list]');
+  var save = form.querySelector('[data-size-save]');
+  if (!sections.length || !review || !list || !save) return;
+  var steps = sections.concat([review]);
+  var names = sections.map(function (s) {
+    var legend = s.querySelector('legend');
+    return legend ? legend.textContent.trim() : 'Sizes';
+  }).concat(['Check and save']);
+  var chosenText = function (section) {
+    var line = section.querySelector('[data-size-chosen]');
+    return line ? line.textContent.replace(/^Chosen:\s*/, '').trim() : '';
+  };
+  var hasChoice = function (section) {
+    var other = section.querySelector('input[name$="_other"]');
+    return !!section.querySelector('input[type=checkbox]:checked') || !!(other && other.value.trim());
+  };
+  var button = function (text, className) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = className;
+    b.textContent = text;
+    return b;
+  };
+
+  // The way in: a button above the sizes.
+  var intro = document.createElement('div');
+  intro.className = 'size-wizard-start';
+  var startButton = button('Start sizing wizard', 'button');
+  var startHint = document.createElement('span');
+  startHint.className = 'hint';
+  startHint.textContent = 'One kind of size at a time, then check everything before saving.';
+  intro.appendChild(startButton);
+  intro.appendChild(startHint);
+  var tools = form.querySelector('[data-size-tools]'); // next to "How to measure", if it's there
+  if (tools) tools.insertBefore(intro, tools.firstChild); else form.insertBefore(intro, sections[0]);
+
+  var progress = document.createElement('ol');
+  progress.className = 'size-steps-progress';
+  progress.setAttribute('aria-label', 'Sizing wizard steps');
+  names.forEach(function (name, n) {
+    var li = document.createElement('li');
+    li.textContent = name;
+    progress.appendChild(li);
+  });
+  form.insertBefore(progress, sections[0]);
+
+  var nav = document.createElement('div');
+  nav.className = 'size-step-nav';
+  var back = button('Back', 'button ghost');
+  var next = button('Next', 'button');
+  var leave = button('Show all on one page', 'button ghost size-wizard-leave');
+  nav.appendChild(back);
+  nav.appendChild(next);
+  nav.appendChild(save);
+  nav.appendChild(leave);
+  form.appendChild(nav);
+
+  var wizard = false;
+  var current = 0;
+  var fillReview = function () {
+    list.textContent = '';
+    sections.forEach(function (section, n) {
+      var dt = document.createElement('dt');
+      dt.textContent = names[n];
+      var dd = document.createElement('dd');
+      var text = chosenText(section);
+      var span = document.createElement('span');
+      span.textContent = text && text !== 'None chosen yet.' ? text : 'None chosen';
+      var change = button('Change', 'button small ghost');
+      change.setAttribute('aria-label', 'Change ' + names[n].toLowerCase());
+      change.addEventListener('click', function () { show(n, true); });
+      dd.appendChild(span);
+      dd.appendChild(change);
+      list.appendChild(dt);
+      list.appendChild(dd);
+    });
+  };
+  var label = function () {
+    if (wizard && current < sections.length) next.textContent = hasChoice(sections[current]) ? 'Next' : 'Skip';
+  };
+  var focusOn = function (el) {
+    if (!el) return;
+    if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '-1');
+    el.focus();
+    form.scrollIntoView({ block: 'start' });
+  };
+  var show = function (n, focus) {
+    current = Math.max(0, Math.min(n, steps.length - 1));
+    steps.forEach(function (step, k) { step.hidden = k !== current; });
+    Array.prototype.forEach.call(progress.children, function (li, k) {
+      li.classList.toggle('is-done', k < current);
+      if (k === current) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
+    });
+    var last = current === steps.length - 1;
+    if (last) fillReview();
+    back.hidden = current === 0;
+    next.hidden = last;
+    save.hidden = !last;
+    label();
+    if (focus) focusOn(last ? review.querySelector('h3') : steps[current].querySelector('legend'));
+  };
+  var start = function (focus) {
+    wizard = true;
+    form.classList.add('is-wizard');
+    intro.hidden = true;
+    progress.hidden = false;
+    leave.hidden = false;
+    show(0, focus);
+  };
+  var stop = function () {
+    wizard = false;
+    form.classList.remove('is-wizard');
+    intro.hidden = false;
+    progress.hidden = true;
+    sections.forEach(function (section) { section.hidden = false; });
+    review.hidden = true;
+    back.hidden = next.hidden = leave.hidden = true;
+    save.hidden = false;
+    focusOn(startButton);
+  };
+  startButton.addEventListener('click', function () { start(true); });
+  leave.addEventListener('click', stop);
+  back.addEventListener('click', function () { show(current - 1, true); });
+  next.addEventListener('click', function () { show(current + 1, true); });
+  form.addEventListener('change', label);
+  form.addEventListener('input', label);
+  // In the wizard, Enter in a text box moves on rather than saving half-way through.
+  form.addEventListener('keydown', function (ev) {
+    if (wizard && ev.key === 'Enter' && ev.target.tagName === 'INPUT' && current < steps.length - 1) {
+      ev.preventDefault();
+      show(current + 1, true);
+    }
+  });
+  if (/[?&]wizard=1(&|$)/.test(window.location.search)) {
+    start(false);
+  } else {
+    // All on one page to begin with.
+    progress.hidden = true;
+    back.hidden = next.hidden = leave.hidden = true;
+  }
+})();
+
+/* Account → Sizes, "How to measure": a pop-up with a tab for each kind of clothing. Without
+   JavaScript the button is a link to the same guide on the Help page. */
+(function () {
+  var opener = document.querySelector('[data-measure-open]');
+  var dialog = document.querySelector('[data-measure-dialog]');
+  if (!opener || !dialog || typeof dialog.showModal !== 'function') return;
+  var tabs = Array.prototype.slice.call(dialog.querySelectorAll('[data-measure-tab]'));
+  var select = function (tab, focus) {
+    tabs.forEach(function (t) {
+      var on = t === tab;
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+      t.tabIndex = on ? 0 : -1;
+      var panel = document.getElementById(t.getAttribute('aria-controls'));
+      if (panel) panel.hidden = !on;
+    });
+    if (focus) tab.focus();
+  };
+  tabs.forEach(function (tab, n) {
+    tab.addEventListener('click', function () { select(tab, false); });
+    tab.addEventListener('keydown', function (ev) {
+      var next = null;
+      if (ev.key === 'ArrowRight' || ev.key === 'ArrowDown') next = tabs[(n + 1) % tabs.length];
+      if (ev.key === 'ArrowLeft' || ev.key === 'ArrowUp') next = tabs[(n - 1 + tabs.length) % tabs.length];
+      if (ev.key === 'Home') next = tabs[0];
+      if (ev.key === 'End') next = tabs[tabs.length - 1];
+      if (next) { ev.preventDefault(); select(next, true); }
+    });
+  });
+  opener.addEventListener('click', function (ev) {
+    ev.preventDefault();
+    dialog.showModal();
+  });
+  Array.prototype.forEach.call(dialog.querySelectorAll('[data-measure-close]'), function (b) {
+    b.addEventListener('click', function () { dialog.close(); });
+  });
+  dialog.addEventListener('click', function (ev) { if (ev.target === dialog) dialog.close(); }); // the backdrop
+  dialog.addEventListener('close', function () { opener.focus(); });
+})();
+
 /* Profile QR code: closes on Escape or a click elsewhere; the link box selects itself for copying. */
 (function () {
   var qr = document.querySelector('.profile-qr');
@@ -3187,8 +3749,10 @@
    device, and on any page loaded while signed out (such as after an idle sign-out). */
 (function () {
   var clearSaved = function () {
-    try { if (window.caches) caches.delete('ee-pages'); } catch (e) { /* not available */ }
-    if (navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage('ee-clear-pages');
+    try { if (window.caches) caches.delete('ee-pages').catch(function () { /* not available */ }); } catch (e) { /* not available */ }
+    try { // Firefox throws here when service workers are off (private windows, cookies blocked)
+      if (navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage('ee-clear-pages');
+    } catch (e) { /* nothing saved, then */ }
   };
   window.eeClearSavedPages = clearSaved;
   document.querySelectorAll('form[action="logout"]').forEach(function (f) { f.addEventListener('submit', clearSaved); });
@@ -5103,4 +5667,76 @@
       window.history.back();
     });
   }
+})();
+
+// Admin → Settings: warn before leaving a form with changes that haven't been saved, and say so
+// beside its save button. Never in the way of the quick exit.
+(function () {
+  var forms = document.querySelectorAll('form[data-unsaved-warn]');
+  if (!forms.length) return;
+  var dirty = [];
+  var leavingBySaving = false;
+  var mark = function (form) {
+    if (dirty.indexOf(form) !== -1) return;
+    dirty.push(form);
+    form.classList.add('is-unsaved');
+    var save = form.querySelector('button[type="submit"]:not([form])');
+    if (save && !form.querySelector('.unsaved-note')) {
+      var note = document.createElement('p');
+      note.className = 'unsaved-note';
+      note.setAttribute('role', 'status');
+      note.textContent = 'You have unsaved changes.';
+      save.parentNode.insertBefore(note, save);
+    }
+  };
+  forms.forEach(function (form) {
+    var changed = function (ev) {
+      var field = ev.target;
+      if (!field || !field.name || field.hasAttribute('data-reauth-input') || field.type === 'hidden') return;
+      mark(form);
+    };
+    form.addEventListener('input', changed);
+    form.addEventListener('change', changed);
+    form.addEventListener('submit', function (ev) {
+      leavingBySaving = true;
+      // ...unless something stopped this submit (a confirm box answered No): then it's still unsaved.
+      setTimeout(function () { if (ev.defaultPrevented) leavingBySaving = false; }, 0);
+    });
+  });
+  window.addEventListener('beforeunload', function (ev) {
+    if (!dirty.length || leavingBySaving || window.eeExiting) return;
+    ev.preventDefault();
+    ev.returnValue = ''; // older browsers need this to ask; they show their own wording
+    return '';
+  });
+})();
+
+// Admin → Settings: the search box finds a setting as you type ("discord", "invite") and Enter
+// goes to the first match. Without JavaScript, the same box searches on the server.
+(function () {
+  var box = document.querySelector('[data-settings-find-input]');
+  var list = document.getElementById('settings-find-results');
+  if (!box || !list) return;
+  var items = Array.prototype.slice.call(list.querySelectorAll('li[data-find]'));
+  var none = list.querySelector('[data-settings-find-none]');
+  var filter = function () {
+    var words = box.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+    var shown = 0;
+    items.forEach(function (li) {
+      var text = li.getAttribute('data-find');
+      var match = words.length > 0 && words.every(function (w) { return text.indexOf(w) !== -1; });
+      li.hidden = !match;
+      if (match) shown++;
+    });
+    list.hidden = words.length === 0;
+    if (none) none.hidden = words.length === 0 || shown > 0;
+    return shown;
+  };
+  box.addEventListener('input', filter);
+  box.form.addEventListener('submit', function (ev) {
+    if (!filter()) { ev.preventDefault(); return; } // nothing matches: the message says so
+    var first = items.filter(function (li) { return !li.hidden; })[0].querySelector('a');
+    ev.preventDefault();
+    window.location.href = first.href;
+  });
 })();

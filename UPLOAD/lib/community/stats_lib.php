@@ -41,7 +41,7 @@ function community_stats(int $months = STATS_MONTHS): array
     $monthList = stats_months($months);
     $since = $monthList[0] . '-01 00:00:00';
     $queries = [
-        'new_members' => ['SELECT DATE_FORMAT(created_at, \'%Y-%m\') AS m, COUNT(*) FROM users WHERE created_at >= ? GROUP BY m', 1],
+        'new_members' => ['SELECT DATE_FORMAT(created_at, \'%Y-%m\') AS m, COUNT(*) FROM users WHERE created_at >= ? AND is_system = 0 GROUP BY m', 1],
         'new_listings' => ['SELECT DATE_FORMAT(created_at, \'%Y-%m\') AS m, COUNT(*) FROM listings WHERE created_at >= ? GROUP BY m', 1],
         'gone' => ["SELECT DATE_FORMAT(updated_at, '%Y-%m') AS m, COUNT(*) FROM listings WHERE status = 'done' AND updated_at >= ? GROUP BY m", 1],
         'exchanges' => ["SELECT DATE_FORMAT(GREATEST(proposer_completed_at, recipient_completed_at), '%Y-%m') AS m, COUNT(*)

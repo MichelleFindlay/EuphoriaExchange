@@ -141,8 +141,9 @@ switch ($action) {
             flash('error', 'That offer has already been answered or withdrawn.');
             break;
         }
-        // Held for the buyer, with no end date (the seller can choose one from Reserve).
-        $pdo->prepare('UPDATE listings SET reserved = 1, reserved_for = ?, reserved_until = NULL, updated_at = UTC_TIMESTAMP() WHERE id = ?')->execute([$buyerId, $listingId]);
+        // Held for the buyer until the end of the day they've agreed to meet (or a few days ahead); the seller can change it from Reserve.
+        $heldUntil = reserve_default_until(reserve_meetup_starts($listingId, $sellerId)[$buyerId] ?? null);
+        $pdo->prepare('UPDATE listings SET reserved = 1, reserved_for = ?, reserved_until = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?')->execute([$buyerId, $heldUntil, $listingId]);
         $stmt = $pdo->prepare("SELECT * FROM listing_offers WHERE listing_id = ? AND status = 'pending' AND buyer_id <> ?");
         $stmt->execute([$listingId, $buyerId]);
         $others = $stmt->fetchAll();
@@ -150,7 +151,7 @@ switch ($action) {
             ->execute([$listingId, $buyerId]);
         $pdo->commit();
 
-        $tell("Offer accepted: {$amount} for {$title}. The item is now reserved. Arrange where and when to meet with Meet up at the top of the conversation.");
+        $tell("Offer accepted: {$amount} for {$title}. The item is now reserved until " . reservation_until_text($heldUntil) . '. Arrange where and when to meet with Meet up at the top of the conversation.');
         // Let other buyers with pending offers know.
         foreach ($others as $o) {
             send_message($listingId, $sellerId, (int) $o['buyer_id'],

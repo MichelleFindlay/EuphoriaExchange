@@ -13,6 +13,10 @@ $listingId = (int) ($_POST['listing_id'] ?? 0);
 $withId = (int) ($_POST['with_id'] ?? 0);
 $action = input($_POST, 'action', 20);
 $back = 'messages?listing=' . $listingId . '&with=' . $withId . '#meetup-proposals';
+// Answered from its card in the conversation: back to that card, not the meet-up plans.
+if (!empty($_POST['from_card']) && ($cardProposal = (int) ($_POST['proposal_id'] ?? 0)) > 0) {
+    $back = 'messages?listing=' . $listingId . '&with=' . $withId . '#proposal-' . $cardProposal;
+}
 
 $stmt = db()->prepare('SELECT id, user_id, title, show_area FROM listings WHERE id = ?');
 $stmt->execute([$listingId]);
@@ -94,15 +98,17 @@ if ($action === 'propose') {
         $location,
         $note,
     ]);
+    $newProposalId = (int) db()->lastInsertId();
     $placeDescription = $meetupName !== ''
         ? "at the official site event \"{$meetupName}\" ({$location})"
         : "at {$location}";
     $body = "{$user['display_name']} proposed meeting for " . $date->format('D j M Y, H:i')
-        . " {$placeDescription} about \"{$listing['title']}\". Open this conversation to accept or decline.";
+        . " {$placeDescription} about \"{$listing['title']}\". Accept or decline it in this conversation.";
     if ($note !== '') {
         $body .= "\n\nNote: {$note}";
     }
-    send_message($listingId, $me, $recipientId, $body);
+    // Shown in the conversation as a card with Accept and Decline (render_proposal_card()).
+    send_message($listingId, $me, $recipientId, $body, null, $newProposalId);
     $stmt = db()->prepare('SELECT * FROM users WHERE id = ?');
     $stmt->execute([$recipientId]);
     if ($recipient = $stmt->fetch()) {
@@ -157,6 +163,10 @@ if ($action === 'accept' || $action === 'decline') {
     $status = $action === 'accept' ? 'accepted' : 'declined';
     $pdo->prepare('UPDATE meetup_proposals SET status = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?')
         ->execute([$status, $proposalId]);
+    if ($status === 'accepted') {
+        // Held for one of them? Then it stays held until the end of the day they're meeting.
+        reservation_stretch_to_meetup((int) $proposal['listing_id'], (int) $proposal['proposer_id'], (int) $proposal['recipient_id'], (string) $proposal['starts_at']);
+    }
 } elseif ($action === 'cancel') {
     if (!in_array($proposal['status'], ['pending', 'accepted'], true)) {
         $pdo->rollBack();

@@ -167,19 +167,22 @@ function remember_fits_me(bool $on): void
 
 /**
  * A member's saved sizes as [[categories, terms], ...]: clothing sizes (which also cover
- * accessories such as hats, gloves and belts), shoe sizes and gear sizes.
+ * accessories such as hats, gloves and belts), shoe sizes and gear sizes. With $convert,
+ * each UK size also brings its usual equivalents in other systems (size_equivalents()).
  */
-function size_profile_terms(array $user): array
+function size_profile_terms(array $user, bool $convert = false): array
 {
     $groups = [];
     $fieldCategories = ['size_clothing' => ['clothing', 'accessories'], 'size_shoes' => ['shoes'], 'size_gear' => ['gear']];
+    // Which size lists each field's sizes come from, for matching UK sizes in other systems too.
+    $fieldTypes = ['size_clothing' => ['clothing'], 'size_shoes' => ['footwear'], 'size_gear' => ['gear', 'clothing']];
     foreach ($fieldCategories as $field => $categories) {
         $raw = is_string($user[$field] ?? null) ? $user[$field] : '';
         $terms = [];
         foreach (preg_split('/[,;\r\n]+/u', $raw) ?: [] as $term) {
             $term = trim($term);
             if ($term !== '' && mb_strlen($term) <= 60) {
-                $terms[] = $term;
+                array_push($terms, ...($convert && function_exists('size_equivalents') ? size_equivalents($term, $fieldTypes[$field]) : [$term]));
             }
         }
         if ($terms) {
@@ -193,7 +196,7 @@ function size_profile_filter(array $user): array
 {
     $clauses = [];
     $params = [];
-    foreach (size_profile_terms($user) as [$categories, $terms]) {
+    foreach (size_profile_terms($user, true) as [$categories, $terms]) {
         $quotedTerms = array_map(static fn (string $term): string => strtr($term, [
             '\\' => '\\\\', '.' => '\.', '^' => '\^', '$' => '\$', '*' => '\*',
             '+' => '\+', '?' => '\?', '(' => '\(', ')' => '\)', '[' => '\[',
@@ -218,7 +221,7 @@ function listing_fits_sizes(array $listing, array $user): bool
     if ($size === '') {
         return false;
     }
-    foreach (size_profile_terms($user) as [$categories, $terms]) {
+    foreach (size_profile_terms($user, true) as [$categories, $terms]) {
         if (!in_array((string) ($listing['category'] ?? ''), $categories, true)) {
             continue;
         }
@@ -348,6 +351,33 @@ function admin_mark_confirmed(array $user): void
 }
 
 /**
+ * Checks what an admin typed to confirm it's them: their password, or a 6-digit code from
+ * their authenticator app (passwords are at least 10 characters, so the two can't be confused).
+ * A passkey confirms through passkey.php instead. Wrong tries count like wrong passwords.
+ * Returns '' when it's right, otherwise a message to show.
+ */
+function admin_reauth_problem(array $user, string $typed): string
+{
+    $code = preg_replace('/\s+/', '', $typed);
+    if (preg_match('/^\d{6}$/', (string) $code) && !empty($user['totp_secret']) && function_exists('totp_match')) {
+        $userId = (int) $user['id'];
+        if (too_many_login_attempts($userId)) {
+            return 'Too many wrong tries. Please wait ' . (int) config('login_window_minutes') . ' minutes and try again.';
+        }
+        $step = totp_match((string) $user['totp_secret'], (string) $code, $user['totp_last_step'] !== null ? (int) $user['totp_last_step'] : null);
+        if ($step === null) {
+            record_failed_login($userId);
+            return 'That code didn\'t work. Codes change every 30 seconds; try the newest one, or use your password.';
+        }
+        db()->prepare('UPDATE users SET totp_last_step = ? WHERE id = ?')->execute([$step, $userId]); // each code works once
+        return '';
+    }
+    $problem = current_password_problem($user, $typed);
+    return $problem === 'That isn\'t your current password.' && !empty($user['totp_secret'])
+        ? 'That isn\'t your current password or a current code from your authenticator app.' : $problem;
+}
+
+/**
  * Validates the shared sign-up fields (used by registration and admin setup).
  * Returns [array $values, string $password, array $errors].
  */
@@ -461,10 +491,10 @@ function pending_count(): int
 }
 
 /** Sends a site message about a listing (used for review decisions). */
-function send_message(int $listingId, int $from, int $to, string $body, ?int $offerId = null): void
+function send_message(int $listingId, int $from, int $to, string $body, ?int $offerId = null, ?int $proposalId = null): void
 {
-    db()->prepare('INSERT INTO messages (listing_id, sender_id, recipient_id, body, offer_id) VALUES (?, ?, ?, ?, ?)')
-        ->execute([$listingId, $from, $to, $body, $offerId]);
+    db()->prepare('INSERT INTO messages (listing_id, sender_id, recipient_id, body, offer_id, proposal_id) VALUES (?, ?, ?, ?, ?, ?)')
+        ->execute([$listingId, $from, $to, $body, $offerId, $proposalId]);
 }
 
 const LISTING_STATUSES = [

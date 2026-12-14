@@ -3,3 +3,5 @@
 !/UPLOAD/uploads/.htaccess
 /UPLOAD/error.log
 /tests/test-config.php
+/tests/layout-scan-results/
+/tests/__pycache__/

@@ -18,7 +18,7 @@ if ($listingId && $withId) {
     $stmt->execute([$listingId]);
     $listing = $stmt->fetch();
 
-    $stmt = db()->prepare('SELECT id, email, display_name, pronouns, email_notify_new_message, is_banned, approval, email_verified_at, listings_paused_at, away_message, away_until, away_autoreply, read_receipts FROM users WHERE id = ?');
+    $stmt = db()->prepare('SELECT id, email, display_name, pronouns, email_notify_new_message, is_banned, approval, email_verified_at, listings_paused_at, away_message, away_until, away_autoreply, read_receipts, is_system FROM users WHERE id = ?');
     $stmt->execute([$withId]);
     $other = $stmt->fetch();
 
@@ -190,11 +190,16 @@ if ($listingId && $withId) {
     $threadHasBundle = (bool) array_filter(array_column($thread, 'bundle_id'));
     $meetupProposals = thread_meetup_proposals($listingId, $me, $withId);
     $feedbackGiven = feedback_given_for($me, array_column($meetupProposals, 'id'));
+    // Meet-up suggestions are cards on their messages, answered there (render_proposal_card()).
+    $proposalView = ['me' => $me, 'listing_id' => $listingId, 'with_id' => $withId, 'other_name' => (string) $other['display_name'],
+                     'blocked' => $blocked, 'csrf' => csrf_field()];
+    $proposalsById = array_column($meetupProposals, null, 'id');
     $proposalMeetups = proposal_meetup_options();
     $proposalSnapshot = implode('|', array_map(
         static fn (array $proposal): string => (int) $proposal['id'] . ':' . $proposal['status'] . ':'
             . (int) ($proposal['proposer_completed_at'] !== null) . ':' . (int) ($proposal['recipient_completed_at'] !== null)
-            . ':' . (int) in_array((int) $proposal['id'], $feedbackGiven, true) . ':' . (int) can_give_feedback($proposal, $me, $feedbackGiven),
+            . ':' . (int) in_array((int) $proposal['id'], $feedbackGiven, true) . ':' . (int) can_give_feedback($proposal, $me, $feedbackGiven)
+            . ':' . (int) !empty($proposal['has_card']),
         $meetupProposals
     ));
     $itemStatusNotice = match ($listing['status']) {
@@ -251,7 +256,12 @@ if ($listingId && $withId) {
         <section class="message-conversation" aria-label="Conversation">
     <a class="message-mobile-back" href="messages<?= e(preg_replace('/^&/', '?', message_list_keep($sideFolder, $sideFilter))) ?>">&larr; <?= match ($sideFolder) { 'archived' => 'Archived conversations', 'snoozed' => 'Snoozed conversations', default => 'All messages' } ?></a>
     <div class="thread-head">
+        <?php if (!empty($other['is_system'])): // the site's own account: messages from the team ?>
+            <h1><?= e($other['display_name']) ?> <span class="tag">Site team</span></h1>
+            <p class="hint">Messages from the site, such as whether your listing was approved. Replies here go to the site team.</p>
+        <?php else: ?>
         <h1><a href="member?id=<?= (int) $other['id'] ?>"><?= e($other['display_name']) ?></a> <?php if ($other['pronouns'] !== ''): ?><span class="pronouns">(<?= e($other['pronouns']) ?>)</span><?php endif; ?></h1>
+        <?php endif; ?>
         <p>About:
             <?php if ($listing['status'] === 'removed' || ($listing['status'] !== 'active' && $ownerId !== $me)): ?>
                 <?= e($listing['title']) ?>
@@ -320,8 +330,9 @@ if ($listingId && $withId) {
                 <?php endif; ?>
             </div>
             <?php endif; ?>
-            <?php // Meet up: opens the meet-up plans (below the message box), with a count of suggestions waiting for an answer.
-            $meetupWaiting = count(array_filter($meetupProposals, static fn (array $p): bool => $p['status'] === 'pending' && (int) $p['recipient_id'] === $me)); ?>
+            <?php // Meet up: opens the meet-up plans (below the message box). Suggestions are answered in the chat, on their cards;
+            // only older ones without a card are counted here.
+            $meetupWaiting = count(array_filter($meetupProposals, static fn (array $p): bool => $p['status'] === 'pending' && (int) $p['recipient_id'] === $me && empty($p['has_card']))); ?>
             <div class="tb-group">
                 <a class="tb-button tb-meetup" id="meetup-open" href="#meetup-plans" aria-controls="meetup-plans" title="Plan where and when to meet">
                     <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false" width="18" height="18"><path class="spark-big" d="M10 2.5l1.9 5.1 5.1 1.9-5.1 1.9L10 16.5l-1.9-5.1L3 9.5l5.1-1.9z"/><path class="spark-small" d="M18.5 13.5l1 2.5 2.5 1-2.5 1-1 2.5-1-2.5-2.5-1 2.5-1z"/></svg>
@@ -354,7 +365,7 @@ if ($listingId && $withId) {
                         <button type="submit" class="tb-button" form="item-form" name="action" value="confirm_available">
                             <?= $tbIcon('M20 6 9 17l-5-5') ?><span class="tb-label">Still available</span></button>
                     <?php else:
-                        // Reserve: hold it for this member until a day (then it's live again and you're both told), or with no end.
+                        // Reserve: for this member (or someone else) until a time; then it's live again and you're both told.
                         $reservedOn = (bool) $listing['reserved'];
                         $reservedForName = '';
                         if ($reservedOn && !empty($listing['reserved_for'])) {
@@ -367,28 +378,15 @@ if ($listingId && $withId) {
                             }
                         }
                         $reservedUntil = reservation_until_label($listing); ?>
-                        <details class="tb-menu tb-reserve-menu">
+                        <details class="tb-menu tb-reserve-menu"<?= isset($_GET['reserve']) ? ' open' : '' ?>>
                             <summary class="tb-button tb-reserve<?= $reservedOn ? ' is-on' : '' ?>" title="<?= $reservedOn ? 'Reserved' . ($reservedForName !== '' ? ' for ' . e($reservedForName) : '') . ($reservedUntil !== '' ? ' ' . e($reservedUntil) : '') : 'Hold it for ' . e($other['display_name']) . ': it stays listed, marked reserved' ?>">
                                 <?= $tbIcon('M6 3h12v18l-6-4-6 4z') ?><span class="tb-label"><?= $reservedOn ? 'Reserved' : 'Reserve' ?></span></summary>
-                            <form method="post" action="listing-action" class="tb-panel tb-list tb-reserve-panel">
-                                <?= csrf_field() ?>
-                                <input type="hidden" name="id" value="<?= (int) $listing['id'] ?>">
-                                <input type="hidden" name="with" value="<?= (int) $withId ?>">
+                            <div class="tb-panel tb-reserve-panel">
+                                <?= render_reserve_form($listing, (int) $user['id'], $withId, 'reserve-form', 'tb-reserve') ?>
                                 <?php if ($reservedOn): ?>
-                                    <p class="tb-panel-note"><strong>Reserved<?= $reservedForName !== '' ? ' for ' . e($reservedForName) : '' ?></strong><?= $reservedUntil !== '' ? ' ' . e($reservedUntil) . ', 9pm. Then it\'s live again and you\'re both told.' : ', with no end date.' ?></p>
-                                    <p class="tb-panel-note">Hold it for <?= e($other['display_name']) ?> instead, or change the end:</p>
-                                <?php else: ?>
-                                    <p class="tb-panel-note">Hold “<?= e($listing['title']) ?>” for <?= e($other['display_name']) ?>. If they haven't collected it by then, it's live again and you're both told.</p>
+                                    <button type="submit" class="button small ghost" form="item-form" name="action" value="unreserve">Make available again</button>
                                 <?php endif; ?>
-                                <input type="hidden" name="action" value="reserve">
-                                <?php foreach (RESERVE_OPTIONS as $reserveKey => $reserveLabel): ?>
-                                    <button type="submit" name="until" value="<?= e($reserveKey) ?>"><?= $tbIcon('M12 7v5l3 2M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z') ?><?= e($reserveLabel) ?> <span class="meta"><?= e(reserve_option_day($reserveKey)) ?></span></button>
-                                <?php endforeach; ?>
-                                <button type="submit" name="until" value=""><?= $tbIcon('M6 3h12v18l-6-4-6 4z') ?>No end date</button>
-                                <?php if ($reservedOn): ?>
-                                    <button type="submit" form="item-form" name="action" value="unreserve"><?= $tbIcon('M3 12h18') ?>Make available again</button>
-                                <?php endif; ?>
-                            </form>
+                            </div>
                         </details>
                     <?php endif; ?>
                     <?php if ($listing['status'] === 'active'): $givenAway = $listing['kind'] === 'free'; // free items are given, not sold ?>
@@ -535,10 +533,12 @@ if ($listingId && $withId) {
                     <?= $target ? render_reply_quote(reply_quote($target, $me, (string) $other['display_name'])) : '' ?>
                     <?php $card = array_key_exists($mid, $meetupCards) ? $meetupCards[$mid] : false; // false: no card ?>
                     <?php $offerCard = isset($offersById[(int) ($m['offer_id'] ?? 0)]) ? $offersById[(int) $m['offer_id']] : null; ?>
+                    <?php $proposalCard = isset($proposalsById[(int) ($m['proposal_id'] ?? 0)]) ? $proposalsById[(int) $m['proposal_id']] : null; ?>
                     <?php // Listing links shown as cards below aren't repeated as text ("listing?id=13").
                     $shownBody = isset($linkCards[$mid]) ? strip_listing_links((string) $m['body'], message_site_host(), array_map('intval', array_column($linkCards[$mid], 'id'))) : (string) $m['body']; ?>
-                    <?php if ($shownBody !== '' && !$offerCard && !($card && $m['body'] === meetup_card_text($card))): // a card sent on its own shows just the card ?><div class="bubble-body"><?= message_text_html($shownBody) ?></div><?php endif; ?>
+                    <?php if ($shownBody !== '' && !$offerCard && !$proposalCard && !($card && $m['body'] === meetup_card_text($card))): // a card sent on its own shows just the card ?><div class="bubble-body"><?= message_text_html($shownBody) ?></div><?php endif; ?>
                     <?= $offerCard ? render_offer_card($offerCard, $offerView) : '' ?>
+                    <?= $proposalCard ? render_proposal_card($proposalCard, $proposalView) : '' ?>
                     <?= render_message_link_cards($linkCards[$mid] ?? []) ?>
                     <?= $card !== false ? render_meetup_card($card) : '' ?>
                     <?= render_message_photos($messagePhotos[$mid] ?? [], $mine ? 'you' : (string) $other['display_name']) ?>
@@ -725,7 +725,9 @@ if ($listingId && $withId) {
                         <span class="tag"><?= e(ucfirst($proposal['status'])) ?></span></p>
                     <?php if ($proposal['meetup_name'] !== ''): ?><p class="meta">Official site event: <strong><?= e($proposal['meetup_name']) ?></strong></p><?php endif; ?>
                     <?php if ($proposal['note'] !== ''): ?><p><?= nl2br(e($proposal['note'])) ?></p><?php endif; ?>
-                    <?php if ($proposal['status'] === 'pending'): ?>
+                    <?php if ($proposal['status'] === 'pending' && !empty($proposal['has_card'])): // answered on its card in the chat ?>
+                        <p class="meta"><a href="#proposal-<?= (int) $proposal['id'] ?>"><?= (int) $proposal['recipient_id'] === $me ? 'Accept or decline it in the conversation' : 'See it in the conversation' ?></a></p>
+                    <?php elseif ($proposal['status'] === 'pending'): ?>
                         <?php if (!$blocked && (int) $proposal['recipient_id'] === $me): ?>
                             <?php foreach (['accept' => 'Accept', 'decline' => 'Decline'] as $proposalAction => $label): ?>
                                 <form method="post" action="meetup-proposal" class="inline">

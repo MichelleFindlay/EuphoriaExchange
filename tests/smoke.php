@@ -248,6 +248,11 @@ preg_match_all("/'([a-z_]+)'\s*=>/", $tabMatch[1] ?? '', $tabNames);
 foreach ($tabNames[1] ?: ['review', 'users', 'listings', 'settings'] as $tab) { // every admin tab, read from admin.php
     $pages[] = "admin?tab={$tab}";
 }
+preg_match('/const ADMIN_SETTINGS_SECTIONS = \[(.*?)\];/s', (string) file_get_contents($root . '/admin.php'), $sectionMatch);
+preg_match_all("/'([a-z_]+)'\s*=>/", $sectionMatch[1] ?? '', $sectionNames);
+foreach ($sectionNames[1] ?: ['general', 'connections', 'maintenance'] as $settingsSection) { // and every Settings page
+    $pages[] = "admin?tab=settings&section={$settingsSection}";
+}
 $pages = array_values(array_unique($pages));
 
 $roles = ['visitor' => null, 'member' => 'member', 'moderator' => 'moderator', 'admin' => 'admin'];
@@ -490,6 +495,16 @@ try {
     if (!str_contains($fitsPage, 'class="fit-tag"') || !str_contains($fitsPage, '>Your size</span>')) {
         $problems[] = '[member] a listing in the member\'s sizes should be tagged "Your size"';
     }
+    // New recovery codes come with a "Download backup codes" link: a text file built into the link.
+    $db->exec("UPDATE users SET totp_secret = 'JBSWY3DPEHPK3PXP' WHERE id = {$memberId}");
+    http('POST', $base . 'account', $cookies, ['csrf' => $csrf, 'action' => 'new_codes', 'current_password' => $password]);
+    [, $securityPage] = http('GET', $base . 'account?section=security', $cookies);
+    if (!str_contains($securityPage, 'Download backup codes') || !str_contains($securityPage, 'href="data:text/plain;charset=utf-8,')
+        || !str_contains($securityPage, '-recovery-codes.txt"')) {
+        $problems[] = '[member] new recovery codes should come with a "Download backup codes" text file';
+    }
+    $db->exec("UPDATE users SET totp_secret = NULL, totp_last_step = NULL WHERE id = {$memberId}");
+    $db->exec("DELETE FROM recovery_codes WHERE user_id = {$memberId}");
     // A sold listing offers "List a similar item": a new listing with its wording copied, ready for new photos.
     [, $soldPage] = http('GET', $base . "listing?id={$soldId}", $cookies);
     [, $similarForm] = http('GET', $base . "listing-form?copy={$soldId}", $cookies);
@@ -551,6 +566,27 @@ try {
     if (!(int) $db->query("SELECT COUNT(*) FROM messages WHERE body = 'Could we meet at the next site event?'")->fetchColumn()) {
         $problems[] = '[member] a quick reply wasn\'t sent';
     }
+
+    // A meet-up suggestion is a card in the chat, answered there (not in the Meet-up plans above it).
+    $cardSellerCookies = login($base, 'seller', $password);
+    [, $sellerThread, $cardSellerCookies] = http('GET', $base . "messages?listing={$listingId}&with={$memberId}", $cardSellerCookies);
+    preg_match('/name="csrf" value="([^"]+)"/', $sellerThread, $sm);
+    http('POST', $base . 'meetup-proposal', $cardSellerCookies, ['csrf' => $sm[1] ?? '', 'listing_id' => $listingId, 'with_id' => $memberId,
+        'action' => 'propose', 'starts_at' => date('Y-m-d\\TH:i', time() + 5 * 86400), 'location' => 'Smoke card café', 'note' => '']);
+    $cardProposalId = (int) $db->query("SELECT id FROM meetup_proposals WHERE listing_id = {$listingId} AND location = 'Smoke card café' ORDER BY id DESC LIMIT 1")->fetchColumn();
+    $cardMessage = (int) $db->query("SELECT COUNT(*) FROM messages WHERE proposal_id = {$cardProposalId}")->fetchColumn();
+    [, $buyerThread] = http('GET', $base . "messages?listing={$listingId}&with={$sellerId}", $cookies);
+    $cardAt = strpos($buyerThread, 'id="proposal-' . $cardProposalId . '"');
+    $cardHtml = $cardAt === false ? '' : substr($buyerThread, $cardAt, (int) strpos($buyerThread, '</form>', $cardAt) - $cardAt);
+    [$acceptStatus, , , $acceptHeaders] = http('POST', $base . 'meetup-proposal', $cookies, ['csrf' => $csrf, 'listing_id' => $listingId, 'with_id' => $sellerId,
+        'proposal_id' => $cardProposalId, 'action' => 'accept', 'from_card' => '1']);
+    $cardStatus = (string) $db->query("SELECT status FROM meetup_proposals WHERE id = {$cardProposalId}")->fetchColumn();
+    if (!$cardProposalId || $cardMessage !== 1 || !str_contains($cardHtml, 'value="accept"') || !str_contains($cardHtml, 'value="decline"')
+        || !str_contains($buyerThread, 'Accept or decline it in the conversation') || $cardStatus !== 'accepted'
+        || !preg_grep('/^Location:.*#proposal-' . $cardProposalId . '$/i', $acceptHeaders)) {
+        $problems[] = '[member] a meet-up suggestion should be a card in the chat with Accept and Decline, answered there';
+    }
+    $db->exec("UPDATE meetup_proposals SET status = 'cancelled' WHERE id = {$cardProposalId}");
 
     // Archiving hides a conversation from the inbox only.
     $threadLink = "messages?listing={$listingId}&amp;with={$sellerId}";
@@ -668,7 +704,31 @@ try {
 
     // Admins can switch to the moderator view (Settings closed there) and back again.
     $previewCookies = login($base, 'admin', $password);
+    [, $footerPage, $previewCookies] = http('GET', $base . 'help', $previewCookies);
     [, , $previewCookies] = http('GET', $base . 'admin?view=moderator', $previewCookies);
+    [, $footerPreview] = http('GET', $base . 'help', $previewCookies);
+    // A dark mode logo as well as the main one: the header has both, each marked with the looks it's for.
+    $logoRows = $db->query("SELECT name, value FROM settings WHERE name IN ('site_logo', 'site_logo_dark', 'site_logo_contrast', 'logo_only')")->fetchAll(PDO::FETCH_KEY_PAIR);
+    $db->exec("INSERT INTO settings (name, value) VALUES ('site_logo', '" . str_repeat('a', 32) . ".png'), ('site_logo_dark', '" . str_repeat('b', 32) . ".png'), ('site_logo_contrast', ''), ('logo_only', '0')
+        ON DUPLICATE KEY UPDATE value = VALUES(value)");
+    [, $logoPage] = http('GET', $base . 'help');
+    $db->exec("UPDATE settings SET value = '1' WHERE name = 'logo_only'");
+    [, $logoOnlyPage] = http('GET', $base . 'help');
+    $db->exec("DELETE FROM settings WHERE name IN ('site_logo', 'site_logo_dark', 'site_logo_contrast', 'logo_only')");
+    foreach ($logoRows as $logoName => $logoValue) {
+        $db->prepare('INSERT INTO settings (name, value) VALUES (?, ?)')->execute([$logoName, (string) $logoValue]);
+    }
+    if (!preg_match('/class="brand-logo brand-logo-by-look logo-light logo-hc-light" src="photo\?file=a{32}\.png/', $logoPage)
+        || !preg_match('/class="brand-logo brand-logo-by-look logo-dark logo-hc-dark" src="photo\?file=b{32}\.png/', $logoPage)) {
+        $problems[] = '[visitor] with a dark mode logo, the header should have the main logo for light mode and the dark one for dark mode';
+    }
+    if (str_contains($logoPage, 'brand-logo-only') || !str_contains($logoOnlyPage, 'class="brand brand-logo-only"')
+        || !str_contains($logoOnlyPage, 'class="brand-name sr-only"')) {
+        $problems[] = '[visitor] "logo only" should hide the site name beside the logo (keeping it for screen readers), and only when switched on';
+    }
+    if (!str_contains($footerPage, 'href="admin?view=moderator"') || !str_contains($footerPreview, 'href="admin?view=admin"')) {
+        $problems[] = '[admin] the footer should link admins to the moderation view, and back to the admin view while in it';
+    }
     [$status] = http('GET', $base . 'admin?tab=settings', $previewCookies);
     [, , $previewCookies] = http('GET', $base . 'admin?view=admin', $previewCookies);
     [$statusBack] = http('GET', $base . 'admin?tab=settings', $previewCookies);
@@ -921,6 +981,17 @@ try {
         $problems[] = "[member] push choices weren't saved (push_muted = '{$muted}')";
     }
 
+    // Discord choices are saved on their own, without touching the push choices.
+    $discordBefore = $db->query("SELECT discord_dm, discord_muted FROM users WHERE id = {$memberId}")->fetch();
+    http('POST', $base . 'account', $cookies, ['csrf' => $csrf, 'action' => 'discord_dm', 'discord_dm' => '1', 'discord_on' => ['messages', 'reminders']]);
+    $discordAfter = $db->query("SELECT discord_dm, discord_muted, push_muted FROM users WHERE id = {$memberId}")->fetch();
+    if ((int) $discordAfter['discord_dm'] !== 1 || str_contains((string) $discordAfter['discord_muted'], 'messages')
+        || !str_contains((string) $discordAfter['discord_muted'], 'checkins') || (string) $discordAfter['push_muted'] !== $muted) {
+        $problems[] = "[member] Discord choices weren't saved apart from push (discord_muted = '{$discordAfter['discord_muted']}')";
+    }
+    $db->prepare('UPDATE users SET discord_dm = ?, discord_muted = ? WHERE id = ?')
+        ->execute([$discordBefore['discord_dm'], $discordBefore['discord_muted'], $memberId]);
+
     // Signing out everywhere else keeps this device signed in.
     $versionBefore = (int) $db->query("SELECT session_version FROM users WHERE id = {$memberId}")->fetchColumn();
     [, , $cookies] = http('POST', $base . 'account', $cookies, ['csrf' => $csrf, 'action' => 'signout_others']);
@@ -971,13 +1042,19 @@ try {
     if ($status !== 200 || !str_contains($leaving, 'You\'re leaving') || !str_contains($leaving, 'href="https://example.org/page?a=1"')) {
         $problems[] = "[member] the leaving page should warn, then link straight to the other website (HTTP {$status})";
     }
+    // Wallet cards: with no wallet set up in admin there are no buttons, and asking for a card goes back to the profile.
+    [, $walletProfile] = http('GET', $base . 'member?id=' . $memberId, $cookies);
+    [$walletStatus, , , $walletHeaders] = http('GET', $base . 'wallet-pass?wallet=apple', $cookies);
+    if (str_contains($walletProfile, 'wallet-pass?') || $walletStatus !== 302 || !preg_grep('/^Location:\s*member\?id=' . $memberId . '$/i', $walletHeaders)) {
+        $problems[] = "[member] wallet cards shouldn't be offered until an admin sets them up (HTTP {$walletStatus})";
+    }
     // Sizes have their own page: pressing size buttons saves them, and saving the profile keeps them.
     http('POST', $base . 'account?section=sizes', $cookies, ['csrf' => $csrf, 'action' => 'sizes',
-        'size_clothing' => ['UK 14', 'M'], 'size_shoes' => ['UK 7'], 'size_gear_other' => 'Custom fit']);
+        'size_clothing' => ['UK 14', 'M'], 'size_shoes' => ['UK 7'], 'size_gear_band' => ['34'], 'size_gear_cup' => ['DD'], 'size_gear_other' => 'Custom fit']);
     http('POST', $base . 'account', $cookies, ['csrf' => $csrf, 'action' => 'profile', 'display_name' => 'Smoke Member']);
     $sizes = $db->query("SELECT size_clothing, size_shoes, size_gear FROM users WHERE id = {$memberId}")->fetch();
-    if (($sizes['size_clothing'] ?? '') !== 'UK 14, M' || ($sizes['size_shoes'] ?? '') !== 'UK 7' || ($sizes['size_gear'] ?? '') !== 'Custom fit') {
-        $problems[] = '[member] sizes should save from Account → Sizes and stay when the profile is saved';
+    if (($sizes['size_clothing'] ?? '') !== 'UK 14, M' || ($sizes['size_shoes'] ?? '') !== 'UK 7' || ($sizes['size_gear'] ?? '') !== 'UK 34DD, Custom fit') {
+        $problems[] = '[member] sizes should save from Account → Sizes (bras from a band and a cup) and stay when the profile is saved';
     }
     // What other members see is saved on Privacy & Data, and saving the profile leaves it alone.
     http('POST', $base . 'account?section=privacy', $cookies, ['csrf' => $csrf, 'action' => 'privacy', 'profile_area_visible' => '1', 'show_last_seen' => '1']);
@@ -995,8 +1072,10 @@ try {
         $problems[] = '[member] Account → Sizes should save an instant "in my sizes" alert for the chosen category';
     }
     [$status, $body] = http('GET', $base . 'account?section=sizes', $cookies);
-    if ($status !== 200 || !str_contains($body, 'class="size-chip"') || !str_contains($body, 'value="UK 14" checked') || !str_contains($body, 'Accessories · In my sizes')) {
-        $problems[] = '[member] Account → Sizes should show size buttons, with saved sizes pressed';
+    if ($status !== 200 || !str_contains($body, 'class="size-chip"') || !str_contains($body, 'value="UK 14" checked') || !str_contains($body, 'Accessories · In my sizes')
+        || !str_contains($body, 'Chosen: UK 14, M') || !str_contains($body, 'data-size-steps') || !str_contains($body, 'Check and save') || !str_contains($body, 'data-measure-open') || !str_contains($body, 'class="size-item has-chosen"') || !str_contains($body, 'value="US 10" checked disabled')
+        || !str_contains($body, 'value="M" checked disabled data-was="1"') || !str_contains($body, 'value="M" data-kept') || !str_contains($body, 'name="size_gear_band[]" value="34" checked') || !str_contains($body, 'name="size_gear_cup[]" value="DD" checked')) {
+        $problems[] = '[member] Account → Sizes should show size buttons, with saved sizes pressed and listed';
     }
 
     [, $body] = http('GET', $base);
@@ -1041,6 +1120,108 @@ try {
     [, $page, $adminCookies] = http('GET', $base . 'admin?tab=reports', $adminCookies);
     preg_match('/name="csrf" value="([^"]+)"/', $page, $m);
     $adminCsrf = $m[1] ?? '';
+    // Discord settings need the admin's password: without it nothing is saved (and the panel says so);
+    // with it typed in the form's own box, everything saves in one go, invite links however pasted.
+    $discordForm = ['csrf' => $adminCsrf, 'action' => 'save_discord', 'discord_verify_enabled' => '1', 'discord_client_id' => '123456789012345678',
+        'discord_guild_id' => '223456789012345678', 'discord_role_ids' => '323456789012345678, <@&423456789012345678>', 'discord_invite_url' => 'discord.gg/SmokeTest1/', 'discord_role_hint' => 'Ask for the Verified role.'];
+    $db->exec("DELETE FROM settings WHERE name = 'discord_invite_url'");
+    http('POST', $base . 'admin?tab=settings', $adminCookies, $discordForm);
+    [, $settingsPage] = http('GET', $base . 'admin?tab=settings&section=connections', $adminCookies);
+    $unsavedInvite = $db->query("SELECT value FROM settings WHERE name = 'discord_invite_url'")->fetchColumn();
+    if ($unsavedInvite !== false || !str_contains($settingsPage, 'Nothing was saved') || !str_contains($settingsPage, 'name="reauth_password"')) {
+        $problems[] = '[admin] Discord settings without the password should save nothing and say why, in the Discord panel';
+    }
+    http('POST', $base . 'admin?tab=settings', $adminCookies, $discordForm + ['reauth_password' => $password]);
+    $savedInvite = (string) $db->query("SELECT value FROM settings WHERE name = 'discord_invite_url'")->fetchColumn();
+    $savedRoles = (string) $db->query("SELECT value FROM settings WHERE name = 'discord_role_ids'")->fetchColumn();
+    if ($savedInvite !== 'https://discord.gg/SmokeTest1' || $savedRoles !== '323456789012345678,423456789012345678') {
+        $problems[] = "[admin] Discord settings with the password should save the roles and invite link (got \"{$savedRoles}\", \"{$savedInvite}\")";
+    }
+    $db->exec("UPDATE settings SET value = '323456789012345678' WHERE name = 'discord_role_ids'");
+    // Community chat: each chat has its own test message button; one not set up says what's missing, in the panel.
+    [, $settingsPage] = http('GET', $base . 'admin?tab=settings&section=connections', $adminCookies);
+    http('POST', $base . 'admin?tab=settings', $adminCookies, ['csrf' => $adminCsrf, 'action' => 'test_chat', 'target' => 'matrix']);
+    [, $chatPage] = http('GET', $base . 'admin?tab=settings&section=connections', $adminCookies);
+    if (!str_contains($settingsPage, 'name="target" value="discord"') || !str_contains($settingsPage, 'name="target" value="matrix"')
+        || !str_contains($chatPage, 'Save the Matrix server, room ID and access token first')) {
+        $problems[] = '[admin] Community chat should have a test message button for Discord and Matrix, explaining when one isn\'t set up';
+    }
+    $db->exec("UPDATE settings SET value = 'https://discord.gg/smoketest' WHERE name = 'discord_invite_url'");
+
+    // Settings is split into pages, each saved on its own: saving Moderation leaves every other
+    // setting alone, and comes back to the Moderation page with its message in that panel.
+    $settingValue = static fn (string $name) => $db->query('SELECT value FROM settings WHERE name = ' . $db->quote($name))->fetchColumn();
+    $keptBefore = [$settingValue('site_name'), $settingValue('members_only'), $settingValue('feature_gifs'), $settingValue('disabled_categories')];
+    $modBefore = $db->query("SELECT name, value FROM settings WHERE name LIKE 'mod\\_perm\\_%' OR name = 'require_approval'")->fetchAll(PDO::FETCH_KEY_PAIR);
+    [$partStatus, , , $partHeaders] = http('POST', $base . 'admin?tab=settings&section=moderation', $adminCookies,
+        ['csrf' => $adminCsrf, 'action' => 'settings', 'settings_part' => 'moderation', 'require_approval' => (string) ($modBefore['require_approval'] ?? '0') === '1' ? '1' : '']);
+    [, $moderationPage] = http('GET', $base . 'admin?tab=settings&section=moderation', $adminCookies);
+    $keptAfter = [$settingValue('site_name'), $settingValue('members_only'), $settingValue('feature_gifs'), $settingValue('disabled_categories')];
+    $notePlace = strpos($moderationPage, 'Moderation saved.');
+    if ($partStatus !== 302 || !preg_grep('/^Location:\s*admin\?tab=settings&section=moderation#settings-moderation$/i', $partHeaders)
+        || $keptAfter !== $keptBefore || $notePlace === false || $notePlace < (int) strpos($moderationPage, 'id="settings-moderation"')) {
+        $problems[] = '[admin] saving one Settings page should change only that page\'s settings, and come back to it with its message in the panel';
+    }
+    $db->exec("DELETE FROM settings WHERE name LIKE 'mod\\_perm\\_%' OR name = 'require_approval'");
+    foreach ($modBefore as $modName => $modValue) { // as they were
+        $db->prepare('INSERT INTO settings (name, value) VALUES (?, ?)')->execute([$modName, (string) $modValue]);
+    }
+    // The search box: one match goes straight to it (without JavaScript too); more are listed.
+    [$findStatus, , , $findHeaders] = http('GET', $base . 'admin?tab=settings&find=invite+code', $adminCookies);
+    [, $findPage] = http('GET', $base . 'admin?tab=settings&find=discord', $adminCookies);
+    if ($findStatus !== 302 || !preg_grep('/^Location:\s*admin\?tab=settings&section=joining#invites$/i', $findHeaders)
+        || !str_contains($findPage, 'section=connections#discord-verification') || !str_contains($findPage, 'data-unsaved-warn')) {
+        $problems[] = '[admin] searching Settings should go straight to a single match and list several, on pages that warn about unsaved changes';
+    }
+    // Review messages come from the site's own account (named after the site), not the reviewer; a
+    // reply to it reaches the team in Review, and the team answers as the site.
+    $reviewId = $newListing($sellerId, ['status' => 'pending', 'title' => 'Smoke site message']);
+    http('POST', $base . 'admin?tab=review', $adminCookies, ['csrf' => $adminCsrf, 'action' => 'reject', 'id' => $reviewId, 'reason' => 'Needs a photo']);
+    $siteSender = $db->query("SELECT u.id, u.username, u.display_name, u.is_system FROM messages m JOIN users u ON u.id = m.sender_id
+        WHERE m.listing_id = {$reviewId} AND m.recipient_id = {$sellerId} ORDER BY m.id LIMIT 1")->fetch();
+    $siteName = (string) ($db->query("SELECT value FROM settings WHERE name = 'site_name'")->fetchColumn() ?: '');
+    $siteAccountId = (int) ($siteSender['id'] ?? 0);
+    $replyCookies = login($base, 'seller', $password);
+    [, $threadPage, $replyCookies] = http('GET', $base . "messages?listing={$reviewId}&with={$siteAccountId}", $replyCookies);
+    preg_match('/name="csrf" value="([^"]+)"/', $threadPage, $rm);
+    http('POST', $base . "messages?listing={$reviewId}&with={$siteAccountId}", $replyCookies, ['csrf' => $rm[1] ?? '', 'body' => 'What sort of photo?']);
+    [, $reviewPage] = http('GET', $base . 'admin?tab=review', $adminCookies);
+    [, $membersList] = http('GET', $base . 'admin?tab=users', $adminCookies);
+    [, $siteProfile] = http('GET', $base . "member?id={$siteAccountId}", $replyCookies);
+    http('POST', $base . 'admin?tab=review', $adminCookies, ['csrf' => $adminCsrf, 'action' => 'site_reply', 'listing_id' => $reviewId, 'member_id' => $sellerId, 'body' => 'One of the label, please.']);
+    $teamReply = $db->query("SELECT sender_id FROM messages WHERE listing_id = {$reviewId} AND recipient_id = {$sellerId} AND body = 'One of the label, please.'")->fetchColumn();
+    $stillWaiting = (int) $db->query("SELECT COUNT(*) FROM messages WHERE listing_id = {$reviewId} AND recipient_id = {$siteAccountId} AND read_at IS NULL")->fetchColumn();
+    if (!$siteSender || (int) $siteSender['id'] === $adminId || !(int) $siteSender['is_system'] || ($siteName !== '' && $siteSender['display_name'] !== mb_substr($siteName, 0, 50))
+        || !str_contains($threadPage, 'Replies here go to the site team') || !str_contains($reviewPage, 'id="site-replies"') || !str_contains($reviewPage, 'What sort of photo?')
+        || str_contains($membersList, '@' . $siteSender['username']) || !str_contains($siteProfile, 'Member not found')
+        || (int) $teamReply !== $siteAccountId || $stillWaiting !== 0) {
+        $problems[] = '[admin] review messages should come from the site\'s own account (named after the site), with replies answered by the team from Review';
+    }
+    $db->exec("DELETE FROM listings WHERE id = {$reviewId}");
+    // Members → Give badge: any badge (not Site team), the member is told, and it can be taken away again.
+    $badgesBefore = (string) $db->query("SELECT manual_badges FROM users WHERE id = {$memberId}")->fetchColumn();
+    [$giveStatus, , , $giveHeaders] = http('POST', $base . 'admin?tab=users', $adminCookies, ['csrf' => $adminCsrf, 'action' => 'give_badge', 'user_id' => $memberId, 'badge' => 'lister']);
+    http('POST', $base . 'admin?tab=users', $adminCookies, ['csrf' => $adminCsrf, 'action' => 'give_badge', 'user_id' => $memberId, 'badge' => 'team']);
+    $badgesGiven = (string) $db->query("SELECT manual_badges FROM users WHERE id = {$memberId}")->fetchColumn();
+    $toldBadge = (int) $db->query("SELECT COUNT(*) FROM notifications WHERE user_id = {$memberId} AND type = 'badge_given'")->fetchColumn();
+    [, $membersPage] = http('GET', $base . 'admin?tab=users&q=member', $adminCookies);
+    http('POST', $base . 'admin?tab=users', $adminCookies, ['csrf' => $adminCsrf, 'action' => 'take_badge', 'user_id' => $memberId, 'badge' => 'lister']);
+    $badgesTaken = (string) $db->query("SELECT manual_badges FROM users WHERE id = {$memberId}")->fetchColumn();
+    $db->prepare('UPDATE users SET manual_badges = ? WHERE id = ?')->execute([$badgesBefore, $memberId]);
+    if ($giveStatus !== 302 || !preg_grep('/^Location:\s*admin\?tab=users#member-' . $memberId . '$/i', $giveHeaders)
+        || !in_array('lister', explode(',', $badgesGiven), true) || in_array('team', explode(',', $badgesGiven), true) || $toldBadge < 1
+        || !str_contains($membersPage, 'Take away 📸 Great lister') || !str_contains($membersPage, 'name="badge" required')
+        || in_array('lister', explode(',', $badgesTaken), true)) {
+        $problems[] = '[admin] Give badge should give any badge but Site team, tell the member, show "Take away", and take it away again';
+    }
+    // The Overview is the admin home: what's waiting, as links, and what needs an admin.
+    $db->exec("UPDATE users SET approval = 'pending' WHERE id = {$memberId}");
+    [, $overviewPage] = http('GET', $base . 'admin', $adminCookies);
+    $db->exec("UPDATE users SET approval = 'approved' WHERE id = {$memberId}");
+    if (!str_contains($overviewPage, 'Waiting for the team') || !preg_match('/<a href="admin\?tab=review">\d+ members? waiting<\/a>/', $overviewPage)
+        || !str_contains($overviewPage, 'aria-labelledby="overview-site"')) {
+        $problems[] = '[admin] the admin home should be the Overview, linking what\'s waiting (e.g. "1 member waiting") and showing the site\'s state';
+    }
     $reportId = (int) $db->query("SELECT id FROM member_reports WHERE details = 'Smoke test bundle report'")->fetchColumn();
     if ($reportId) {
         http('POST', $base . 'admin?tab=reports', $adminCookies, ['csrf' => $adminCsrf, 'action' => 'resolve_report', 'id' => $reportId, 'tell_reporter' => '1']);
@@ -1064,21 +1245,45 @@ try {
         $problems[] = '[seller] a member should see their warning on their account page';
     }
 
-    // Reserving from a conversation holds it for that member until a chosen day; when that passes it's live again and both are told.
+    // Reserving from a conversation: the form picks that member and suggests an end; it's held for them until then, and they're told.
     $heldId = $newListing($sellerId, ['title' => 'Smoke test reserved top']);
     $db->prepare('INSERT INTO messages (listing_id, sender_id, recipient_id, body) VALUES (?, ?, ?, ?)')
         ->execute([$heldId, $memberId, $sellerId, 'Could you hold it until Saturday?']);
     [, $heldPage, $sellerCookies] = http('GET', $base . "messages?listing={$heldId}&with={$memberId}", $sellerCookies);
     preg_match('/name="csrf" value="([^"]+)"/', $heldPage, $m);
-    if (!str_contains($heldPage, 'tb-reserve-menu') || !str_contains($heldPage, 'name="until" value="saturday"')) {
-        $problems[] = '[seller] Reserve in a conversation should offer how long to hold it';
+    if (!str_contains($heldPage, 'tb-reserve-menu') || !preg_match('/<option value="' . $memberId . '"[^>]*selected/', $heldPage)
+        || !preg_match('/name="reserve_until" required value="\d{4}-\d\d-\d\dT23:59"/', $heldPage) || !str_contains($heldPage, 'name="reserve_for_username"')) {
+        $problems[] = '[seller] Reserve in a conversation should pick that member and suggest an end date and time';
     }
-    http('POST', $base . 'listing-action', $sellerCookies, ['csrf' => $m[1] ?? '', 'id' => $heldId, 'with' => $memberId, 'action' => 'reserve', 'until' => 'tomorrow']);
+    // Without an end, or for someone who isn't a member, nothing is reserved.
+    http('POST', $base . 'listing-action', $sellerCookies, ['csrf' => $m[1] ?? '', 'id' => $heldId, 'with' => $memberId, 'action' => 'reserve', 'reserve_for' => $memberId, 'reserve_until' => '']);
+    http('POST', $base . 'listing-action', $sellerCookies, ['csrf' => $m[1] ?? '', 'id' => $heldId, 'with' => $memberId, 'action' => 'reserve',
+        'reserve_for' => $memberId, 'reserve_for_username' => 'nobody-by-this-name', 'reserve_until' => date('Y-m-d\T23:59', time() + 2 * 86400)]);
+    if ((int) $db->query("SELECT reserved FROM listings WHERE id = {$heldId}")->fetchColumn()) {
+        $problems[] = '[seller] a reservation needs an end, and someone on the site to be for';
+    }
+    http('POST', $base . 'listing-action', $sellerCookies, ['csrf' => $m[1] ?? '', 'id' => $heldId, 'with' => $memberId, 'action' => 'reserve',
+        'reserve_for' => $memberId, 'reserve_until' => date('Y-m-d\T23:59', time() + 2 * 86400)]);
     $held = $db->query("SELECT reserved, reserved_for, reserved_until FROM listings WHERE id = {$heldId}")->fetch();
     [, $heldPage] = http('GET', $base . "messages?listing={$heldId}&with={$memberId}", $sellerCookies);
+    $toldHeld = (int) $db->query("SELECT COUNT(*) FROM notifications WHERE type = 'reservation_made' AND user_id = {$memberId}")->fetchColumn();
     if (!(int) $held['reserved'] || (int) $held['reserved_for'] !== $memberId || $held['reserved_until'] === null
-        || !str_contains($heldPage, 'Reserved for')) {
-        $problems[] = '[seller] reserving from a conversation should hold it for that member until the chosen day';
+        || !str_contains($heldPage, 'Reserved for') || $toldHeld < 1) {
+        $problems[] = '[seller] reserving from a conversation should hold it for that member until the chosen time, and tell them';
+    }
+    // The member sees it's held for them: on the listing (and can still message) and under Held for you.
+    $heldMemberCookies = login($base, 'member', $password);
+    [, $heldListingPage] = http('GET', $base . "listing?id={$heldId}", $heldMemberCookies);
+    [, $heldSavedPage] = http('GET', $base . 'saved', $heldMemberCookies);
+    if (!str_contains($heldListingPage, 'Reserved for you') || !str_contains($heldListingPage, 'class="contact"')
+        || !str_contains($heldSavedPage, 'Held for you') || !str_contains($heldSavedPage, 'Smoke test reserved top')) {
+        $problems[] = '[member] an item reserved for you should say so on the listing and show under Held for you';
+    }
+    // On the listing page the seller has the same form, with the people who asked about it.
+    [, $heldListingPage] = http('GET', $base . "listing?id={$heldId}", $sellerCookies);
+    if (!str_contains($heldListingPage, 'id="reserve"') || !preg_match('/<option value="' . $memberId . '"/', $heldListingPage)
+        || !str_contains($heldListingPage, 'Change reservation')) {
+        $problems[] = '[seller] the listing page should offer Reserve with who it\'s for and until when';
     }
     $db->exec("UPDATE listings SET reserved_until = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE id = {$heldId}");
     // An offer with a few hours left: both sides get one reminder (in the same scan).

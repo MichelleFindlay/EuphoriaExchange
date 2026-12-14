@@ -34,7 +34,7 @@ $stmt = db()->prepare(
              WHERE f.followed_id = u.id AND follower.approval = 'approved' AND follower.is_banned = 0{$verifiedFollower}) AS follower_count,
             (SELECT COUNT(*) FROM member_follows f JOIN users followed ON followed.id = f.followed_id
              WHERE f.follower_id = u.id AND followed.approval = 'approved' AND followed.is_banned = 0{$verifiedFollowed}) AS following_count
-     FROM users u WHERE u.id = ? AND u.is_banned = 0"
+     FROM users u WHERE u.id = ? AND u.is_banned = 0 AND u.is_system = 0" // not the site's own account
 );
 $stmt->execute([$memberId]);
 $member = $stmt->fetch();
@@ -173,6 +173,17 @@ render_header($member['display_name']);
                     <p class="meta"><?= $isOwnProfile ? 'Show this to someone at a swap event: they scan it with their phone camera to open your profile and follow you.' : 'Scan with a phone camera to open this profile.' ?> They'll need to be signed in.</p>
                     <label class="profile-link-copy"><span class="sr-only">Profile link</span>
                         <input type="text" readonly value="<?= e($profileLink) ?>"></label>
+                    <?php if ($isOwnProfile && is_approved($viewer) && (wallet_apple_ready() || wallet_google_ready())): // keep it on your phone ?>
+                        <div class="wallet-buttons">
+                            <?php if (wallet_apple_ready()): ?>
+                                <a class="button small wallet-button" href="wallet-pass?wallet=apple"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h18v12H3zM3 11h18M16 15h2"/></svg>Add to Apple Wallet</a>
+                            <?php endif; ?>
+                            <?php if (wallet_google_ready()): ?>
+                                <a class="button small wallet-button" href="wallet-pass?wallet=google"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h18v12H3zM3 11h18M16 15h2"/></svg>Add to Google Wallet</a>
+                            <?php endif; ?>
+                        </div>
+                        <p class="meta">Keeps this QR code in your phone's wallet, ready to show at a swap. The card shows <?= e(site_name()) ?>'s name and your display name<?= !empty($viewer['discreet_mode']) ? ', so anyone who looks through your wallet would see it' : '' ?>.</p>
+                    <?php endif; ?>
                 </div>
             </details>
         </div>

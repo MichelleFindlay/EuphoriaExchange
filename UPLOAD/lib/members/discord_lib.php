@@ -31,6 +31,39 @@ function discord_parse_ids(string $text): array
     return array_values(array_unique($m[0]));
 }
 
+/**
+ * What in a pasted list of role IDs isn't one: role names ("Verified", "@Verified") and other
+ * text. Role mentions copied from Discord (<@&123…>) count as IDs. Empty when it's all fine.
+ */
+function discord_non_ids(string $text): array
+{
+    $bad = [];
+    foreach (preg_split('/[\s,;]+/u', trim($text)) ?: [] as $part) {
+        if ($part !== '' && !preg_match('/^(<@&)?\d{15,25}>?$/', $part)) {
+            $bad[] = mb_substr($part, 0, 40);
+        }
+    }
+    return $bad;
+}
+
+/**
+ * A Discord invite as https://discord.gg/CODE, from however it was pasted: with or without
+ * https:// or www., discord.gg/… or discord.com/invite/…, a trailing slash or ?… on the end,
+ * or just the code. '' for an empty box; null if it isn't a Discord invite.
+ */
+function discord_invite_url(string $text): ?string
+{
+    $text = trim($text);
+    if ($text === '') {
+        return '';
+    }
+    if (preg_match('~^(?:https?://)?(?:www\.)?(?:discord\.gg|discord(?:app)?\.com/invite)/([A-Za-z0-9-]{2,40})/?(?:[?#].*)?$~i', $text, $m)
+        || preg_match('~^([A-Za-z0-9-]{2,40})$~', $text, $m)) {
+        return 'https://discord.gg/' . $m[1];
+    }
+    return null;
+}
+
 function discord_id_valid(string $id): bool
 {
     return (bool) preg_match('/^\d{15,25}$/', $id);
@@ -383,6 +416,15 @@ function discord_dm_member(int $userId): ?array
         $stmt = db()->prepare('SELECT id, discord_id, discord_role_ok, discord_dm, discord_dm_channel, is_banned FROM users WHERE id = ?');
         $stmt->execute([$userId]);
         $row = $stmt->fetch();
+        if ($row) {
+            try {
+                $muted = db()->prepare('SELECT discord_muted FROM users WHERE id = ?');
+                $muted->execute([$userId]);
+                $row['discord_muted'] = (string) $muted->fetchColumn();
+            } catch (PDOException) {
+                $row['discord_muted'] = ''; // before the database upgrade
+            }
+        }
     } catch (PDOException) {
         return null; // before the database upgrade
     }
@@ -406,9 +448,13 @@ function discord_dm_text(string $title, string $body, string $url): string
  * Sends a notification to a member's Discord DMs, if they get them. With cron running it goes to
  * the outbox and is sent in the background, like push alerts. Returns true if it was sent or queued.
  */
-function send_discord_dm(int $userId, string $title, string $body, string $url): bool
+function send_discord_dm(int $userId, string $title, string $body, string $url, ?string $category = null): bool
 {
-    if (!discord_dm_ready() || !discord_dm_member($userId)) {
+    if (!discord_dm_ready() || !($member = discord_dm_member($userId))) {
+        return false;
+    }
+    // The member may have turned this kind off for Discord. Account and safety notices have no category, so always come through.
+    if ($category !== null && in_array($category, push_muted_categories((string) ($member['discord_muted'] ?? '')), true)) {
         return false;
     }
     $url = $url === '' || preg_match('#^https?://#i', $url) ? $url : site_url($url);

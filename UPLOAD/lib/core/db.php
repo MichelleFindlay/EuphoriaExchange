@@ -40,7 +40,7 @@ function db(): PDO
 }
 
 /** Bump this whenever schema.sql changes, so existing sites upgrade themselves. */
-const SCHEMA_VERSION = 53; // 42: typing_states; 43: message_reactions (both created from schema.sql); 44: hidden_badges; 45: admin options; 46: Discord DMs; 47: any emoji as a reaction; 48: photo fingerprints, starred messages, meet-up place cards, price history; 49: offer cards in conversations; 50: snoozed conversations, member_quick_replies (from schema.sql); 51: private conversation notes, evening-before meet-up reminders, away auto-reply; 52: reservations that end; 53: offer reminders
+const SCHEMA_VERSION = 57; // 42: typing_states; 43: message_reactions (both created from schema.sql); 44: hidden_badges; 45: admin options; 46: Discord DMs; 47: any emoji as a reaction; 48: photo fingerprints, starred messages, meet-up place cards, price history; 49: offer cards in conversations; 50: snoozed conversations, member_quick_replies (from schema.sql); 51: private conversation notes, evening-before meet-up reminders, away auto-reply; 52: reservations that end; 53: offer reminders; 54: room for any badge given by hand; 55: the site's own account; 56: meet-up suggestions as cards in the conversation; 57: Discord notification choices
 
 /**
  * Creates the tables from schema.sql the first time the site runs, and
@@ -516,6 +516,27 @@ function run_schema_upgrade(PDO $pdo): void
     if ($pdo->query("SHOW COLUMNS FROM member_reports LIKE 'claimed_by'")->fetchColumn() === false) {
         $pdo->exec("ALTER TABLE member_reports ADD COLUMN claimed_by INT UNSIGNED NULL AFTER reviewed_at,
             ADD COLUMN claimed_at DATETIME NULL AFTER claimed_by, ADD COLUMN team_note VARCHAR(1000) NOT NULL DEFAULT '' AFTER claimed_at");
+    }
+    // Upgrade: admins can give any badge by hand (Members → Give badge), so there's room for them all.
+    if ((int) $pdo->query("SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'manual_badges'")->fetchColumn() < 255) {
+        $pdo->exec("ALTER TABLE users MODIFY COLUMN manual_badges VARCHAR(255) NOT NULL DEFAULT ''");
+    }
+    // Upgrade: the site's own account, which messages from the team come from (site_account_lib.php).
+    if ($pdo->query("SHOW COLUMNS FROM users LIKE 'is_system'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE users ADD COLUMN is_system TINYINT(1) NOT NULL DEFAULT 0 AFTER approved_by_discord');
+    }
+
+    // Upgrade: a meet-up suggestion shown as a card in the conversation, answered there.
+    if ($pdo->query("SHOW COLUMNS FROM messages LIKE 'proposal_id'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE messages ADD COLUMN proposal_id INT UNSIGNED NULL AFTER offer_id');
+    }
+
+    // Upgrade: choosing which notifications go to Discord, apart from push. Until now Discord
+    // followed the push choices, so each member starts with those.
+    if ($pdo->query("SHOW COLUMNS FROM users LIKE 'discord_muted'")->fetchColumn() === false) {
+        $pdo->exec("ALTER TABLE users ADD COLUMN discord_muted VARCHAR(255) NOT NULL DEFAULT '' AFTER discord_dm_channel");
+        $pdo->exec('UPDATE users SET discord_muted = push_muted');
     }
 
     // Upgrade: a full-text index for search. If the database can't make one, search keeps

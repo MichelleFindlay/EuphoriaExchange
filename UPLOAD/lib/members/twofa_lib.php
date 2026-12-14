@@ -121,6 +121,37 @@ function new_recovery_codes(int $userId): array
     return $codes;
 }
 
+/** The recovery codes as a text file, for the Download button where they're shown (once). */
+function recovery_codes_text(array $user, array $codes): string
+{
+    $lines = [
+        site_name() . ': backup (recovery) codes',
+        'Account: @' . $user['username'],
+        'Made: ' . (new DateTimeImmutable('now', site_tz()))->format('j F Y, g:ia'),
+        '',
+        'If you lose your phone or passkey, each code lets you sign in once,',
+        'in place of the second step. Making new codes stops these working.',
+        '',
+    ];
+    foreach ($codes as $code) {
+        $lines[] = '  ' . $code;
+    }
+    $lines[] = '';
+    $lines[] = 'Keep this file somewhere safe and private. Anyone with it and your password can sign in.';
+    return implode("\r\n", $lines) . "\r\n";
+}
+
+function recovery_codes_filename(): string
+{
+    $site = trim((string) preg_replace('/[^A-Za-z0-9]+/', '-', site_name()), '-');
+    return ($site !== '' ? $site : 'site') . '-recovery-codes.txt';
+}
+
+function recovery_codes_download_url(array $user, array $codes): string
+{
+    return 'data:text/plain;charset=utf-8,' . rawurlencode(recovery_codes_text($user, $codes));
+}
+
 function recovery_codes_left(int $userId): int
 {
     $stmt = db()->prepare('SELECT COUNT(*) FROM recovery_codes WHERE user_id = ? AND used_at IS NULL');

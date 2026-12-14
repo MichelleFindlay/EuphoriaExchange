@@ -45,7 +45,7 @@ if ($listingId || $withId) {
     )->execute([$listingId, $withId, $me, $after]);
 
     $stmt = db()->prepare(
-        'SELECT id, sender_id, body, risk_flags, listing_refs, bundle_id, meetup_id, offer_id, created_at, deleted_at, hidden_at, reply_to_id FROM messages
+        'SELECT id, sender_id, body, risk_flags, listing_refs, bundle_id, meetup_id, offer_id, proposal_id, created_at, deleted_at, hidden_at, reply_to_id FROM messages
          WHERE listing_id = ? AND id > ?
            AND ((sender_id = ? AND recipient_id = ?) OR (sender_id = ? AND recipient_id = ?))
          ORDER BY id LIMIT 100'
@@ -69,8 +69,12 @@ if ($listingId || $withId) {
     foreach ($offersById as $offerId => $offer) {
         $offerCards[(string) $offerId] = ['status' => (string) $offer['status'], 'html' => render_offer_card($offer, $offerView)];
     }
+    // Meet-up suggestions, as cards too (render_proposal_card() in meetup_lib.php), answered in the chat.
+    $threadProposals = thread_meetup_proposals($listingId, $me, $withId);
+    $proposalCards = proposal_cards($threadProposals, ['me' => $me, 'listing_id' => $listingId, 'with_id' => $withId,
+        'other_name' => $offerView['other_name'], 'blocked' => $offerView['blocked'], 'csrf' => $offerView['csrf']]);
     // A deleted message's text and photos never go to the two members (moderators still see them).
-    $messages = array_map(static function (array $message) use ($me, $refs, $photos, $replyTargets, $cards, $offerCards, $linkCards): array {
+    $messages = array_map(static function (array $message) use ($me, $refs, $photos, $replyTargets, $cards, $offerCards, $proposalCards, $linkCards): array {
         $deleted = !empty($message['deleted_at']) || !empty($message['hidden_at']);
         $hasCard = !$deleted && array_key_exists((int) $message['id'], $cards);
         $card = $hasCard ? $cards[(int) $message['id']] : null;
@@ -96,6 +100,7 @@ if ($listingId || $withId) {
             'card_only' => $hasCard && $card && $message['body'] === meetup_card_text($card),
             'link_cards_html' => $deleted ? '' : render_message_link_cards($linkCards[(int) $message['id']] ?? []),
             'offer_html' => !$deleted && isset($offerCards[(string) (int) ($message['offer_id'] ?? 0)]) ? $offerCards[(string) (int) $message['offer_id']]['html'] : '',
+            'proposal_html' => !$deleted && isset($proposalCards[(string) (int) ($message['proposal_id'] ?? 0)]) ? $proposalCards[(string) (int) $message['proposal_id']]['html'] : '',
         ];
     }, $rows);
 
@@ -118,7 +123,6 @@ if ($listingId || $withId) {
         'seen_id' => read_receipts_shared($user, ['read_receipts' => (int) $otherStmt->fetchColumn()]) ? newest_seen_message($listingId, $me, $withId) : 0,
     ];
 
-    $threadProposals = thread_meetup_proposals($listingId, $me, $withId);
     $feedbackGiven = feedback_given_for($me, array_column($threadProposals, 'id'));
     $proposals = array_map(static fn (array $proposal): array => [
         'id' => (int) $proposal['id'],
@@ -134,6 +138,7 @@ if ($listingId || $withId) {
         'recipient_completed' => $proposal['recipient_completed_at'] !== null,
         'can_give_feedback' => can_give_feedback($proposal, $me, $feedbackGiven),
         'feedback_given' => in_array((int) $proposal['id'], $feedbackGiven, true),
+        'has_card' => !empty($proposal['has_card']), // answered on its card in the chat
     ], $threadProposals);
 
     json_response([
@@ -148,6 +153,7 @@ if ($listingId || $withId) {
         'proposals' => $proposals,
         'offers_snapshot' => offers_snapshot($listingId, (int) $listing['user_id'] === $me ? $withId : $me),
         'offer_cards' => (object) $offerCards,
+        'proposal_cards' => (object) $proposalCards,
         'unread_count' => unread_count($me),
     ]);
 }
