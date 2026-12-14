@@ -1070,6 +1070,13 @@ $assert(wallet_apple_ids_problem('pass.uk.example.exchange', 'ABCDE12345') === '
     && wallet_apple_ids_problem('', 'abc') !== '' && wallet_rgb('#6242a6') === 'rgb(98, 66, 166)'
     && wallet_google_id('3388000000012345678', 'profile 7') === '3388000000012345678.profile_7',
     'wallet settings check Apple\'s ID formats, and Google IDs use only allowed characters');
+// Site logos for each look: one logo shows everywhere; a dark or high contrast one takes over only its looks.
+$assert(site_logo_plan(['light' => null, 'dark' => null, 'contrast' => null]) === []
+    && site_logo_plan(['light' => 'L', 'dark' => null, 'contrast' => null]) === ['L' => ['light', 'dark', 'hc-light', 'hc-dark']]
+    && site_logo_plan(['light' => 'L', 'dark' => 'D', 'contrast' => null]) === ['L' => ['light', 'hc-light'], 'D' => ['dark', 'hc-dark']]
+    && site_logo_plan(['light' => 'L', 'dark' => 'D', 'contrast' => 'C']) === ['L' => ['light'], 'D' => ['dark'], 'C' => ['hc-light', 'hc-dark']]
+    && site_logo_plan(['light' => null, 'dark' => 'D', 'contrast' => null]) === ['D' => ['light', 'dark', 'hc-light', 'hc-dark']],
+    'each look (light, dark, high contrast) gets its own logo, or borrows the nearest one');
 $walletKey = function_exists('openssl_pkey_new') ? openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]) : false;
 if ($walletKey !== false) {
     $selfSigned = static function (array $subject, $key): string {
@@ -1087,6 +1094,13 @@ if ($walletKey !== false) {
         && wallet_read_p12($p12, 'wrong')[2] !== '' && wallet_read_wwdr($wwdrDer) !== '' && wallet_read_wwdr($wwdrPem) === $wwdrPem
         && wallet_read_wwdr($walletCert) === '' && str_starts_with(wallet_cert_summary($walletCert), 'Pass Type ID: pass.test.example, expires'),
         'the pass certificate is read from a .p12 with its password, and Apple\'s WWDR certificate from a .cer or PEM');
+    // The admin Overview warns a month before a saved certificate runs out (this one lasts 30 days), and once it has.
+    $soon = wallet_cert_warnings(['cert' => $walletCert, 'wwdr' => ''], time() + 86400);
+    $gone = wallet_cert_warnings(['cert' => $walletCert, 'wwdr' => $wwdrPem], time() + 40 * 86400);
+    $assert(count($soon) === 1 && str_contains($soon[0], 'pass certificate expires on') && count($gone) === 2 && str_contains($gone[0], 'expired on')
+        && wallet_cert_warnings(['cert' => '', 'wwdr' => '']) === [] && wallet_cert_warnings(['cert' => $walletCert, 'wwdr' => ''], time() - 40 * 86400) === []
+        && wallet_cert_expires($walletCert) > time() && wallet_cert_expires('') === 0,
+        'wallet certificates that have run out, or will within a month, are flagged for the admin Overview');
     $appleSettings = ['pass_type_id' => 'pass.test.example', 'team_id' => 'ABCDE12345', 'cert' => $p12Cert, 'key' => $p12Key, 'wwdr' => $wwdrPem];
     $passJson = json_decode(wallet_apple_pass_json($walletPass, $appleSettings), true);
     $assert($passJson['passTypeIdentifier'] === 'pass.test.example' && $passJson['serialNumber'] === 'profile-7'

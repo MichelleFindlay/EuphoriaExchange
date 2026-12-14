@@ -149,6 +149,42 @@ function a11y_choices(): array
     return array_values(array_intersect(explode(',', is_string($_COOKIE['a11y'] ?? null) ? $_COOKIE['a11y'] : ''), A11Y_OPTIONS));
 }
 
+/**
+ * The site logo, one for each look (Settings → General): the main one (light mode), and optional
+ * ones for dark mode and high contrast. Setting name => what it's for.
+ */
+const SITE_LOGO_SETTINGS = [
+    'site_logo'          => 'light',
+    'site_logo_dark'     => 'dark',
+    'site_logo_contrast' => 'contrast',
+];
+
+/**
+ * Which logo shows in each look, from ['light' => url|null, 'dark' => …, 'contrast' => …]:
+ * [url => [looks]], where the looks are light, dark, hc-light and hc-dark (high contrast in light
+ * or dark mode). A look without its own logo borrows one: dark and light use each other's, and high
+ * contrast uses that mode's. One entry means the same logo everywhere; none means no logo at all.
+ */
+function site_logo_plan(array $logos): array
+{
+    $light = $logos['light'] ?? null;
+    $dark = $logos['dark'] ?? null;
+    $contrast = $logos['contrast'] ?? null;
+    $looks = [
+        'light'    => $light ?? $dark ?? $contrast,
+        'dark'     => $dark ?? $light ?? $contrast,
+        'hc-light' => $contrast ?? $light ?? $dark,
+        'hc-dark'  => $contrast ?? $dark ?? $light,
+    ];
+    $plan = [];
+    foreach ($looks as $look => $url) {
+        if ($url !== null && $url !== '') {
+            $plan[$url][] = $look;
+        }
+    }
+    return $plan;
+}
+
 /** A small donation box icon (a box with a coin going into the slot and a heart), coloured like the text around it. */
 function donation_box_icon(): string
 {
@@ -209,6 +245,7 @@ function render_header(string $title): void
     }
     $site = site_name();
     $siteLogo = photo_thumb_url(setting('site_logo'));
+    $logoPlan = site_logo_plan(array_combine(SITE_LOGO_SETTINGS, array_map(static fn (string $name): ?string => photo_thumb_url(setting($name)), array_keys(SITE_LOGO_SETTINGS))));
     // Light/dark choice from the toggle (no cookie = follow the device setting).
     $theme = in_array($_COOKIE['theme'] ?? '', ['light', 'dark'], true) ? $_COOKIE['theme'] : '';
     // Accessibility choices, applied as classes so the page renders correctly straight away.
@@ -298,13 +335,19 @@ function render_header(string $title): void
 
 <header class="site-header flag-<?= e(str_replace('_', '-', pride_flag('header'))) ?>">
     <div class="wrap header-inner">
-        <a class="brand" href="./">
-            <?php if ($siteLogo): ?>
-                <img class="brand-logo" src="<?= e($siteLogo) ?>" alt="" aria-hidden="true">
+        <?php // "Logo only" (Settings → General): the name is still there for screen readers, just not shown. ?>
+        <?php $logoOnly = $logoPlan && setting('logo_only') === '1'; ?>
+        <a class="brand<?= $logoOnly ? ' brand-logo-only' : '' ?>" href="./">
+            <?php if (count($logoPlan) === 1): ?>
+                <img class="brand-logo" src="<?= e((string) array_key_first($logoPlan)) ?>" alt="" aria-hidden="true">
+            <?php elseif ($logoPlan): // one for each look; the stylesheet shows the one for light/dark and high contrast ?>
+                <?php foreach ($logoPlan as $logoUrl => $logoLooks): ?>
+                    <img class="brand-logo brand-logo-by-look <?= e(implode(' ', array_map(static fn (string $look): string => 'logo-' . $look, $logoLooks))) ?>" src="<?= e((string) $logoUrl) ?>" alt="" aria-hidden="true">
+                <?php endforeach; ?>
             <?php else: ?>
                 <span class="brand-mark" aria-hidden="true"></span>
             <?php endif; ?>
-            <span class="brand-name"><?= e($site) ?></span>
+            <span class="brand-name<?= $logoOnly ? ' sr-only' : '' ?>"><?= e($site) ?></span>
         </a>
         <nav class="main-nav" aria-label="Main">
             <div class="main-nav-primary">
@@ -470,6 +513,13 @@ function render_footer(): void
             <div class="footer-actions">
                 <?php if ($user && can_moderate($user)): $isModerator = is_moderator($user) && !is_admin($user); $pendingReview = pending_count() + ($isModerator ? 0 : pending_member_count()); ?>
                     <a class="button small" href="admin"<?= basename($_SERVER['SCRIPT_NAME'] ?? '', '.php') === 'admin' ? ' aria-current="page"' : '' ?>><?= $isModerator ? 'Moderation' : 'Admin' ?><?= $pendingReview ? ' <span class="badge" title="Items waiting for review">' . $pendingReview . '</span>' : '' ?></a>
+                    <?php if (is_admin($user)): // admins can see exactly what moderators get, and switch back ?>
+                        <?php if (!empty($_SESSION['admin_view_as_moderator'])): ?>
+                            <a class="button small ghost" href="admin?view=admin">Back to admin view</a>
+                        <?php else: ?>
+                            <a class="button small ghost" href="admin?view=moderator">Moderation view</a>
+                        <?php endif; ?>
+                    <?php endif; ?>
                 <?php endif; ?>
                 <?php if (($donateUrl = setting('donate_url') ?? '') !== ''): ?>
                     <a class="button small donate-button" href="<?= e($donateUrl) ?>" target="_blank" rel="noopener noreferrer"><?= donation_box_icon() ?><?= e((setting('donate_label') ?? '') !== '' ? setting('donate_label') : 'Donate') ?></a>

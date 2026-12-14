@@ -10,6 +10,7 @@
     var quickExit = function () {
       if (exiting) return;
       exiting = true;
+      window.eeExiting = true; // so nothing (like an unsaved-changes question) can hold the exit up
       var url = exitLink.href;
       // Hide the page at once. The tidying up can't stop the exit, even where the browser refuses
       // it (Firefox throws on service workers in private windows or with cookies blocked).
@@ -5613,4 +5614,76 @@
       window.history.back();
     });
   }
+})();
+
+// Admin → Settings: warn before leaving a form with changes that haven't been saved, and say so
+// beside its save button. Never in the way of the quick exit.
+(function () {
+  var forms = document.querySelectorAll('form[data-unsaved-warn]');
+  if (!forms.length) return;
+  var dirty = [];
+  var leavingBySaving = false;
+  var mark = function (form) {
+    if (dirty.indexOf(form) !== -1) return;
+    dirty.push(form);
+    form.classList.add('is-unsaved');
+    var save = form.querySelector('button[type="submit"]:not([form])');
+    if (save && !form.querySelector('.unsaved-note')) {
+      var note = document.createElement('p');
+      note.className = 'unsaved-note';
+      note.setAttribute('role', 'status');
+      note.textContent = 'You have unsaved changes.';
+      save.parentNode.insertBefore(note, save);
+    }
+  };
+  forms.forEach(function (form) {
+    var changed = function (ev) {
+      var field = ev.target;
+      if (!field || !field.name || field.hasAttribute('data-reauth-input') || field.type === 'hidden') return;
+      mark(form);
+    };
+    form.addEventListener('input', changed);
+    form.addEventListener('change', changed);
+    form.addEventListener('submit', function (ev) {
+      leavingBySaving = true;
+      // ...unless something stopped this submit (a confirm box answered No): then it's still unsaved.
+      setTimeout(function () { if (ev.defaultPrevented) leavingBySaving = false; }, 0);
+    });
+  });
+  window.addEventListener('beforeunload', function (ev) {
+    if (!dirty.length || leavingBySaving || window.eeExiting) return;
+    ev.preventDefault();
+    ev.returnValue = ''; // older browsers need this to ask; they show their own wording
+    return '';
+  });
+})();
+
+// Admin → Settings: the search box finds a setting as you type ("discord", "invite") and Enter
+// goes to the first match. Without JavaScript, the same box searches on the server.
+(function () {
+  var box = document.querySelector('[data-settings-find-input]');
+  var list = document.getElementById('settings-find-results');
+  if (!box || !list) return;
+  var items = Array.prototype.slice.call(list.querySelectorAll('li[data-find]'));
+  var none = list.querySelector('[data-settings-find-none]');
+  var filter = function () {
+    var words = box.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+    var shown = 0;
+    items.forEach(function (li) {
+      var text = li.getAttribute('data-find');
+      var match = words.length > 0 && words.every(function (w) { return text.indexOf(w) !== -1; });
+      li.hidden = !match;
+      if (match) shown++;
+    });
+    list.hidden = words.length === 0;
+    if (none) none.hidden = words.length === 0 || shown > 0;
+    return shown;
+  };
+  box.addEventListener('input', filter);
+  box.form.addEventListener('submit', function (ev) {
+    if (!filter()) { ev.preventDefault(); return; } // nothing matches: the message says so
+    var first = items.filter(function (li) { return !li.hidden; })[0].querySelector('a');
+    ev.preventDefault();
+    window.location.href = first.href;
+  });
 })();

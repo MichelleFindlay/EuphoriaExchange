@@ -248,6 +248,11 @@ preg_match_all("/'([a-z_]+)'\s*=>/", $tabMatch[1] ?? '', $tabNames);
 foreach ($tabNames[1] ?: ['review', 'users', 'listings', 'settings'] as $tab) { // every admin tab, read from admin.php
     $pages[] = "admin?tab={$tab}";
 }
+preg_match('/const ADMIN_SETTINGS_SECTIONS = \[(.*?)\];/s', (string) file_get_contents($root . '/admin.php'), $sectionMatch);
+preg_match_all("/'([a-z_]+)'\s*=>/", $sectionMatch[1] ?? '', $sectionNames);
+foreach ($sectionNames[1] ?: ['general', 'connections', 'maintenance'] as $settingsSection) { // and every Settings page
+    $pages[] = "admin?tab=settings&section={$settingsSection}";
+}
 $pages = array_values(array_unique($pages));
 
 $roles = ['visitor' => null, 'member' => 'member', 'moderator' => 'moderator', 'admin' => 'admin'];
@@ -678,7 +683,31 @@ try {
 
     // Admins can switch to the moderator view (Settings closed there) and back again.
     $previewCookies = login($base, 'admin', $password);
+    [, $footerPage, $previewCookies] = http('GET', $base . 'help', $previewCookies);
     [, , $previewCookies] = http('GET', $base . 'admin?view=moderator', $previewCookies);
+    [, $footerPreview] = http('GET', $base . 'help', $previewCookies);
+    // A dark mode logo as well as the main one: the header has both, each marked with the looks it's for.
+    $logoRows = $db->query("SELECT name, value FROM settings WHERE name IN ('site_logo', 'site_logo_dark', 'site_logo_contrast', 'logo_only')")->fetchAll(PDO::FETCH_KEY_PAIR);
+    $db->exec("INSERT INTO settings (name, value) VALUES ('site_logo', '" . str_repeat('a', 32) . ".png'), ('site_logo_dark', '" . str_repeat('b', 32) . ".png'), ('site_logo_contrast', ''), ('logo_only', '0')
+        ON DUPLICATE KEY UPDATE value = VALUES(value)");
+    [, $logoPage] = http('GET', $base . 'help');
+    $db->exec("UPDATE settings SET value = '1' WHERE name = 'logo_only'");
+    [, $logoOnlyPage] = http('GET', $base . 'help');
+    $db->exec("DELETE FROM settings WHERE name IN ('site_logo', 'site_logo_dark', 'site_logo_contrast', 'logo_only')");
+    foreach ($logoRows as $logoName => $logoValue) {
+        $db->prepare('INSERT INTO settings (name, value) VALUES (?, ?)')->execute([$logoName, (string) $logoValue]);
+    }
+    if (!preg_match('/class="brand-logo brand-logo-by-look logo-light logo-hc-light" src="photo\?file=a{32}\.png/', $logoPage)
+        || !preg_match('/class="brand-logo brand-logo-by-look logo-dark logo-hc-dark" src="photo\?file=b{32}\.png/', $logoPage)) {
+        $problems[] = '[visitor] with a dark mode logo, the header should have the main logo for light mode and the dark one for dark mode';
+    }
+    if (str_contains($logoPage, 'brand-logo-only') || !str_contains($logoOnlyPage, 'class="brand brand-logo-only"')
+        || !str_contains($logoOnlyPage, 'class="brand-name sr-only"')) {
+        $problems[] = '[visitor] "logo only" should hide the site name beside the logo (keeping it for screen readers), and only when switched on';
+    }
+    if (!str_contains($footerPage, 'href="admin?view=moderator"') || !str_contains($footerPreview, 'href="admin?view=admin"')) {
+        $problems[] = '[admin] the footer should link admins to the moderation view, and back to the admin view while in it';
+    }
     [$status] = http('GET', $base . 'admin?tab=settings', $previewCookies);
     [, , $previewCookies] = http('GET', $base . 'admin?view=admin', $previewCookies);
     [$statusBack] = http('GET', $base . 'admin?tab=settings', $previewCookies);
@@ -1065,7 +1094,7 @@ try {
         'discord_guild_id' => '223456789012345678', 'discord_role_ids' => '323456789012345678, <@&423456789012345678>', 'discord_invite_url' => 'discord.gg/SmokeTest1/', 'discord_role_hint' => 'Ask for the Verified role.'];
     $db->exec("DELETE FROM settings WHERE name = 'discord_invite_url'");
     http('POST', $base . 'admin?tab=settings', $adminCookies, $discordForm);
-    [, $settingsPage] = http('GET', $base . 'admin?tab=settings', $adminCookies);
+    [, $settingsPage] = http('GET', $base . 'admin?tab=settings&section=connections', $adminCookies);
     $unsavedInvite = $db->query("SELECT value FROM settings WHERE name = 'discord_invite_url'")->fetchColumn();
     if ($unsavedInvite !== false || !str_contains($settingsPage, 'Nothing was saved') || !str_contains($settingsPage, 'name="reauth_password"')) {
         $problems[] = '[admin] Discord settings without the password should save nothing and say why, in the Discord panel';
@@ -1078,14 +1107,48 @@ try {
     }
     $db->exec("UPDATE settings SET value = '323456789012345678' WHERE name = 'discord_role_ids'");
     // Community chat: each chat has its own test message button; one not set up says what's missing, in the panel.
-    [, $settingsPage] = http('GET', $base . 'admin?tab=settings', $adminCookies);
+    [, $settingsPage] = http('GET', $base . 'admin?tab=settings&section=connections', $adminCookies);
     http('POST', $base . 'admin?tab=settings', $adminCookies, ['csrf' => $adminCsrf, 'action' => 'test_chat', 'target' => 'matrix']);
-    [, $chatPage] = http('GET', $base . 'admin?tab=settings', $adminCookies);
+    [, $chatPage] = http('GET', $base . 'admin?tab=settings&section=connections', $adminCookies);
     if (!str_contains($settingsPage, 'name="target" value="discord"') || !str_contains($settingsPage, 'name="target" value="matrix"')
         || !str_contains($chatPage, 'Save the Matrix server, room ID and access token first')) {
         $problems[] = '[admin] Community chat should have a test message button for Discord and Matrix, explaining when one isn\'t set up';
     }
     $db->exec("UPDATE settings SET value = 'https://discord.gg/smoketest' WHERE name = 'discord_invite_url'");
+
+    // Settings is split into pages, each saved on its own: saving Moderation leaves every other
+    // setting alone, and comes back to the Moderation page with its message in that panel.
+    $settingValue = static fn (string $name) => $db->query('SELECT value FROM settings WHERE name = ' . $db->quote($name))->fetchColumn();
+    $keptBefore = [$settingValue('site_name'), $settingValue('members_only'), $settingValue('feature_gifs'), $settingValue('disabled_categories')];
+    $modBefore = $db->query("SELECT name, value FROM settings WHERE name LIKE 'mod\\_perm\\_%' OR name = 'require_approval'")->fetchAll(PDO::FETCH_KEY_PAIR);
+    [$partStatus, , , $partHeaders] = http('POST', $base . 'admin?tab=settings&section=moderation', $adminCookies,
+        ['csrf' => $adminCsrf, 'action' => 'settings', 'settings_part' => 'moderation', 'require_approval' => (string) ($modBefore['require_approval'] ?? '0') === '1' ? '1' : '']);
+    [, $moderationPage] = http('GET', $base . 'admin?tab=settings&section=moderation', $adminCookies);
+    $keptAfter = [$settingValue('site_name'), $settingValue('members_only'), $settingValue('feature_gifs'), $settingValue('disabled_categories')];
+    $notePlace = strpos($moderationPage, 'Moderation saved.');
+    if ($partStatus !== 302 || !preg_grep('/^Location:\s*admin\?tab=settings&section=moderation#settings-moderation$/i', $partHeaders)
+        || $keptAfter !== $keptBefore || $notePlace === false || $notePlace < (int) strpos($moderationPage, 'id="settings-moderation"')) {
+        $problems[] = '[admin] saving one Settings page should change only that page\'s settings, and come back to it with its message in the panel';
+    }
+    $db->exec("DELETE FROM settings WHERE name LIKE 'mod\\_perm\\_%' OR name = 'require_approval'");
+    foreach ($modBefore as $modName => $modValue) { // as they were
+        $db->prepare('INSERT INTO settings (name, value) VALUES (?, ?)')->execute([$modName, (string) $modValue]);
+    }
+    // The search box: one match goes straight to it (without JavaScript too); more are listed.
+    [$findStatus, , , $findHeaders] = http('GET', $base . 'admin?tab=settings&find=invite+code', $adminCookies);
+    [, $findPage] = http('GET', $base . 'admin?tab=settings&find=discord', $adminCookies);
+    if ($findStatus !== 302 || !preg_grep('/^Location:\s*admin\?tab=settings&section=joining#invites$/i', $findHeaders)
+        || !str_contains($findPage, 'section=connections#discord-verification') || !str_contains($findPage, 'data-unsaved-warn')) {
+        $problems[] = '[admin] searching Settings should go straight to a single match and list several, on pages that warn about unsaved changes';
+    }
+    // The Overview is the admin home: what's waiting, as links, and what needs an admin.
+    $db->exec("UPDATE users SET approval = 'pending' WHERE id = {$memberId}");
+    [, $overviewPage] = http('GET', $base . 'admin', $adminCookies);
+    $db->exec("UPDATE users SET approval = 'approved' WHERE id = {$memberId}");
+    if (!str_contains($overviewPage, 'Waiting for the team') || !preg_match('/<a href="admin\?tab=review">\d+ members? waiting<\/a>/', $overviewPage)
+        || !str_contains($overviewPage, 'aria-labelledby="overview-site"')) {
+        $problems[] = '[admin] the admin home should be the Overview, linking what\'s waiting (e.g. "1 member waiting") and showing the site\'s state';
+    }
     $reportId = (int) $db->query("SELECT id FROM member_reports WHERE details = 'Smoke test bundle report'")->fetchColumn();
     if ($reportId) {
         http('POST', $base . 'admin?tab=reports', $adminCookies, ['csrf' => $adminCsrf, 'action' => 'resolve_report', 'id' => $reportId, 'tell_reporter' => '1']);

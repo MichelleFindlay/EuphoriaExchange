@@ -108,7 +108,7 @@ function site_health_checks(): array
     $add('Features', 'Background tasks (cron)', cron_running() ? 'ok' : 'warn',
         cron_running() ? 'Last ran ' . nice_date((string) setting('cron_last_run')) . '.'
             : 'Not running. Emails and alerts are sent while pages load instead, which can slow them down.',
-        'Set up the cron job shown under Settings → Background tasks.');
+        'Set up the cron job shown under Settings → Maintenance → Background tasks.');
 
     /* --- Database --- */
     $version = (string) db()->query('SELECT VERSION()')->fetchColumn();

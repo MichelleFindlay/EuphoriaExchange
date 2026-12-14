@@ -16,6 +16,7 @@ $isSiteAdmin = $realAdmin && !$moderatorPreview;
 $permissionsOf = $moderatorPreview ? ['is_admin' => 0, 'is_moderator' => 1] + $admin : $admin;
 
 const ADMIN_TABS = [
+    'overview' => 'Overview',
     'review'   => 'Review',
     'reports'  => 'Reports',
     'activity' => 'Activity',
@@ -31,9 +32,65 @@ const ADMIN_TABS = [
     'health'   => 'Site health',
     'settings' => 'Settings',
 ];
+/** Settings is split into these pages (admin?tab=settings&section=…), each saved on its own. */
+const ADMIN_SETTINGS_SECTIONS = [
+    'general'     => 'General',
+    'features'    => 'Features & limits',
+    'joining'     => 'Joining & privacy',
+    'moderation'  => 'Moderation',
+    'categories'  => 'Categories',
+    'connections' => 'Connections',
+    'maintenance' => 'Maintenance',
+];
+/**
+ * Every panel on the Settings pages: its id => [section, name, other words people might search for].
+ * Used by the search box on Settings, and to send each save back to the panel it came from.
+ */
+const ADMIN_SETTINGS_FIND = [
+    'branding'              => ['general', 'Site name and logos', 'branding title logo picture dark mode light high contrast logo only name text'],
+    'pride-flags'           => ['general', 'Pride flags', 'flag stripe rainbow header footer random colours'],
+    'exit-address'          => ['general', 'Quick exit address', 'exit escape esc safety leave button'],
+    'features'              => ['features', 'Features', 'switch turn on off feature gifs push discord messages'],
+    'giphy'                 => ['features', 'GIFs (GIPHY key and rating)', 'gif giphy rating api key'],
+    'limits'                => ['features', 'Limits', 'limit maximum most how many photos listings per day'],
+    'site-extras'           => ['features', 'Wanted section, demo and archiving', 'wanted demo example archive old conversations'],
+    'privacy-joining'       => ['joining', 'Who can join, last seen and pausing', 'join sign up signup register open closed invite only pause paused last seen privacy typing'],
+    'member-access'         => ['joining', 'Members only and approving new members', 'members only visitors public events places approve approval new members question areas suggestions'],
+    'badges'                => ['joining', 'Badges', 'badge profile'],
+    'invites'               => ['joining', 'Invite codes', 'invite invitation code join'],
+    'moderator-permissions' => ['moderation', 'What moderators can do', 'moderator permissions team mods'],
+    'listing-review'        => ['moderation', 'Review new listings before they go live', 'review approve approval listings'],
+    'word-lists'            => ['moderation', 'Word lists', 'words banned blocked terms filter swear review'],
+    'trusted-links'         => ['moderation', 'Trusted websites', 'links trusted websites leaving warning urls'],
+    'categories'            => ['categories', 'Categories and subcategories', 'category categories subcategory subcategories hide'],
+    'connections-summary'   => ['connections', 'What\'s connected', 'connections on off'],
+    'community-chat'        => ['connections', 'Community chat', 'chat discord matrix webhook post channel room test message'],
+    'discord-verification'  => ['connections', 'Discord verification', 'discord verify verification role roles bot server invite'],
+    'wallet-passes'         => ['connections', 'Wallet passes', 'wallet apple google pass qr card certificate'],
+    'backup'                => ['maintenance', 'Database backup', 'backup download sql export database'],
+    'cron'                  => ['maintenance', 'Background tasks (cron)', 'cron background tasks outbox failed emails schedule secret'],
+];
+/** Settings panels matching a search ("discord", "invite code"): every word must appear in its name, words or page. */
+function admin_settings_find(string $query): array
+{
+    $words = preg_split('/\s+/u', mb_strtolower(trim($query)), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    if (!$words) {
+        return [];
+    }
+    return array_filter(ADMIN_SETTINGS_FIND, static function (array $panel) use ($words): bool {
+        $text = mb_strtolower($panel[1] . ' ' . $panel[2] . ' ' . ADMIN_SETTINGS_SECTIONS[$panel[0]]);
+        foreach ($words as $word) {
+            if (!str_contains($text, $word)) {
+                return false;
+            }
+        }
+        return true;
+    });
+}
 // Moderators see the tabs their permissions allow (Settings → What moderators can do).
 $can = static fn (string $permission): bool => moderator_can($permissionsOf, $permission);
 $moderatorTabs = array_filter([
+    'overview' => ADMIN_TABS['overview'],
     'review'   => $can('review') || $can('approve_members') ? ADMIN_TABS['review'] : null,
     'reports'  => $can('reports') ? ADMIN_TABS['reports'] : null,
     'users'    => $can('members') ? ADMIN_TABS['users'] : null,
@@ -78,6 +135,30 @@ if (!$isSiteAdmin && isset(ADMIN_TABS[$requestedTab]) && !isset($moderatorTabs[$
 $tab = isset($visibleTabs[$requestedTab]) ? $requestedTab : (string) array_key_first($visibleTabs ?: ['review' => '']);
 $q = input($_GET, 'q', 100);
 $editId = (int) ($_GET['edit'] ?? 0);
+$section = input($_GET, 'section', 20);
+$section = isset(ADMIN_SETTINGS_SECTIONS[$section]) ? $section : 'general';
+$settingsFind = input($_GET, 'find', 60);
+
+/**
+ * After a Settings save: back to the page and panel it came from, with its messages shown in
+ * that panel (not at the top of the page), so you can see what happened where you were.
+ */
+$settingsDone = static function (string $panel, ?string $inSection = null): never {
+    $inSection ??= ADMIN_SETTINGS_FIND[$panel][0] ?? 'general';
+    foreach (take_flashes() as $f) {
+        $_SESSION['panel_notes'][$panel][] = [$f['type'], $f['message']];
+    }
+    redirect('admin?tab=settings&section=' . $inSection . '#' . $panel);
+};
+/** The messages waiting for one Settings panel, shown (once) at its top. */
+$panelNotes = static function (string $panel): string {
+    $html = '';
+    foreach ($_SESSION['panel_notes'][$panel] ?? [] as [$noteType, $noteText]) {
+        $html .= '<p class="flash flash-' . e((string) $noteType) . '" role="' . ($noteType === 'error' ? 'alert' : 'status') . '">' . e((string) $noteText) . '</p>';
+    }
+    unset($_SESSION['panel_notes'][$panel]);
+    return $html;
+};
 
 // Add/edit forms re-show with these when validation fails.
 $formErrors = [];
@@ -100,7 +181,7 @@ if (is_post()) {
         http_response_code(403);
         exit('Moderators can only use the parts of moderation an admin has given them.');
     }
-    $back = 'admin?tab=' . $tab . ($q !== '' ? '&q=' . urlencode($q) : '');
+    $back = 'admin?tab=' . $tab . ($tab === 'settings' ? '&section=' . $section : '') . ($q !== '' ? '&q=' . urlencode($q) : '');
     $postId = (int) ($_POST['id'] ?? 0);
 
     if ($action === 'reauth') {
@@ -121,14 +202,11 @@ if (is_post()) {
         if ($inlineProblem !== '') {
             $message = 'Nothing was saved. ' . $inlineProblem;
             flash('error', $message);
-            if ($action === 'save_discord') {
-                $_SESSION['discord_notes'] = [['error', $message]];
+            $panels = ['save_discord' => 'discord-verification', 'save_chat' => 'community-chat', 'save_wallet' => 'wallet-passes'];
+            if (isset($panels[$action])) {
+                $settingsDone($panels[$action]); // the message shows in that panel
             }
-            if ($action === 'save_wallet') {
-                $_SESSION['wallet_notes'] = [['error', $message]];
-            }
-            $anchors = ['save_discord' => 'discord-verification', 'save_chat' => 'community-chat', 'save_wallet' => 'wallet-passes'];
-            redirect($back . '#' . ($anchors[$action] ?? 'admin-reauth'));
+            redirect($back . '#admin-reauth');
         }
         admin_mark_confirmed($admin);
     }
@@ -138,23 +216,23 @@ if (is_post()) {
         case 'cron_run_now':
             $report = run_cron(!empty($_POST['daily']));
             flash('success', 'Background tasks ran: ' . $report);
-            redirect('admin?tab=settings#cron');
+            $settingsDone('cron');
 
         case 'outbox_retry':
             $n = db()->exec("UPDATE outbox SET status = 'queued', attempts = 0, run_after = UTC_TIMESTAMP(), last_error = '' WHERE status = 'failed'");
             flash('success', (int) $n . ' failed message(s) will be tried again on the next run.');
-            redirect('admin?tab=settings#cron');
+            $settingsDone('cron');
 
         case 'outbox_clear_failed':
             $n = db()->exec("DELETE FROM outbox WHERE status = 'failed'");
             flash('success', (int) $n . ' failed message(s) removed.');
-            redirect('admin?tab=settings#cron');
+            $settingsDone('cron');
 
         case 'cron_new_key':
             set_setting('cron_key', bin2hex(random_bytes(24)));
             record_admin_action($adminId, 'new_cron_key', 'setting', null, 'Cron secret');
             flash('success', 'New cron secret made. Update the web address in your cron job, or the old one will stop working.');
-            redirect('admin?tab=settings#cron');
+            $settingsDone('cron');
 
         case 'updates_auto_save':
             set_setting('auto_updates', !empty($_POST['auto_updates']) ? '1' : '0');
@@ -194,119 +272,143 @@ if (is_post()) {
             redirect('admin?tab=updates');
 
         case 'settings':
-            $siteName = trim(input($_POST, 'site_name', 100));
-            if ($siteName === '') {
-                flash('error', 'Site name cannot be blank; the existing name was kept.');
-            } else {
-                set_setting('site_name', $siteName);
-            }
-            $oldSiteLogo = setting('site_logo') ?? '';
-            $newSiteLogo = null;
-            $siteLogoUploadFailed = false;
-            try {
-                $newSiteLogo = store_photo(is_array($_FILES['site_logo'] ?? null) ? $_FILES['site_logo'] : null);
-            } catch (RuntimeException $ex) {
-                $siteLogoUploadFailed = true;
-                flash('error', 'Logo was not changed: ' . $ex->getMessage());
-            }
-            if ($newSiteLogo !== null) {
-                try {
-                    set_setting('site_logo', $newSiteLogo);
-                } catch (PDOException $ex) {
-                    delete_photo($newSiteLogo);
-                    throw $ex;
+            // Each Settings page sends its own part (settings_part) and only that part is saved, so a
+            // box that isn't on the page is never switched off by accident. Without one, everything is saved.
+            $part = input($_POST, 'settings_part', 20);
+            $part = isset(ADMIN_SETTINGS_SECTIONS[$part]) ? $part : '';
+            $saving = static fn (string $which): bool => $part === '' || $part === $which;
+            $hasEnabledSubcategory = true;
+            if ($saving('general')) {
+                $siteName = trim(input($_POST, 'site_name', 100));
+                if ($siteName === '') {
+                    flash('error', 'Site name cannot be blank; the existing name was kept.');
+                } else {
+                    set_setting('site_name', $siteName);
                 }
-                delete_photo($oldSiteLogo);
-            } elseif (!$siteLogoUploadFailed && !empty($_POST['remove_site_logo'])) {
-                set_setting('site_logo', '');
-                delete_photo($oldSiteLogo);
-            }
-
-            $allCategories = categories();
-            $selectedCategories = is_array($_POST['categories'] ?? null)
-                ? array_values(array_intersect(array_keys($allCategories), array_filter($_POST['categories'], 'is_string')))
-                : [];
-            $allSubcategories = [];
-            foreach ($allCategories as $cat => $category) {
-                foreach (array_keys($category['subs']) as $sub) {
-                    $allSubcategories[] = "$cat/$sub";
+                // The logos: the main one (light mode), and optional ones for dark mode and high contrast.
+                $logoNames = ['site_logo' => 'Logo', 'site_logo_dark' => 'Dark mode logo', 'site_logo_contrast' => 'High contrast logo'];
+                foreach ($logoNames as $logoSetting => $logoName) {
+                    $oldSiteLogo = setting($logoSetting) ?? '';
+                    $newSiteLogo = null;
+                    $siteLogoUploadFailed = false;
+                    try {
+                        $newSiteLogo = store_photo(is_array($_FILES[$logoSetting] ?? null) ? $_FILES[$logoSetting] : null);
+                    } catch (RuntimeException $ex) {
+                        $siteLogoUploadFailed = true;
+                        flash('error', $logoName . ' was not changed: ' . $ex->getMessage());
+                    }
+                    if ($newSiteLogo !== null) {
+                        try {
+                            set_setting($logoSetting, $newSiteLogo);
+                        } catch (PDOException $ex) {
+                            delete_photo($newSiteLogo);
+                            throw $ex;
+                        }
+                        delete_photo($oldSiteLogo);
+                    } elseif (!$siteLogoUploadFailed && !empty($_POST['remove_' . $logoSetting])) {
+                        set_setting($logoSetting, '');
+                        delete_photo($oldSiteLogo);
+                    }
                 }
-            }
-            $selectedSubcategories = is_array($_POST['subcategories'] ?? null)
-                ? array_values(array_intersect($allSubcategories, array_filter($_POST['subcategories'], 'is_string')))
-                : [];
-            $hasEnabledSubcategory = false;
-            foreach ($selectedSubcategories as $key) {
-                [$cat] = explode('/', $key, 2);
-                if (in_array($cat, $selectedCategories, true)) {
-                    $hasEnabledSubcategory = true;
-                    break;
+                set_setting('logo_only', !empty($_POST['logo_only']) ? '1' : '0');
+                // Pride flags for the header and footer stripes: one each, or "random" from a ticked set.
+                foreach (PRIDE_FLAG_DEFAULTS as $where => $default) {
+                    $flagChoice = input($_POST, 'flag_' . $where, 30);
+                    set_setting('flag_' . $where, $flagChoice === 'random' || isset(PRIDE_FLAGS[$flagChoice]) ? $flagChoice : $default);
                 }
-            }
-            if (!$hasEnabledSubcategory) {
-                flash('error', 'At least one subcategory in an enabled category must stay switched on, so the category settings weren\'t changed.');
-            } else {
-                set_setting('disabled_categories', implode(',', array_diff(array_keys($allCategories), $selectedCategories)));
-                set_setting('disabled_subcategories', implode(',', array_diff($allSubcategories, $selectedSubcategories)));
-            }
-            // Pride flags for the header and footer stripes: one each, or "random" from a ticked set.
-            foreach (PRIDE_FLAG_DEFAULTS as $where => $default) {
-                $flagChoice = input($_POST, 'flag_' . $where, 30);
-                set_setting('flag_' . $where, $flagChoice === 'random' || isset(PRIDE_FLAGS[$flagChoice]) ? $flagChoice : $default);
-            }
-            $flagSet = is_array($_POST['flag_random_set'] ?? null) ? array_intersect($_POST['flag_random_set'], array_keys(PRIDE_FLAGS)) : [];
-            set_setting('flag_random_set', implode(',', array_values($flagSet)));
-            // Features, limits, privacy defaults, pausing, joining, badges and moderator permissions.
-            foreach (array_keys(FEATURE_SWITCHES) as $feature) {
-                set_setting('feature_' . $feature, !empty($_POST['feature_' . $feature]) ? '1' : '0');
-            }
-            // GIPHY: the key is kept like a password (blank keeps it); the rating limits what can be found.
-            if (!empty($_POST['clear_giphy_key'])) {
-                set_setting('giphy_api_key', '');
-            } elseif (($giphyKey = input($_POST, 'giphy_api_key', 100)) !== '') {
-                set_setting('giphy_api_key', preg_replace('/[^A-Za-z0-9]/', '', $giphyKey));
-            }
-            $gifRating = input($_POST, 'gif_rating', 10);
-            set_setting('gif_rating', isset(GIF_RATINGS[$gifRating]) ? $gifRating : 'pg');
-            foreach (TUNABLE_LIMITS as $limitKey => [, , , $limitMin, $limitMax]) {
-                if (isset($_POST['limit_' . $limitKey]) && is_scalar($_POST['limit_' . $limitKey]) && $_POST['limit_' . $limitKey] !== '') {
-                    set_setting('limit_' . $limitKey, (string) max($limitMin, min($limitMax, (int) $_POST['limit_' . $limitKey])));
+                $flagSet = is_array($_POST['flag_random_set'] ?? null) ? array_intersect($_POST['flag_random_set'], array_keys(PRIDE_FLAGS)) : [];
+                set_setting('flag_random_set', implode(',', array_values($flagSet)));
+                $exit = input($_POST, 'exit_url', 500);
+                if ($exit !== '' && (!preg_match('~^https://~i', $exit) || !filter_var($exit, FILTER_VALIDATE_URL))) {
+                    flash('error', 'The quick exit address must be a full web address starting with https://, so it wasn\'t changed.');
+                } else {
+                    set_setting('exit_url', $exit);
                 }
             }
-            set_setting('default_show_last_seen', !empty($_POST['default_show_last_seen']) ? '1' : '0');
-            set_setting('site_paused', !empty($_POST['site_paused']) ? '1' : '0');
-            set_setting('site_pause_message', input($_POST, 'site_pause_message', 300));
-            $joinMode = input($_POST, 'signup_mode', 10);
-            set_setting('signup_mode', in_array($joinMode, ['open', 'invite', 'closed'], true) ? $joinMode : 'open');
-            $badgesOn = is_array($_POST['badges_on'] ?? null) ? $_POST['badges_on'] : [];
-            set_setting('disabled_badges', implode(',', array_diff(array_keys(PROFILE_BADGES), $badgesOn)));
-            foreach (array_keys(MODERATOR_PERMISSIONS) as $permission) {
-                set_setting('mod_perm_' . $permission, !empty($_POST['mod_perm_' . $permission]) ? '1' : '0');
-            }
-            set_setting('members_only', !empty($_POST['members_only']) ? '1' : '0');
-            set_setting('wanted_enabled', !empty($_POST['wanted_enabled']) ? '1' : '0');
-            set_setting('public_meetups', !empty($_POST['public_meetups']) ? '1' : '0');
-            set_setting('require_approval', !empty($_POST['require_approval']) ? '1' : '0');
-            set_setting('require_member_approval', !empty($_POST['require_member_approval']) ? '1' : '0');
-            set_setting('demo_enabled', !empty($_POST['demo_enabled']) ? '1' : '0');
-            set_setting('join_question', input($_POST, 'join_question', 300));
-            // Suggested areas for area boxes: one per line, tidied and without repeats.
-            $suggestedAreas = [];
-            foreach (preg_split('/\R/u', input($_POST, 'area_suggestions', 10000)) ?: [] as $line) {
-                if (($line = trim($line)) !== '') {
-                    $suggestedAreas[mb_strtolower($line)] = mb_substr($line, 0, 100);
+            if ($saving('categories')) {
+                $allCategories = categories();
+                $selectedCategories = is_array($_POST['categories'] ?? null)
+                    ? array_values(array_intersect(array_keys($allCategories), array_filter($_POST['categories'], 'is_string')))
+                    : [];
+                $allSubcategories = [];
+                foreach ($allCategories as $cat => $category) {
+                    foreach (array_keys($category['subs']) as $sub) {
+                        $allSubcategories[] = "$cat/$sub";
+                    }
+                }
+                $selectedSubcategories = is_array($_POST['subcategories'] ?? null)
+                    ? array_values(array_intersect($allSubcategories, array_filter($_POST['subcategories'], 'is_string')))
+                    : [];
+                $hasEnabledSubcategory = false;
+                foreach ($selectedSubcategories as $key) {
+                    [$cat] = explode('/', $key, 2);
+                    if (in_array($cat, $selectedCategories, true)) {
+                        $hasEnabledSubcategory = true;
+                        break;
+                    }
+                }
+                if (!$hasEnabledSubcategory) {
+                    flash('error', 'At least one subcategory in an enabled category must stay switched on, so the category settings weren\'t changed.');
+                } else {
+                    set_setting('disabled_categories', implode(',', array_diff(array_keys($allCategories), $selectedCategories)));
+                    set_setting('disabled_subcategories', implode(',', array_diff($allSubcategories, $selectedSubcategories)));
                 }
             }
-            set_setting('area_suggestions', implode("\n", array_slice(array_values($suggestedAreas), 0, 300)));
-            set_setting('auto_archive_days', (string) max(0, min(3650, (int) input($_POST, 'auto_archive_days', 5))));
-            $exit = input($_POST, 'exit_url', 500);
-            if ($exit !== '' && (!preg_match('~^https://~i', $exit) || !filter_var($exit, FILTER_VALIDATE_URL))) {
-                flash('error', 'The quick exit address must be a full web address starting with https://, so it wasn\'t changed.');
-            } else {
-                set_setting('exit_url', $exit);
+            if ($saving('features')) {
+                foreach (array_keys(FEATURE_SWITCHES) as $feature) {
+                    set_setting('feature_' . $feature, !empty($_POST['feature_' . $feature]) ? '1' : '0');
+                }
+                // GIPHY: the key is kept like a password (blank keeps it); the rating limits what can be found.
+                if (!empty($_POST['clear_giphy_key'])) {
+                    set_setting('giphy_api_key', '');
+                } elseif (($giphyKey = input($_POST, 'giphy_api_key', 100)) !== '') {
+                    set_setting('giphy_api_key', preg_replace('/[^A-Za-z0-9]/', '', $giphyKey));
+                }
+                $gifRating = input($_POST, 'gif_rating', 10);
+                set_setting('gif_rating', isset(GIF_RATINGS[$gifRating]) ? $gifRating : 'pg');
+                foreach (TUNABLE_LIMITS as $limitKey => [, , , $limitMin, $limitMax]) {
+                    if (isset($_POST['limit_' . $limitKey]) && is_scalar($_POST['limit_' . $limitKey]) && $_POST['limit_' . $limitKey] !== '') {
+                        set_setting('limit_' . $limitKey, (string) max($limitMin, min($limitMax, (int) $_POST['limit_' . $limitKey])));
+                    }
+                }
+                set_setting('wanted_enabled', !empty($_POST['wanted_enabled']) ? '1' : '0');
+                set_setting('demo_enabled', !empty($_POST['demo_enabled']) ? '1' : '0');
+                set_setting('auto_archive_days', (string) max(0, min(3650, (int) input($_POST, 'auto_archive_days', 5))));
             }
-            record_admin_action($adminId, 'save_settings', 'setting', null, 'Site settings');
-            flash('success', $hasEnabledSubcategory ? 'Settings saved.' : 'Other settings saved.');
+            if ($saving('joining')) {
+                set_setting('default_show_last_seen', !empty($_POST['default_show_last_seen']) ? '1' : '0');
+                set_setting('site_paused', !empty($_POST['site_paused']) ? '1' : '0');
+                set_setting('site_pause_message', input($_POST, 'site_pause_message', 300));
+                $joinMode = input($_POST, 'signup_mode', 10);
+                set_setting('signup_mode', in_array($joinMode, ['open', 'invite', 'closed'], true) ? $joinMode : 'open');
+                $badgesOn = is_array($_POST['badges_on'] ?? null) ? $_POST['badges_on'] : [];
+                set_setting('disabled_badges', implode(',', array_diff(array_keys(PROFILE_BADGES), $badgesOn)));
+                set_setting('members_only', !empty($_POST['members_only']) ? '1' : '0');
+                set_setting('public_meetups', !empty($_POST['public_meetups']) ? '1' : '0');
+                set_setting('require_member_approval', !empty($_POST['require_member_approval']) ? '1' : '0');
+                set_setting('join_question', input($_POST, 'join_question', 300));
+                // Suggested areas for area boxes: one per line, tidied and without repeats.
+                $suggestedAreas = [];
+                foreach (preg_split('/\R/u', input($_POST, 'area_suggestions', 10000)) ?: [] as $line) {
+                    if (($line = trim($line)) !== '') {
+                        $suggestedAreas[mb_strtolower($line)] = mb_substr($line, 0, 100);
+                    }
+                }
+                set_setting('area_suggestions', implode("\n", array_slice(array_values($suggestedAreas), 0, 300)));
+            }
+            if ($saving('moderation')) {
+                foreach (array_keys(MODERATOR_PERMISSIONS) as $permission) {
+                    set_setting('mod_perm_' . $permission, !empty($_POST['mod_perm_' . $permission]) ? '1' : '0');
+                }
+                set_setting('require_approval', !empty($_POST['require_approval']) ? '1' : '0');
+            }
+            record_admin_action($adminId, 'save_settings', 'setting', null, 'Site settings' . ($part !== '' ? ': ' . ADMIN_SETTINGS_SECTIONS[$part] : ''));
+            if ($part !== 'categories' || $hasEnabledSubcategory) {
+                flash('success', $part !== '' ? ADMIN_SETTINGS_SECTIONS[$part] . ' saved.' : ($hasEnabledSubcategory ? 'Settings saved.' : 'Other settings saved.'));
+            }
+            if ($part !== '') {
+                $settingsDone('settings-' . $part, $part);
+            }
             redirect($back);
 
         case 'save_word_lists':
@@ -321,7 +423,7 @@ if (is_post()) {
             set_setting('review_terms', implode("\n", parse_word_list(input($_POST, 'review_terms', 20000))));
             record_admin_action($adminId, 'save_word_lists', 'settings', null, 'Word lists');
             flash('success', $message . ' They apply to new and edited listings, bundles and wanted posts.');
-            redirect('admin?tab=settings#word-lists');
+            $settingsDone('word-lists');
 
         case 'save_trusted_links':
             // Websites whose links open straight away, without the "You're leaving" page.
@@ -330,7 +432,7 @@ if (is_post()) {
             record_admin_action($adminId, 'save_trusted_links', 'settings', null, 'Trusted websites');
             flash($refusedLinks ? 'error' : 'success', ($trustedLinks ? 'Trusted websites saved (' . count($trustedLinks) . ').' : 'Trusted websites cleared: every link to another website shows the warning.')
                 . ($refusedLinks ? ' Not added, because they aren\'t a website or are too broad: ' . implode(', ', array_slice($refusedLinks, 0, 10)) . '.' : ''));
-            redirect('admin?tab=settings#trusted-links');
+            $settingsDone('trusted-links');
 
         /* --- Community chat (Discord / Matrix) --- */
         case 'save_chat':
@@ -378,7 +480,7 @@ if (is_post()) {
             flash('success', 'Community chat settings saved.'
                 . ((setting('chat_post_listings') === '1' || setting('chat_post_events') === '1') && !chat_targets()
                     ? ' Nothing will be posted until a Discord webhook or a complete Matrix room is added.' : ''));
-            redirect('admin?tab=settings#community-chat');
+            $settingsDone('community-chat');
 
         case 'test_chat':
             // One chat (target=discord or matrix, from its own button), or every one set up.
@@ -405,8 +507,8 @@ if (is_post()) {
                     $notes[] = ['error', 'The ' . CHAT_TARGET_NAMES[$target] . ' test message failed: ' . $ex->getMessage()];
                 }
             }
-            $_SESSION['chat_notes'] = $notes;
-            redirect('admin?tab=settings#community-chat');
+            $_SESSION['panel_notes']['community-chat'] = $notes;
+            $settingsDone('community-chat');
 
         /* --- Discord verification --- */
         case 'save_discord':
@@ -462,8 +564,8 @@ if (is_post()) {
             $notes[] = [$problems ? 'info' : 'success', ($problems ? 'The other Discord settings were saved. ' : 'Discord settings saved. ')
                 . 'Now: ' . ($saved['enabled'] ? 'on' : 'off') . '; ' . count($saved['role_ids']) . ' role' . (count($saved['role_ids']) === 1 ? '' : 's')
                 . '; invite link ' . ($saved['invite'] !== '' ? $saved['invite'] : 'none') . '.'];
-            $_SESSION['discord_notes'] = $notes;
-            redirect('admin?tab=settings#discord-verification');
+            $_SESSION['panel_notes']['discord-verification'] = $notes;
+            $settingsDone('discord-verification');
 
         /* --- Wallet passes (Apple Wallet, Google Wallet) --- */
         case 'save_wallet':
@@ -539,13 +641,13 @@ if (is_post()) {
                 'Apple Wallet ' . ($appleOn ? 'on' : 'off') . '; Google Wallet ' . ($googleOn ? 'on' : 'off'));
             $notes[] = [$notes ? 'info' : 'success', ($notes ? 'Everything else was saved. ' : 'Wallet settings saved. ')
                 . 'Now: Apple Wallet ' . ($appleOn ? 'on' : 'off') . ', Google Wallet ' . ($googleOn ? 'on' : 'off') . '.'];
-            $_SESSION['wallet_notes'] = $notes;
-            redirect('admin?tab=settings#wallet-passes');
+            $_SESSION['panel_notes']['wallet-passes'] = $notes;
+            $settingsDone('wallet-passes');
 
         case 'discord_recheck_now':
             if (!discord_recheck_ready()) {
                 flash('error', 'Re-checking needs a bot token, and Discord verification set up and switched on.');
-                redirect('admin?tab=settings#discord-verification');
+                $settingsDone('discord-verification');
             }
             db()->exec('UPDATE users SET discord_checked_at = NULL WHERE discord_id IS NOT NULL');
             [$checked, $approvedNow, $sentBack] = discord_recheck_scan(microtime(true) + 20);
@@ -554,7 +656,7 @@ if (is_post()) {
                 ? 'Discord didn\'t answer the role check: ' . $error . '. Check the bot token, and that the bot has been added to the server.'
                 : "Checked {$checked} member(s): {$approvedNow} approved, {$sentBack} sent back for approval."
                     . ($checked >= DISCORD_RECHECK_BATCH ? ' The rest are checked by cron over the next few runs.' : ''));
-            redirect('admin?tab=settings#discord-verification');
+            $settingsDone('discord-verification');
 
         case 'delete_listing':
             $stmt = db()->prepare('SELECT id, title FROM listings WHERE id = ?');
@@ -672,12 +774,12 @@ if (is_post()) {
         case 'create_invite':
             $inviteCode = create_invite_code($adminId, (int) ($_POST['uses'] ?? 1), (int) ($_POST['days'] ?? 14), input($_POST, 'note', 100));
             flash('success', 'Invite code made: ' . $inviteCode . '. Give it to the person you\'re inviting.');
-            redirect('admin?tab=settings#invites');
+            $settingsDone('invites');
 
         case 'revoke_invite':
             db()->prepare('DELETE FROM invite_codes WHERE code = ?')->execute([normalise_invite_code(input($_POST, 'code', 30))]);
             flash('success', 'Invite code cancelled.');
-            redirect('admin?tab=settings#invites');
+            $settingsDone('invites');
 
         case 'resolve_report':
         case 'dismiss_report':
@@ -1167,8 +1269,64 @@ $like = '%' . like_escape($q) . '%';
 $users = $listings = $meetups = $charities = $pending = $pendingMembers = $reports = $activity = [];
 $pendingBundles = $announcements = [];
 $communityStats = null;
+$overviewTodo = $overviewAlerts = [];
 
-if ($tab === 'review') {
+// Settings search without JavaScript: one match goes straight there; more are listed on the page.
+if ($tab === 'settings' && $settingsFind !== '') {
+    $settingsMatches = admin_settings_find($settingsFind);
+    if (count($settingsMatches) === 1) {
+        $only = array_key_first($settingsMatches);
+        redirect('admin?tab=settings&section=' . ADMIN_SETTINGS_FIND[$only][0] . '#' . $only);
+    }
+}
+
+if ($tab === 'overview') {
+    // One glance at what needs doing: each count is a link to where it's done.
+    $plural = static fn (int $n, string $one, string $many): string => $n . ' ' . ($n === 1 ? $one : $many);
+    if ($can('approve_members') && ($n = pending_member_count())) {
+        $overviewTodo[] = [$plural($n, 'member waiting', 'members waiting'), 'admin?tab=review'];
+    }
+    if ($can('review') && ($n = pending_count())) {
+        $overviewTodo[] = [$plural($n, 'listing to review', 'listings to review'), 'admin?tab=review'];
+    }
+    if ($can('reports') && ($n = (int) db()->query("SELECT COUNT(*) FROM member_reports WHERE status = 'open'")->fetchColumn())) {
+        $overviewTodo[] = [$plural($n, 'open report', 'open reports'), 'admin?tab=reports'];
+    }
+    if ($isSiteAdmin) {
+        if ($n = outbox_stats()['failed']) {
+            $overviewTodo[] = [$plural($n, 'message failed to send', 'messages failed to send'), 'admin?tab=settings&section=maintenance#cron'];
+        }
+        // Anything about the site itself that needs an admin: [error|info, what, link].
+        if (site_paused()) {
+            $overviewAlerts[] = ['info', 'The site is paused: no new listings, messages or sign-ups.', 'admin?tab=settings&section=joining#privacy-joining'];
+        }
+        if (!cron_running()) {
+            $overviewAlerts[] = ['info', (setting('cron_last_run') ?? '') !== ''
+                ? 'Cron isn\'t running (last run ' . nice_date((string) setting('cron_last_run')) . '). Emails and alerts are sent straight away instead, and daily jobs wait.'
+                : 'Cron isn\'t set up. Emails and alerts are sent straight away instead, and daily jobs (digests, reminders, tidying up) don\'t run.',
+                'admin?tab=settings&section=maintenance#cron'];
+        }
+        if (!mail_enabled()) {
+            $overviewAlerts[] = ['error', 'Email isn\'t set up, so the site can\'t send password resets or email notifications.', 'admin?tab=email'];
+        }
+        if (($release = app_update_cached_release()) && app_update_is_newer($release)) {
+            $overviewAlerts[] = ['info', 'An update is available: ' . $release['tag_name'] . ' (you have ' . app_version() . ').', 'admin?tab=updates'];
+        }
+        foreach (wallet_cert_warnings() as $certWarning) {
+            $overviewAlerts[] = ['error', $certWarning, 'admin?tab=settings&section=connections#wallet-passes'];
+        }
+        $discordError = explode('|', setting('discord_last_error') ?? '', 2);
+        if (($discordError[1] ?? '') !== '') {
+            $overviewAlerts[] = ['error', 'The last Discord role re-check failed: ' . $discordError[1] . '.', 'admin?tab=settings&section=connections#discord-verification'];
+        }
+        $health = array_count_values(array_column(site_health_checks(), 'status'));
+        if (($health['fail'] ?? 0) || ($health['warn'] ?? 0)) {
+            $overviewAlerts[] = [($health['fail'] ?? 0) ? 'error' : 'info', 'Site health: '
+                . implode(', ', array_filter([($health['fail'] ?? 0) ? $plural($health['fail'], 'problem stops a feature working', 'problems stop features working') : '',
+                    ($health['warn'] ?? 0) ? $plural($health['warn'], 'thing is worth a look', 'things are worth a look') : ''])) . '.', 'admin?tab=health'];
+        }
+    }
+} elseif ($tab === 'review') {
     if ($can('approve_members')) {
         $pendingMembers = db()->query(
             "SELECT * FROM users WHERE approval = 'pending' AND is_banned = 0 ORDER BY created_at"
@@ -1315,7 +1473,33 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
     </form>
 <?php endif; ?>
 
-<?php if ($tab === 'review'): ?>
+<?php if ($tab === 'overview'): ?>
+    <section class="admin-panel wide-panel overview-panel" aria-labelledby="overview-todo">
+        <h2 id="overview-todo">Waiting for the team</h2>
+        <?php if ($overviewTodo): ?>
+            <p class="overview-todo">
+                <?php foreach ($overviewTodo as $i => [$todoText, $todoLink]): ?><?= $i ? ' <span aria-hidden="true">·</span> ' : '' ?><a href="<?= e($todoLink) ?>"><?= e($todoText) ?></a><?php endforeach; ?>
+            </p>
+        <?php else: ?>
+            <p class="flash flash-success" role="status">Nothing's waiting: no members or listings to review, and no open reports.</p>
+        <?php endif; ?>
+    </section>
+    <?php if ($isSiteAdmin): ?>
+        <section class="admin-panel wide-panel overview-panel" aria-labelledby="overview-site">
+            <h2 id="overview-site">The site</h2>
+            <?php if ($overviewAlerts): ?>
+                <ul class="overview-alerts">
+                    <?php foreach ($overviewAlerts as [$alertType, $alertText, $alertLink]): ?>
+                        <li class="flash flash-<?= e($alertType) ?>"><a href="<?= e($alertLink) ?>"><?= e($alertText) ?></a></li>
+                    <?php endforeach; ?>
+                </ul>
+            <?php else: ?>
+                <p class="flash flash-success" role="status">All clear: cron is running, email is set up, no update is waiting and Site health has nothing to report.</p>
+            <?php endif; ?>
+        </section>
+    <?php endif; ?>
+
+<?php elseif ($tab === 'review'): ?>
     <?= render_reason_list('listing-reasons', REVIEW_REASONS_LISTING) ?>
     <?= render_reason_list('member-reasons', REVIEW_REASONS_MEMBER) ?>
     <?php if ($can('approve_members') && ($pendingMembers || member_approval_on())): ?>
@@ -1372,7 +1556,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
     <?php endif; ?>
 
     <?php if (setting('require_approval') !== '1'): ?>
-        <p class="flash flash-info">Review is switched off, so new listings go live straight away.<?= $isSiteAdmin ? ' Turn it on in <a href="admin?tab=settings">Settings</a>.' : '' ?><?= $pending ? ' The listings below were submitted while it was on.' : '' ?></p>
+        <p class="flash flash-info">Review is switched off, so new listings go live straight away.<?= $isSiteAdmin ? ' Turn it on in <a href="admin?tab=settings&amp;section=moderation#listing-review">Settings → Moderation</a>.' : '' ?><?= $pending ? ' The listings below were submitted while it was on.' : '' ?></p>
     <?php endif; ?>
     <h2>Listings</h2>
     <?php if (!$pending): ?>
@@ -1753,568 +1937,701 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
     <?php endif; ?>
 
 <?php elseif ($tab === 'settings'): ?>
-    <form method="post" class="admin-panel" enctype="multipart/form-data">
-        <?= csrf_field() ?>
-        <input type="hidden" name="action" value="settings">
-        <h2>Site branding</h2>
-        <label for="site_name">Site name</label>
-        <input id="site_name" name="site_name" maxlength="100" value="<?= e(site_name()) ?>" required>
-        <label for="site_logo">Site logo <span class="hint">JPEG, PNG, WebP or GIF; compressed on upload</span></label>
-        <input id="site_logo" name="site_logo" type="file" accept="image/jpeg,image/png,image/webp,image/gif">
-        <?php if ($siteLogo = photo_url(setting('site_logo'))): ?>
-            <p class="hint">Current logo</p>
-            <img class="site-logo-preview" src="<?= e($siteLogo) ?>" alt="Current site logo">
-            <label class="check"><input type="checkbox" name="remove_site_logo" value="1"> <span>Remove current logo</span></label>
-        <?php endif; ?>
-
-        <fieldset class="flag-settings">
-            <legend>Pride flags</legend>
-            <p class="hint">The thin stripes under the header and above the footer. Choose a flag for each, or “Random” to show a different one from the ticked flags on each page.</p>
-            <?php $savedSet = array_filter(explode(',', (string) (setting('flag_random_set') ?? ''))); ?>
-            <?php foreach (['header' => 'Under the header', 'footer' => 'Above the footer'] as $where => $label):
-                $current = (string) (setting('flag_' . $where) ?? '');
-                $current = $current === 'random' || isset(PRIDE_FLAGS[$current]) ? $current : PRIDE_FLAG_DEFAULTS[$where]; ?>
-                <label for="flag_<?= $where ?>"><?= e($label) ?></label>
-                <select id="flag_<?= $where ?>" name="flag_<?= $where ?>">
-                    <option value="random" <?= $current === 'random' ? 'selected' : '' ?>>Random (from the flags ticked below)</option>
-                    <?php foreach (PRIDE_FLAGS as $flagKey => [$flagName]): ?>
-                        <option value="<?= e($flagKey) ?>" <?= $current === $flagKey ? 'selected' : '' ?>><?= e($flagName) ?></option>
-                    <?php endforeach; ?>
-                </select>
-            <?php endforeach; ?>
-            <p class="hint flag-set-hint">Flags to pick from for “Random” <span>(none ticked means all of them)</span></p>
-            <div class="flag-grid">
-                <?php foreach (PRIDE_FLAGS as $flagKey => [$flagName, $flagCredit]): ?>
-                    <label class="check flag-choice">
-                        <input type="checkbox" name="flag_random_set[]" value="<?= e($flagKey) ?>" <?= in_array($flagKey, $savedSet, true) ? 'checked' : '' ?>>
-                        <span class="flag-swatch flag-<?= e(str_replace('_', '-', $flagKey)) ?>" aria-hidden="true"></span>
-                        <span><?= e($flagName) ?> <span class="hint"><?= e($flagCredit) ?></span></span>
-                    </label>
-                <?php endforeach; ?>
-            </div>
-        </fieldset>
-
-        <fieldset class="option-settings">
-            <legend>Features</legend>
-            <p class="hint">Communities differ: switch off anything you'd rather not have. Nothing is deleted, and switching back on brings it back.</p>
-            <?php foreach (FEATURE_SWITCHES as $feature => [$featureLabel, $featureHint]): ?>
-                <label class="check">
-                    <input type="checkbox" name="feature_<?= e($feature) ?>" value="1" <?= feature_on($feature) ? 'checked' : '' ?>>
-                    <span><strong><?= e($featureLabel) ?></strong><br><span class="hint"><?= e($featureHint) ?></span></span>
-                </label>
-            <?php endforeach; ?>
-            <?php $giphySaved = trim((string) (setting('giphy_api_key') ?? '')) !== ''; ?>
-            <label for="giphy_api_key">GIPHY API key <span class="hint">for GIFs in messages; free from developers.giphy.com (create an API app)</span></label>
-            <input id="giphy_api_key" name="giphy_api_key" type="password" maxlength="100" autocomplete="off" placeholder="<?= $giphySaved ? 'Saved. Leave blank to keep it' : 'Paste your free GIPHY API key' ?>">
-            <?php if ($giphySaved): ?><label class="check"><input type="checkbox" name="clear_giphy_key" value="1"> Remove the saved key (turns GIFs off)</label><?php endif; ?>
-            <label for="gif_rating">Most a GIF can be rated</label>
-            <select id="gif_rating" name="gif_rating">
-                <?php $savedRating = (string) (setting('gif_rating') ?? 'pg'); foreach (GIF_RATINGS as $rating => $ratingLabel): ?>
-                    <option value="<?= e($rating) ?>" <?= $savedRating === $rating ? 'selected' : '' ?>><?= e($ratingLabel) ?></option>
-                <?php endforeach; ?>
-            </select>
-            <p class="hint">Searches are made by this server, so GIPHY never sees your members' addresses, and a GIF that's sent is saved like a message photo. GIPHY's free key allows a limited number of searches an hour across the site; ask GIPHY for a production key (also free) if you run out.</p>
-        </fieldset>
-
-        <fieldset class="option-settings">
-            <legend>Limits</legend>
-            <div class="limit-grid">
-                <?php foreach (TUNABLE_LIMITS as $limitKey => [$limitLabel, $limitHint, , $limitMin, $limitMax]): ?>
-                    <div>
-                        <label for="limit_<?= e($limitKey) ?>"><?= e($limitLabel) ?></label>
-                        <input id="limit_<?= e($limitKey) ?>" name="limit_<?= e($limitKey) ?>" type="number" inputmode="numeric" min="<?= $limitMin ?>" max="<?= $limitMax ?>" value="<?= site_limit($limitKey) ?>">
-                        <?php if ($limitHint !== ''): ?><p class="hint"><?= e($limitHint) ?></p><?php endif; ?>
-                    </div>
-                <?php endforeach; ?>
-            </div>
-        </fieldset>
-
-        <fieldset class="option-settings">
-            <legend>Privacy and joining</legend>
-            <label class="check">
-                <input type="checkbox" name="default_show_last_seen" value="1" <?= default_show_last_seen() ? 'checked' : '' ?>>
-                <span><strong>New members start with “show my last seen time” on</strong><br>
-                <span class="hint">It also lets people see when they're typing and roughly how quickly they reply. Untick to have new members start private; they can still switch it on. Existing members keep their choice.</span></span>
-            </label>
-            <label for="signup_mode">Who can join</label>
-            <select id="signup_mode" name="signup_mode">
-                <option value="open" <?= signup_mode() === 'open' ? 'selected' : '' ?>>Anyone can sign up</option>
-                <option value="invite" <?= signup_mode() === 'invite' ? 'selected' : '' ?>>Invite only (needs an invite code, made below)</option>
-                <option value="closed" <?= signup_mode() === 'closed' ? 'selected' : '' ?>>Closed: nobody new can join</option>
-            </select>
-            <label class="check">
-                <input type="checkbox" name="site_paused" value="1" <?= site_paused() ? 'checked' : '' ?>>
-                <span><strong>Pause the site</strong><br>
-                <span class="hint">Everything stays readable, but no new listings, messages or sign-ups (admins aren't affected). Useful during a spam wave or while moving hosts.</span></span>
-            </label>
-            <label for="site_pause_message">Message while paused <span class="hint">shown at the top of every page</span></label>
-            <input id="site_pause_message" name="site_pause_message" maxlength="300" value="<?= e((string) (setting('site_pause_message') ?? '')) ?>" placeholder="<?= e(site_pause_message()) ?>">
-        </fieldset>
-
-        <fieldset class="option-settings">
-            <legend>Badges</legend>
-            <p class="hint">Untick a badge to stop showing it anywhere. Event host and Welcomer are given by hand in the Members tab.</p>
-            <div class="flag-grid">
-                <?php $offBadges = site_disabled_badges(); foreach (PROFILE_BADGES as $badgeKey => [$badgeIcon, $badgeTone]): ?>
-                    <label class="check badge-choice">
-                        <input type="checkbox" name="badges_on[]" value="<?= e($badgeKey) ?>" <?= in_array($badgeKey, $offBadges, true) ? '' : 'checked' ?>>
-                        <span class="pbadge pbadge-<?= e($badgeTone) ?>" aria-hidden="true"><span class="pbadge-icon"><?= $badgeIcon ?></span></span>
-                        <span><?= e(PROFILE_BADGE_NAMES[$badgeKey]) ?></span>
-                    </label>
-                <?php endforeach; ?>
-            </div>
-        </fieldset>
-
-        <fieldset class="option-settings">
-            <legend>What moderators can do</legend>
-            <p class="hint">Admins can always do everything. Suspending, admin rights, settings and badges given by hand stay with admins.</p>
-            <?php foreach (MODERATOR_PERMISSIONS as $permission => [$permissionLabel, $permissionDefault]):
-                $permissionSaved = setting('mod_perm_' . $permission);
-                $permissionOn = $permissionSaved === null || $permissionSaved === '' ? $permissionDefault : $permissionSaved === '1'; ?>
-                <label class="check"><input type="checkbox" name="mod_perm_<?= e($permission) ?>" value="1" <?= $permissionOn ? 'checked' : '' ?>> <?= e($permissionLabel) ?></label>
-            <?php endforeach; ?>
-        </fieldset>
-        <label class="check">
-            <input type="checkbox" name="members_only" value="1" <?= members_only() ? 'checked' : '' ?>>
-            <span><strong>Members only</strong><br>
-            <span class="hint">Only logged-in members can browse, see listings, and see events &amp; places. Visitors can still read the house rules, log in and join.</span></span>
-        </label>
-        <label class="check">
-            <input type="checkbox" name="wanted_enabled" value="1" <?= wanted_enabled() ? 'checked' : '' ?>>
-            <span><strong>Wanted section</strong><br>
-            <span class="hint">Lets members post what they're looking for and get offers and match alerts. Off by default. Switching it off hides the Wanted menu and pages and stops alerts. Existing wanted posts are kept and come back if you switch it on again.</span></span>
-        </label>
-        <label class="check">
-            <input type="checkbox" name="public_meetups" value="1" <?= public_meetups_enabled() ? 'checked' : '' ?>>
-            <span><strong>Show events &amp; places to visitors</strong><br>
-            <span class="hint">Turn this off to hide meetup pages and details from visitors. Approved members can still see them and use them on listings.</span></span>
-        </label>
-        <label class="check">
-            <input type="checkbox" name="require_approval" value="1" <?= setting('require_approval') === '1' ? 'checked' : '' ?>>
-            <span><strong>Review new listings before they go live</strong><br>
-            <span class="hint">New listings, and changes to live ones, wait in the Review tab until an admin or moderator approves them. Listers get a message when you approve or reject. Admins' own listings go live straight away.</span></span>
-        </label>
-        <label class="check">
-            <input type="checkbox" name="require_member_approval" value="1" <?= member_approval_on() ? 'checked' : '' ?>>
-            <span><strong>Approve new members before they can take part</strong><br>
-            <span class="hint">New sign-ups wait in the Review tab. Until you approve them they can log in but can't browse a members-only site, list things or send messages. Existing members aren't affected.</span></span>
-        </label>
-        <label class="check">
-            <input type="checkbox" name="demo_enabled" value="1" <?= setting('demo_enabled') === '1' ? 'checked' : '' ?>>
-            <span><strong>Enable the demo</strong><br>
-            <span class="hint">Lets visitors look around the real site as an example member, with made-up listings in every category, messages, an offer and a meet-up. It uses separate example data, so no real members or listings ever appear, and it's look-only: nothing can be changed, and everything resets when they exit. Off by default.</span></span>
-        </label>
-        <label for="exit_url">Quick exit address <span class="hint">where the "Exit site" button and pressing Esc twice go</span></label>
-        <input id="exit_url" name="exit_url" maxlength="500" value="<?= e(setting('exit_url') ?? '') ?>" placeholder="<?= e(exit_url()) ?>">
-        <p class="hint">Pick an everyday site that won't draw attention, such as a weather or news page. Leave blank for BBC Weather.</p>
-
-        <label for="auto_archive_days">Archive old conversations automatically <span class="hint">days after the last message, for items that are sold or removed. 0 means never</span></label>
-        <input id="auto_archive_days" name="auto_archive_days" type="number" min="0" max="3650" step="1" inputmode="numeric" value="<?= auto_archive_days() ?>">
-        <p class="hint">Archived conversations leave members' inboxes but aren't deleted. Members can still open them under Messages → Archived, and a new message brings them back. Members can also archive conversations themselves at any time.</p>
-
-        <label for="join_question">Question for new members <span class="hint">shown on the join form when member approval is on; answering is optional</span></label>
-        <input id="join_question" name="join_question" maxlength="300" value="<?= e(setting('join_question') ?? '') ?>" placeholder="<?= e(join_question()) ?>">
-
-        <label for="area_suggestions">Suggested areas <span class="hint">one per line, e.g. towns or neighbourhoods near you; offered as people type in area boxes</span></label>
-        <textarea id="area_suggestions" name="area_suggestions" rows="4" placeholder="e.g. Gloucester&#10;Cheltenham&#10;Stroud"><?= e(setting('area_suggestions') ?? '') ?></textarea>
-        <p class="hint">Areas members have chosen to show on their profiles or listings, used by at least <?= AREA_SUGGESTION_MIN_MEMBERS ?> different members are suggested too, so a suggestion never points to just one person.</p>
-        <fieldset class="category-toggles">
-            <legend>Categories and subcategories</legend>
-            <p class="hint">Untick a category or subcategory to hide it from browsing, the list-something form and the house rules page. Existing listings are kept, not deleted, and come back if you tick it again.</p>
-            <?php $disabled = disabled_categories(); ?>
-            <?php $disabledSubcategories = disabled_subcategories(); ?>
-            <div class="category-grid">
-                <?php foreach (categories() as $slug => $c): ?>
-                    <div class="category-group">
-                        <label class="check">
-                            <input type="checkbox" name="categories[]" value="<?= e($slug) ?>" <?= in_array($slug, $disabled, true) ? '' : 'checked' ?>>
-                            <strong><?= e($c['name']) ?></strong>
-                        </label>
-                        <div class="subcategory-toggles">
-                            <?php foreach ($c['subs'] as $subSlug => $sub): $key = "$slug/$subSlug"; ?>
-                                <label class="check">
-                                    <input type="checkbox" name="subcategories[]" value="<?= e($key) ?>" <?= in_array($key, $disabledSubcategories, true) ? '' : 'checked' ?>>
-                                    <span><?= e($sub['name']) ?></span>
-                                </label>
-                            <?php endforeach; ?>
-                        </div>
-                    </div>
-                <?php endforeach; ?>
-            </div>
-        </fieldset>
-
-        <button type="submit" class="button">Save settings</button>
-    </form>
-
-    <section class="admin-panel" id="invites">
-        <h2>Invite codes</h2>
-        <p class="hint">For invite-only joining (<em>Who can join</em> above). Each code works the number of times you choose, until it expires. Codes are easy to read out: no 0/O or 1/I.</p>
-        <form method="post" class="invite-form">
-            <?= csrf_field() ?>
-            <input type="hidden" name="action" value="create_invite">
-            <label for="invite_uses">Uses</label>
-            <input id="invite_uses" name="uses" type="number" min="1" max="1000" value="1">
-            <label for="invite_days">Expires after (days, 0 = never)</label>
-            <input id="invite_days" name="days" type="number" min="0" max="365" value="14">
-            <label for="invite_note">Note <span class="hint">only the team sees this, e.g. who it's for</span></label>
-            <input id="invite_note" name="note" maxlength="100">
-            <button type="submit" class="button small">Make an invite code</button>
+    <nav class="tabs settings-nav" aria-label="Settings pages">
+        <?php foreach (ADMIN_SETTINGS_SECTIONS as $settingsKey => $settingsLabel): ?>
+            <a href="admin?tab=settings&amp;section=<?= e($settingsKey) ?>" <?= $section === $settingsKey ? 'aria-current="page"' : '' ?>><?= e($settingsLabel) ?></a>
+        <?php endforeach; ?>
+    </nav>
+    <?php $settingsMatches = $settingsFind !== '' ? admin_settings_find($settingsFind) : []; ?>
+    <div class="settings-find" data-settings-find>
+        <form method="get" action="admin" role="search">
+            <input type="hidden" name="tab" value="settings">
+            <input type="hidden" name="section" value="<?= e($section) ?>">
+            <label class="sr-only" for="settings-find-box">Search settings</label>
+            <input id="settings-find-box" name="find" type="search" maxlength="60" autocomplete="off" value="<?= e($settingsFind) ?>"
+                   placeholder="Search settings, e.g. discord or invite" aria-controls="settings-find-results" data-settings-find-input>
+            <button type="submit" class="button small ghost">Find</button>
         </form>
-        <?php $invites = db()->query('SELECT i.*, u.username AS made_by FROM invite_codes i LEFT JOIN users u ON u.id = i.created_by ORDER BY i.created_at DESC LIMIT 50')->fetchAll(); ?>
-        <?php if ($invites): ?>
-            <div class="table-wrap">
-                <table class="list-table">
-                    <thead><tr><th>Code</th><th>Uses left</th><th>Expires</th><th>Note</th><th></th></tr></thead>
-                    <tbody>
-                    <?php foreach ($invites as $invite): $expired = $invite['expires_at'] !== null && strtotime($invite['expires_at'] . ' UTC') < time(); ?>
-                        <tr class="<?= $expired || !(int) $invite['uses_left'] ? 'is-done' : '' ?>">
-                            <td><code><?= e($invite['code']) ?></code></td>
-                            <td><?= (int) $invite['uses_left'] ?></td>
-                            <td><?= $invite['expires_at'] ? e(($expired ? 'expired ' : '') . date('j M Y', strtotime($invite['expires_at'] . ' UTC'))) : 'never' ?></td>
-                            <td><?= e($invite['note']) ?><?= $invite['made_by'] ? ' <span class="meta">by ' . e($invite['made_by']) . '</span>' : '' ?></td>
-                            <td><?= $button('revoke_invite', ['code' => $invite['code']], 'Cancel', 'ghost') ?></td>
-                        </tr>
-                    <?php endforeach; ?>
-                    </tbody>
-                </table>
-            </div>
-        <?php endif; ?>
-    </section>
-
-    <section class="admin-panel">
-        <h2>Database backup</h2>
-        <p class="hint">Download a complete SQL backup for restoring into a newly created empty database. It includes email addresses, password hashes, authentication keys, messages and SMTP settings; store it securely. The file is streamed to your device and isn't saved on this server.</p>
-        <form method="post" action="database-backup">
-            <?= csrf_field() ?>
-            <button type="submit" class="button">Download database backup</button>
-        </form>
-    </section>
-
-    <?php
-    $cronLast = setting('cron_last_run') ?? '';
-    $outbox = outbox_stats();
-    $failedJobs = db()->query("SELECT id, kind, payload, attempts, last_error, created_at FROM outbox WHERE status = 'failed' ORDER BY id DESC LIMIT 10")->fetchAll();
-    $cronUrl = site_url('cron?key=' . cron_key());
-    ?>
-    <section class="admin-panel wide-panel" id="cron">
-        <h2>Background tasks (cron)</h2>
-        <p class="hint">Cron is a scheduler on your web host that runs <code>cron.php</code> regularly. It sends emails and push alerts in the background, so pages stay fast and failed sends are retried. It also runs the daily notifications (saved-search digests and "is this still available?" reminders) once a day from <?= DAILY_JOB_HOUR ?>:00, and tidies up old records.</p>
-
-        <p class="flash <?= cron_running() ? 'flash-success' : 'flash-info' ?>">
-            <?php if (cron_running()): ?>
-                Cron is running. Last run <?= e(nice_date($cronLast)) ?>. Emails and push alerts are being sent in the background.
-            <?php elseif ($cronLast !== ''): ?>
-                Cron hasn't run since <?= e(nice_date($cronLast)) ?>. Until it does, emails and push alerts are sent straight away instead, so nothing is lost.
-            <?php else: ?>
-                Cron isn't set up yet. Emails and push alerts are sent straight away instead, so everything still works. Setting cron up makes pages faster and retries failed sends.
-            <?php endif; ?>
-        </p>
-        <?php if (($r = setting('cron_last_report') ?? '') !== ''): ?><p class="meta">Last report: <?= e($r) ?></p><?php endif; ?>
-
-        <div class="stats">
-            <div><strong><?= $outbox['queued'] ?></strong> waiting to send</div>
-            <div><strong><?= $outbox['sent_today'] ?></strong> sent in the last 24 hours</div>
-            <div><strong><?= $outbox['failed'] ?></strong> failed</div>
-        </div>
-
-        <h3>Set it up</h3>
-        <p>In your hosting control panel, look for <strong>Cron jobs</strong> (often under "Advanced"), choose <strong>every minute</strong> (or every 5 minutes if that's the shortest allowed), and paste <strong>one</strong> of these:</p>
-        <p class="meta">If your host lets you run commands (most cPanel and Plesk hosts):</p>
-        <pre class="cron-line"><code>php <?= e(__DIR__ . '/cron.php') ?> &gt; /dev/null 2&gt;&amp;1</code></pre>
-        <p class="meta">If your host only lets you visit a web address on a schedule:</p>
-        <pre class="cron-line"><code><?= e($cronUrl) ?></code></pre>
-        <p class="hint">Keep that address private: it contains a secret. Some hosts need the full path to PHP instead of just <code>php</code>, e.g. <code>/usr/local/bin/php</code>. Their help pages will say.</p>
-
-        <div class="review-actions">
-            <?= $button('cron_run_now', [], 'Run now', '') ?>
-            <?= $button('cron_run_now', ['daily' => '1'], 'Run now, including the daily job', 'ghost', 'Run the daily notifications now? Members may get their digest and reminders today instead of tomorrow.') ?>
-            <?= $button('cron_new_key', [], 'Make a new secret', 'ghost', 'Make a new cron secret? The current web address will stop working until you update your cron job.') ?>
-        </div>
-
-        <?php if ($failedJobs): ?>
-            <h3>Failed messages</h3>
-            <p class="hint">These were tried <?= OUTBOX_MAX_ATTEMPTS ?> times. Check the E-mail settings, then try them again.</p>
-            <div class="table-wrap">
-                <table class="list-table">
-                    <thead><tr><th>Type</th><th>To</th><th>Reason</th><th>Queued</th></tr></thead>
-                    <tbody>
-                    <?php foreach ($failedJobs as $j): $p = json_decode((string) $j['payload'], true) ?: []; ?>
-                        <tr>
-                            <td><?= match ($j['kind']) { 'email' => 'Email', 'chat' => 'Chat post', default => 'Push' } ?></td>
-                            <td><?= e(match ($j['kind']) {
-                                'email' => (string) ($p['to'] ?? ''),
-                                'chat' => CHAT_TARGET_NAMES[(string) ($p['target'] ?? '')] ?? 'Chat',
-                                default => 'Member #' . (int) ($p['user_id'] ?? 0),
-                            }) ?><br>
-                                <span class="meta"><?= e(mb_strimwidth((string) ($p['subject'] ?? $p['title'] ?? $p['text'] ?? ''), 0, 120, '…')) ?></span></td>
-                            <td><?= e($j['last_error']) ?></td>
-                            <td><?= e(nice_date($j['created_at'])) ?></td>
-                        </tr>
-                    <?php endforeach; ?>
-                    </tbody>
-                </table>
-            </div>
-            <div class="review-actions">
-                <?= $button('outbox_retry', [], 'Try all failed messages again', '') ?>
-                <?= $button('outbox_clear_failed', [], 'Remove failed messages', 'danger', 'Remove all failed messages? They won\'t be sent.') ?>
-            </div>
-        <?php endif; ?>
-    </section>
-
-    <form method="post" class="admin-panel" id="word-lists" action="admin?tab=settings">
-        <?= csrf_field() ?>
-        <input type="hidden" name="action" value="save_word_lists">
-        <h2>Word lists</h2>
-        <p class="hint">Checked whenever a listing, bundle or wanted post is saved, as whole words, ignoring capitals. One word or phrase per line.</p>
-        <label for="banned_terms">Words that stop it being saved <span class="hint">the member is asked to reword it</span></label>
-        <textarea id="banned_terms" name="banned_terms" rows="8"><?= e(implode("\n", banned_terms())) ?></textarea>
-        <p class="hint"><?= setting('banned_terms') === null ? 'This is the built-in list (hormones, prescription medication, needles and sharps).' : 'You\'ve changed this from the built-in list.' ?></p>
-        <label for="review_terms">Words that send it for review first <span class="hint">it waits in the Review tab, even when review is off</span></label>
-        <textarea id="review_terms" name="review_terms" rows="5" placeholder="e.g. a brand name that's often counterfeit"><?= e(implode("\n", review_terms())) ?></textarea>
-        <p class="hint">Admins' own listings aren't held back.</p>
-        <button type="submit" class="button">Save word lists</button>
-        <?php if (setting('banned_terms') !== null): ?>
-            <label class="check"><input type="checkbox" name="reset_banned" value="1"> Put the blocked words back to the built-in list when saving</label>
-        <?php endif; ?>
-    </form>
-
-    <form method="post" class="admin-panel" id="trusted-links" action="admin?tab=settings">
-        <?= csrf_field() ?>
-        <input type="hidden" name="action" value="save_trusted_links">
-        <h2>Trusted websites</h2>
-        <p class="hint">Links to other websites show a “You're leaving” warning first. Links to these open straight away. One per line; up to <?= TRUSTED_LINKS_MAX ?>.</p>
-        <label for="trusted_links">Websites to trust</label>
-        <textarea id="trusted_links" name="trusted_links" rows="6" spellcheck="false" placeholder="nhs.uk&#10;*.gov.uk&#10;example.org/help/" aria-describedby="trusted-links-help"><?= e(implode("\n", trusted_link_patterns())) ?></textarea>
-        <ul class="hint" id="trusted-links-help">
-            <li>The project's own GitHub pages (<code>github.com/michellefindlay/euphoriaexchange</code>, linked from the footer) are on the list to start with; take them off if you'd rather they weren't.</li>
-            <li><code>example.org</code>: that website (and www.example.org), any page</li>
-            <li><code>*.example.org</code>: example.org and all its subdomains, such as shop.example.org</li>
-            <li><code>example.org/help/</code>: only pages that start with /help/; <code>*</code> in a path matches anything, such as <code>example.org/*.pdf</code></li>
-            <li>Entries anyone could register under, such as <code>*</code>, <code>*.com</code> or <code>*.co.uk</code>, aren't allowed. Members' messages can contain links too, so only trust websites you're sure of.</li>
+        <ul class="settings-find-results" id="settings-find-results" <?= $settingsFind === '' ? 'hidden' : '' ?>>
+            <?php foreach (ADMIN_SETTINGS_FIND as $panelId => [$panelSection, $panelName, $panelWords]): ?>
+                <li data-find="<?= e(mb_strtolower($panelName . ' ' . $panelWords . ' ' . ADMIN_SETTINGS_SECTIONS[$panelSection])) ?>" <?= isset($settingsMatches[$panelId]) ? '' : 'hidden' ?>>
+                    <a href="admin?tab=settings&amp;section=<?= e($panelSection) ?>#<?= e($panelId) ?>"><?= e($panelName) ?> <span class="meta"><?= e(ADMIN_SETTINGS_SECTIONS[$panelSection]) ?></span></a>
+                </li>
+            <?php endforeach; ?>
+            <li class="hint" data-settings-find-none <?= $settingsFind !== '' && !$settingsMatches ? '' : 'hidden' ?>>No settings match that. Try another word, such as “email”, “photos” or “join”.</li>
         </ul>
-        <button type="submit" class="button">Save trusted websites</button>
-    </form>
+    </div>
 
-    <?php
-    $chatTargets = chat_targets();
-    $chatDiscordSaved = (setting('chat_discord_webhook') ?? '') !== '';
-    $chatTokenSaved = (setting('chat_matrix_token') ?? '') !== '';
-    $chatSkipped = chat_skipped_categories();
-    ?>
-    <form method="post" class="admin-panel wide-panel" id="community-chat" action="admin?tab=settings">
-        <?= csrf_field() ?>
-        <input type="hidden" name="action" value="save_chat">
-        <h2>Community chat <span class="tag"><?= $chatTargets ? 'Posting to ' . e(implode(' and ', array_map(static fn (string $t): string => CHAT_TARGET_NAMES[$t], array_keys($chatTargets)))) : 'Off' ?></span></h2>
-        <?php foreach ($_SESSION['chat_notes'] ?? [] as [$noteType, $noteText]): ?>
-            <p class="flash flash-<?= e($noteType) ?>" role="<?= $noteType === 'error' ? 'alert' : 'status' ?>"><?= e($noteText) ?></p>
-        <?php endforeach; unset($_SESSION['chat_notes']); ?>
-        <p class="hint">Post new listings and events to a Discord channel or Matrix room your group already uses, so people there see what's new. Each post has the title, category, size, price or type, and a link. It never includes who listed it, their area or photos. Anyone in that channel sees the posts<?= members_only() ? ', but the links only open for signed-in members, because the site is members-only' : '' ?>.</p>
-
-        <fieldset>
-            <legend>What to post</legend>
-            <label class="check"><input type="checkbox" name="chat_post_listings" value="1" <?= setting('chat_post_listings') === '1' ? 'checked' : '' ?>>
-                <span><strong>New listings</strong><br><span class="hint">When a listing first goes live (after review, if review is on). Listings already live aren't posted.</span></span></label>
-            <label class="check"><input type="checkbox" name="chat_post_events" value="1" <?= setting('chat_post_events') === '1' ? 'checked' : '' ?>>
-                <span><strong>New events and places</strong><br><span class="hint">When you add one in Events &amp; places.<?= !public_meetups_enabled() ? ' Events are currently hidden from visitors on the site; posting shares their details with the channel.' : '' ?></span></span></label>
-        </fieldset>
-
-        <fieldset>
-            <legend>Never post listings from these categories</legend>
-            <p class="hint">For example, ones members might not want announced somewhere more public.</p>
-            <?php foreach (categories() as $slug => $category): ?>
-                <label class="check"><input type="checkbox" name="chat_skip_categories[]" value="<?= e($slug) ?>" <?= in_array($slug, $chatSkipped, true) ? 'checked' : '' ?>> <?= e($category['name']) ?></label>
-            <?php endforeach; ?>
-        </fieldset>
-
-        <h3>Discord</h3>
-        <label for="chat_discord_webhook">Webhook address <span class="hint">in Discord: Channel settings → Integrations → Webhooks → New webhook → Copy webhook URL</span></label>
-        <input id="chat_discord_webhook" name="chat_discord_webhook" type="password" maxlength="500" autocomplete="off"
-               placeholder="<?= $chatDiscordSaved ? 'Saved. Leave blank to keep it' : 'https://discord.com/api/webhooks/…' ?>">
-        <?php if ($chatDiscordSaved): ?>
-            <label class="check"><input type="checkbox" name="clear_discord" value="1"> Stop posting to Discord (remove the saved webhook)</label>
-        <?php endif; ?>
-        <p class="hint">Anyone with this address can post to the channel, so it's kept like a password and not shown again.</p>
-        <p class="chat-test-row">
-            <button type="submit" form="chat-test-form" name="target" value="discord" class="button small ghost"<?= isset($chatTargets['discord']) ? '' : ' disabled aria-describedby="chat-test-discord-note"' ?>>Send test message to Discord</button>
-            <?php if (!isset($chatTargets['discord'])): ?><span class="hint" id="chat-test-discord-note">Save a webhook address first.</span><?php endif; ?>
-        </p>
-
-        <h3>Matrix</h3>
-        <div class="charity-row">
-            <div>
-                <label for="chat_matrix_homeserver">Server <span class="hint">the bot account's homeserver</span></label>
-                <input id="chat_matrix_homeserver" name="chat_matrix_homeserver" maxlength="300" value="<?= e(setting('chat_matrix_homeserver') ?? '') ?>" placeholder="https://matrix.org">
-            </div>
-            <div>
-                <label for="chat_matrix_room">Room ID <span class="hint">Room settings → Advanced</span></label>
-                <input id="chat_matrix_room" name="chat_matrix_room" maxlength="300" value="<?= e(setting('chat_matrix_room') ?? '') ?>" placeholder="!AbCdEf123:matrix.org">
-            </div>
-        </div>
-        <label for="chat_matrix_token">Access token <span class="hint">from a separate bot account that has joined the room</span></label>
-        <input id="chat_matrix_token" name="chat_matrix_token" type="password" maxlength="500" autocomplete="off"
-               placeholder="<?= $chatTokenSaved ? 'Saved. Leave blank to keep it' : '' ?>">
-        <?php if ($chatTokenSaved): ?>
-            <label class="check"><input type="checkbox" name="clear_matrix_token" value="1"> Stop posting to Matrix (remove the saved token)</label>
-        <?php endif; ?>
-        <p class="hint">Use an account made just for this, never your own: the token can do anything that account can. It's not shown again after saving.</p>
-        <p class="chat-test-row">
-            <button type="submit" form="chat-test-form" name="target" value="matrix" class="button small ghost"<?= isset($chatTargets['matrix']) ? '' : ' disabled aria-describedby="chat-test-matrix-note"' ?>>Send test message to Matrix</button>
-            <?php if (!isset($chatTargets['matrix'])): ?><span class="hint" id="chat-test-matrix-note">Save the server, room ID and access token first.</span><?php endif; ?>
-        </p>
-
-        <p class="hint">Posts go out with emails and push alerts<?= cron_running() ? ' in the background, and failed ones are retried (see Background tasks above)' : '; set up cron (above) so failed posts are retried' ?>.</p>
-        <?= $reauthField('reauth-chat') ?>
-        <button type="submit" class="button">Save community chat settings</button>
-    </form>
-    <?php // The test message buttons above (one for each chat) send this form. ?>
-    <form method="post" id="chat-test-form" action="admin?tab=settings" hidden>
-        <?= csrf_field() ?>
-        <input type="hidden" name="action" value="test_chat">
-    </form>
-
-    <?php
-    $discord = discord_settings();
-    $discordStats = discord_stats();
-    $discordError = explode('|', setting('discord_last_error') ?? '', 2);
-    ?>
-    <form method="post" class="admin-panel wide-panel" id="discord-verification" action="admin?tab=settings">
-        <?= csrf_field() ?>
-        <input type="hidden" name="action" value="save_discord">
-        <h2>Discord verification <span class="tag"><?= discord_verify_ready() ? 'On' : 'Off' ?></span></h2>
-        <?php foreach ($_SESSION['discord_notes'] ?? [] as [$noteType, $noteText]): ?>
-            <p class="flash flash-<?= e($noteType) ?>" role="<?= $noteType === 'error' ? 'alert' : 'status' ?>"><?= e($noteText) ?></p>
-        <?php endforeach; unset($_SESSION['discord_notes']); ?>
-        <p class="hint">New members waiting for approval can sign in with Discord once. If they have one of the roles below in your Discord server, they're approved straight away; otherwise they wait for you as usual. The site keeps only their Discord username and ID (shown to admins only), and cancels Discord's login token straight after the check.</p>
-        <?php if (!member_approval_on()): ?>
-            <p class="flash flash-info">Member approval is switched off (above), so new members are approved anyway. Turn it on for Discord verification to make a difference.</p>
-        <?php endif; ?>
-        <?php if (discord_verify_ready()): ?>
-            <div class="stats">
-                <div><strong><?= $discordStats['linked'] ?></strong> linked</div>
-                <div><strong><?= $discordStats['with_role'] ?></strong> with the role</div>
-                <div><strong><?= $discordStats['approved_by_discord'] ?></strong> approved by their role</div>
-            </div>
-        <?php endif; ?>
-
-        <label class="check"><input type="checkbox" name="discord_verify_enabled" value="1" <?= $discord['enabled'] ? 'checked' : '' ?>>
-            <span><strong>Let members verify with Discord</strong></span></label>
-
-        <h3>1. Your Discord application</h3>
-        <p class="hint">At <strong>discord.com/developers/applications</strong>, make a new application. Under <strong>OAuth2</strong>, add this redirect exactly:</p>
-        <pre class="cron-line"><code><?= e(discord_redirect_uri()) ?></code></pre>
-        <p class="hint">If that address is wrong, set the site address in the E-mail tab first.</p>
-        <div class="charity-row">
-            <div>
-                <label for="discord_client_id">Application (client) ID</label>
-                <input id="discord_client_id" name="discord_client_id" maxlength="40" inputmode="numeric" value="<?= e($discord['client_id']) ?>">
-            </div>
-            <div>
-                <label for="discord_client_secret">Client secret <span class="hint">OAuth2 → Reset Secret</span></label>
-                <input id="discord_client_secret" name="discord_client_secret" type="password" maxlength="500" autocomplete="off"
-                       placeholder="<?= $discord['client_secret'] !== '' ? 'Saved. Leave blank to keep it' : '' ?>">
-                <?php if ($discord['client_secret'] !== ''): ?><label class="check"><input type="checkbox" name="clear_discord_secret" value="1"> Remove the saved secret</label><?php endif; ?>
-            </div>
-        </div>
-
-        <h3>2. Your server and roles</h3>
-        <p class="hint">In Discord, turn on Developer Mode (User Settings → Advanced), then right-click your server or a role to copy its ID.</p>
-        <div class="charity-row">
-            <div>
-                <label for="discord_guild_id">Server ID</label>
-                <input id="discord_guild_id" name="discord_guild_id" maxlength="40" inputmode="numeric" value="<?= e($discord['guild_id']) ?>">
-            </div>
-            <div>
-                <label for="discord_role_ids">Role IDs <span class="hint">any one of these is enough; separate with commas</span></label>
-                <input id="discord_role_ids" name="discord_role_ids" maxlength="1000" value="<?= e(implode(', ', $discord['role_ids'])) ?>">
-            </div>
-        </div>
-        <label for="discord_role_hint">What members should know <span class="hint">shown on the waiting page, e.g. how to get the role</span></label>
-        <input id="discord_role_hint" name="discord_role_hint" maxlength="300" value="<?= e($discord['hint']) ?>" placeholder="e.g. You'll need the Verified role, which our Discord mods give after a quick chat.">
-        <label for="discord_invite_url">Invite link to your server <span class="hint">optional</span></label>
-        <input id="discord_invite_url" name="discord_invite_url" maxlength="300" value="<?= e($discord['invite']) ?>" placeholder="https://discord.gg/…">
-
-        <h3>3. Daily re-checks <span class="hint">recommended</span></h3>
-        <p class="hint">With a bot token, each linked member's roles are checked once a day by cron. Anyone approved because of their role who no longer has it (or has left the server) goes back to waiting for approval, and you and they are told. Members you approved yourself are never sent back. In the Developer Portal, under <strong>Bot</strong>, copy the token, then add the bot to your server (OAuth2 → URL Generator → scope "bot", no permissions needed).</p>
-        <p class="hint">The bot also sends verified members their notifications (new messages, offers, meet-ups) as <strong>Discord direct messages</strong>, without any message text. Members can switch this off in Account → Notifications, and you can switch it off for everyone under Settings → Features. A member only gets them if they allow direct messages from your server in Discord.</p>
-        <label for="discord_bot_token">Bot token</label>
-        <input id="discord_bot_token" name="discord_bot_token" type="password" maxlength="500" autocomplete="off"
-               placeholder="<?= $discord['bot_token'] !== '' ? 'Saved. Leave blank to keep it' : 'Without one, roles are only checked when a member verifies' ?>">
-        <?php if ($discord['bot_token'] !== ''): ?><label class="check"><input type="checkbox" name="clear_discord_bot" value="1"> Remove the saved bot token (stop daily re-checks)</label><?php endif; ?>
-        <p class="hint">The client secret and bot token are kept like passwords and not shown again.<?= !cron_running() && $discord['bot_token'] !== '' ? ' Cron isn\'t running, so daily re-checks won\'t happen until it is (see Background tasks above).' : '' ?></p>
-        <?php if (($discordError[1] ?? '') !== ''): ?>
-            <p class="flash flash-error">The last re-check failed (<?= e(nice_date($discordError[0])) ?>): <?= e($discordError[1]) ?>. Check the bot token, and that the bot is in the server. Nobody was sent back because of it.</p>
-        <?php endif; ?>
-
-        <?= $reauthField('reauth-discord') ?>
-        <button type="submit" class="button">Save Discord settings</button>
-    </form>
-    <?php if (discord_recheck_ready()): ?>
-        <form method="post" class="admin-panel wide-panel" action="admin?tab=settings">
+    <?php if ($section === 'general'): ?>
+        <form method="post" class="admin-panel wide-panel settings-part" id="settings-general" action="admin?tab=settings&amp;section=general" enctype="multipart/form-data" data-unsaved-warn>
             <?= csrf_field() ?>
-            <input type="hidden" name="action" value="discord_recheck_now">
-            <strong>Check everyone's roles now</strong>
-            <p class="hint">Useful after changing the roles above. Up to <?= DISCORD_RECHECK_BATCH ?> members are checked straight away, and cron does the rest.</p>
-            <button class="button small">Check roles now</button>
+            <input type="hidden" name="action" value="settings">
+            <input type="hidden" name="settings_part" value="general">
+            <h2>General</h2>
+            <?= $panelNotes('settings-general') ?>
+            <div class="settings-block" id="branding">
+                <h3>Site name and logos</h3>
+                <label for="site_name">Site name</label>
+                <input id="site_name" name="site_name" maxlength="100" value="<?= e(site_name()) ?>" required>
+                <p class="hint">Logos can be JPEG, PNG, WebP or GIF, and are compressed on upload. Use a PNG or WebP with a see-through background so it sits on the header's colour. The dark mode and high contrast logos are optional: without one, the main logo is used (or the dark one, in dark mode).</p>
+                <div class="logo-grid">
+                    <?php foreach ([
+                        'site_logo'          => ['Main logo', 'light mode, and anywhere without its own', 'light'],
+                        'site_logo_dark'     => ['Dark mode logo', 'when members use dark mode', 'dark'],
+                        'site_logo_contrast' => ['High contrast logo', 'with high contrast on, which can be white or black, so make it work on both', 'contrast'],
+                    ] as $logoSetting => [$logoLabel, $logoHint, $logoLook]): ?>
+                        <div class="logo-choice">
+                            <label for="<?= e($logoSetting) ?>"><?= e($logoLabel) ?> <span class="hint"><?= e($logoHint) ?></span></label>
+                            <?php if ($logoNow = photo_url(setting($logoSetting))): ?>
+                                <img class="site-logo-preview logo-preview-<?= e($logoLook) ?>" src="<?= e($logoNow) ?>" alt="Current <?= e(mb_strtolower($logoLabel)) ?>">
+                            <?php else: ?>
+                                <p class="meta logo-preview-none">Not added<?= $logoSetting !== 'site_logo' ? ': uses the ' . ($logoLook === 'dark' ? 'main logo' : 'main or dark mode logo') : '' ?></p>
+                            <?php endif; ?>
+                            <input id="<?= e($logoSetting) ?>" name="<?= e($logoSetting) ?>" type="file" accept="image/jpeg,image/png,image/webp,image/gif">
+                            <?php if ($logoNow): ?>
+                                <label class="check"><input type="checkbox" name="remove_<?= e($logoSetting) ?>" value="1"> <span>Remove this logo</span></label>
+                            <?php endif; ?>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+                <label class="check">
+                    <input type="checkbox" name="logo_only" value="1" <?= setting('logo_only') === '1' ? 'checked' : '' ?>>
+                    <span><strong>Show the logo only, without the site name beside it</strong><br>
+                    <span class="hint">For a logo that already has the name in it. The logo is shown larger, and screen readers still hear the site name. Only applies once a logo is added.</span></span>
+                </label>
+            </div>
+
+            <fieldset class="flag-settings" id="pride-flags">
+                <legend>Pride flags</legend>
+                <p class="hint">The thin stripes under the header and above the footer. Choose a flag for each, or “Random” to show a different one from the ticked flags on each page.</p>
+                <?php $savedSet = array_filter(explode(',', (string) (setting('flag_random_set') ?? ''))); ?>
+                <?php foreach (['header' => 'Under the header', 'footer' => 'Above the footer'] as $where => $label):
+                    $current = (string) (setting('flag_' . $where) ?? '');
+                    $current = $current === 'random' || isset(PRIDE_FLAGS[$current]) ? $current : PRIDE_FLAG_DEFAULTS[$where]; ?>
+                    <label for="flag_<?= $where ?>"><?= e($label) ?></label>
+                    <select id="flag_<?= $where ?>" name="flag_<?= $where ?>">
+                        <option value="random" <?= $current === 'random' ? 'selected' : '' ?>>Random (from the flags ticked below)</option>
+                        <?php foreach (PRIDE_FLAGS as $flagKey => [$flagName]): ?>
+                            <option value="<?= e($flagKey) ?>" <?= $current === $flagKey ? 'selected' : '' ?>><?= e($flagName) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                <?php endforeach; ?>
+                <p class="hint flag-set-hint">Flags to pick from for “Random” <span>(none ticked means all of them)</span></p>
+                <div class="flag-grid">
+                    <?php foreach (PRIDE_FLAGS as $flagKey => [$flagName, $flagCredit]): ?>
+                        <label class="check flag-choice">
+                            <input type="checkbox" name="flag_random_set[]" value="<?= e($flagKey) ?>" <?= in_array($flagKey, $savedSet, true) ? 'checked' : '' ?>>
+                            <span class="flag-swatch flag-<?= e(str_replace('_', '-', $flagKey)) ?>" aria-hidden="true"></span>
+                            <span><?= e($flagName) ?> <span class="hint"><?= e($flagCredit) ?></span></span>
+                        </label>
+                    <?php endforeach; ?>
+                </div>
+            </fieldset>
+
+            <fieldset class="option-settings" id="exit-address">
+                <legend>Quick exit</legend>
+                <label for="exit_url">Quick exit address <span class="hint">where the "Exit site" button and pressing Esc twice go</span></label>
+                <input id="exit_url" name="exit_url" maxlength="500" value="<?= e(setting('exit_url') ?? '') ?>" placeholder="<?= e(exit_url()) ?>">
+                <p class="hint">Pick an everyday site that won't draw attention, such as a weather or news page. Leave blank for BBC Weather.</p>
+            </fieldset>
+
+            <button type="submit" class="button">Save general settings</button>
         </form>
     <?php endif; ?>
+    <?php if ($section === 'features'): ?>
+        <form method="post" class="admin-panel wide-panel settings-part" id="settings-features" action="admin?tab=settings&amp;section=features" data-unsaved-warn>
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="settings">
+            <input type="hidden" name="settings_part" value="features">
+            <h2>Features &amp; limits</h2>
+            <?= $panelNotes('settings-features') ?>
+            <fieldset class="option-settings" id="features">
+                <legend>Features</legend>
+                <p class="hint">Communities differ: switch off anything you'd rather not have. Nothing is deleted, and switching back on brings it back.</p>
+                <?php foreach (FEATURE_SWITCHES as $feature => [$featureLabel, $featureHint]): ?>
+                    <label class="check">
+                        <input type="checkbox" name="feature_<?= e($feature) ?>" value="1" <?= feature_on($feature) ? 'checked' : '' ?>>
+                        <span><strong><?= e($featureLabel) ?></strong><br><span class="hint"><?= e($featureHint) ?></span></span>
+                    </label>
+                <?php endforeach; ?>
+            </fieldset>
 
-    <?php $apple = wallet_apple_settings(); $google = wallet_google_settings(); ?>
-    <form method="post" class="admin-panel wide-panel" id="wallet-passes" action="admin?tab=settings" enctype="multipart/form-data">
-        <?= csrf_field() ?>
-        <input type="hidden" name="action" value="save_wallet">
-        <h2>Wallet passes <span class="tag">Apple <?= wallet_apple_ready() ? 'on' : 'off' ?></span> <span class="tag">Google <?= wallet_google_ready() ? 'on' : 'off' ?></span></h2>
-        <?php foreach ($_SESSION['wallet_notes'] ?? [] as [$noteType, $noteText]): ?>
-            <p class="flash flash-<?= e($noteType) ?>" role="<?= $noteType === 'error' ? 'alert' : 'status' ?>"><?= e($noteText) ?></p>
-        <?php endforeach; unset($_SESSION['wallet_notes']); ?>
-        <p class="hint">Members can keep their profile QR code as a card in Apple Wallet or Google Wallet, to show at swaps. The card shows the site's name, their display name, when they joined and the QR code; nothing else. The buttons appear under <strong>QR code</strong> on members' own profiles once a wallet is set up here. Each needs this site's own account with Apple or Google.</p>
-        <?php if (!function_exists('openssl_pkcs7_sign') || !class_exists('ZipArchive')): ?>
-            <p class="flash flash-info">Apple Wallet needs PHP's OpenSSL and ZIP extensions, and this server is missing <?= !function_exists('openssl_pkcs7_sign') ? 'OpenSSL' : 'ZIP' ?>.</p>
+            <fieldset class="option-settings" id="giphy">
+                <legend>GIFs</legend>
+                <?php $giphySaved = trim((string) (setting('giphy_api_key') ?? '')) !== ''; ?>
+                <label for="giphy_api_key">GIPHY API key <span class="hint">for GIFs in messages; free from developers.giphy.com (create an API app)</span></label>
+                <input id="giphy_api_key" name="giphy_api_key" type="password" maxlength="100" autocomplete="off" placeholder="<?= $giphySaved ? 'Saved. Leave blank to keep it' : 'Paste your free GIPHY API key' ?>">
+                <?php if ($giphySaved): ?><label class="check"><input type="checkbox" name="clear_giphy_key" value="1"> Remove the saved key (turns GIFs off)</label><?php endif; ?>
+                <label for="gif_rating">Most a GIF can be rated</label>
+                <select id="gif_rating" name="gif_rating">
+                    <?php $savedRating = (string) (setting('gif_rating') ?? 'pg'); foreach (GIF_RATINGS as $rating => $ratingLabel): ?>
+                        <option value="<?= e($rating) ?>" <?= $savedRating === $rating ? 'selected' : '' ?>><?= e($ratingLabel) ?></option>
+                    <?php endforeach; ?>
+                </select>
+                <p class="hint">Searches are made by this server, so GIPHY never sees your members' addresses, and a GIF that's sent is saved like a message photo. GIPHY's free key allows a limited number of searches an hour across the site; ask GIPHY for a production key (also free) if you run out.</p>
+            </fieldset>
+
+            <fieldset class="option-settings" id="limits">
+                <legend>Limits</legend>
+                <div class="limit-grid">
+                    <?php foreach (TUNABLE_LIMITS as $limitKey => [$limitLabel, $limitHint, , $limitMin, $limitMax]): ?>
+                        <div>
+                            <label for="limit_<?= e($limitKey) ?>"><?= e($limitLabel) ?></label>
+                            <input id="limit_<?= e($limitKey) ?>" name="limit_<?= e($limitKey) ?>" type="number" inputmode="numeric" min="<?= $limitMin ?>" max="<?= $limitMax ?>" value="<?= site_limit($limitKey) ?>">
+                            <?php if ($limitHint !== ''): ?><p class="hint"><?= e($limitHint) ?></p><?php endif; ?>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+            </fieldset>
+
+            <fieldset class="option-settings" id="site-extras">
+                <legend>Wanted, demo and archiving</legend>
+                <label class="check">
+                    <input type="checkbox" name="wanted_enabled" value="1" <?= wanted_enabled() ? 'checked' : '' ?>>
+                    <span><strong>Wanted section</strong><br>
+                    <span class="hint">Lets members post what they're looking for and get offers and match alerts. Off by default. Switching it off hides the Wanted menu and pages and stops alerts. Existing wanted posts are kept and come back if you switch it on again.</span></span>
+                </label>
+                <label class="check">
+                    <input type="checkbox" name="demo_enabled" value="1" <?= setting('demo_enabled') === '1' ? 'checked' : '' ?>>
+                    <span><strong>Enable the demo</strong><br>
+                    <span class="hint">Lets visitors look around the real site as an example member, with made-up listings in every category, messages, an offer and a meet-up. It uses separate example data, so no real members or listings ever appear, and it's look-only: nothing can be changed, and everything resets when they exit. Off by default.</span></span>
+                </label>
+                <label for="auto_archive_days">Archive old conversations automatically <span class="hint">days after the last message, for items that are sold or removed. 0 means never</span></label>
+                <input id="auto_archive_days" name="auto_archive_days" type="number" min="0" max="3650" step="1" inputmode="numeric" value="<?= auto_archive_days() ?>">
+                <p class="hint">Archived conversations leave members' inboxes but aren't deleted. Members can still open them under Messages → Archived, and a new message brings them back. Members can also archive conversations themselves at any time.</p>
+            </fieldset>
+
+            <button type="submit" class="button">Save features and limits</button>
+        </form>
+    <?php endif; ?>
+    <?php if ($section === 'joining'): ?>
+        <form method="post" class="admin-panel wide-panel settings-part" id="settings-joining" action="admin?tab=settings&amp;section=joining" data-unsaved-warn>
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="settings">
+            <input type="hidden" name="settings_part" value="joining">
+            <h2>Joining &amp; privacy</h2>
+            <?= $panelNotes('settings-joining') ?>
+            <fieldset class="option-settings" id="privacy-joining">
+                <legend>Privacy and joining</legend>
+                <label class="check">
+                    <input type="checkbox" name="default_show_last_seen" value="1" <?= default_show_last_seen() ? 'checked' : '' ?>>
+                    <span><strong>New members start with “show my last seen time” on</strong><br>
+                    <span class="hint">It also lets people see when they're typing and roughly how quickly they reply. Untick to have new members start private; they can still switch it on. Existing members keep their choice.</span></span>
+                </label>
+                <label for="signup_mode">Who can join</label>
+                <select id="signup_mode" name="signup_mode">
+                    <option value="open" <?= signup_mode() === 'open' ? 'selected' : '' ?>>Anyone can sign up</option>
+                    <option value="invite" <?= signup_mode() === 'invite' ? 'selected' : '' ?>>Invite only (needs an invite code, made below)</option>
+                    <option value="closed" <?= signup_mode() === 'closed' ? 'selected' : '' ?>>Closed: nobody new can join</option>
+                </select>
+                <label class="check">
+                    <input type="checkbox" name="site_paused" value="1" <?= site_paused() ? 'checked' : '' ?>>
+                    <span><strong>Pause the site</strong><br>
+                    <span class="hint">Everything stays readable, but no new listings, messages or sign-ups (admins aren't affected). Useful during a spam wave or while moving hosts.</span></span>
+                </label>
+                <label for="site_pause_message">Message while paused <span class="hint">shown at the top of every page</span></label>
+                <input id="site_pause_message" name="site_pause_message" maxlength="300" value="<?= e((string) (setting('site_pause_message') ?? '')) ?>" placeholder="<?= e(site_pause_message()) ?>">
+            </fieldset>
+
+            <fieldset class="option-settings" id="member-access">
+                <legend>Who can see the site, and new members</legend>
+                <label class="check">
+                    <input type="checkbox" name="members_only" value="1" <?= members_only() ? 'checked' : '' ?>>
+                    <span><strong>Members only</strong><br>
+                    <span class="hint">Only logged-in members can browse, see listings, and see events &amp; places. Visitors can still read the house rules, log in and join.</span></span>
+                </label>
+                <label class="check">
+                    <input type="checkbox" name="public_meetups" value="1" <?= public_meetups_enabled() ? 'checked' : '' ?>>
+                    <span><strong>Show events &amp; places to visitors</strong><br>
+                    <span class="hint">Turn this off to hide meetup pages and details from visitors. Approved members can still see them and use them on listings.</span></span>
+                </label>
+                <label class="check">
+                    <input type="checkbox" name="require_member_approval" value="1" <?= member_approval_on() ? 'checked' : '' ?>>
+                    <span><strong>Approve new members before they can take part</strong><br>
+                    <span class="hint">New sign-ups wait in the Review tab. Until you approve them they can log in but can't browse a members-only site, list things or send messages. Existing members aren't affected.</span></span>
+                </label>
+                <label for="join_question">Question for new members <span class="hint">shown on the join form when member approval is on; answering is optional</span></label>
+                <input id="join_question" name="join_question" maxlength="300" value="<?= e(setting('join_question') ?? '') ?>" placeholder="<?= e(join_question()) ?>">
+
+                <label for="area_suggestions">Suggested areas <span class="hint">one per line, e.g. towns or neighbourhoods near you; offered as people type in area boxes</span></label>
+                <textarea id="area_suggestions" name="area_suggestions" rows="4" placeholder="e.g. Gloucester&#10;Cheltenham&#10;Stroud"><?= e(setting('area_suggestions') ?? '') ?></textarea>
+                <p class="hint">Areas members have chosen to show on their profiles or listings, used by at least <?= AREA_SUGGESTION_MIN_MEMBERS ?> different members are suggested too, so a suggestion never points to just one person.</p>
+            </fieldset>
+
+            <fieldset class="option-settings" id="badges">
+                <legend>Badges</legend>
+                <p class="hint">Untick a badge to stop showing it anywhere. Event host and Welcomer are given by hand in the Members tab.</p>
+                <div class="flag-grid">
+                    <?php $offBadges = site_disabled_badges(); foreach (PROFILE_BADGES as $badgeKey => [$badgeIcon, $badgeTone]): ?>
+                        <label class="check badge-choice">
+                            <input type="checkbox" name="badges_on[]" value="<?= e($badgeKey) ?>" <?= in_array($badgeKey, $offBadges, true) ? '' : 'checked' ?>>
+                            <span class="pbadge pbadge-<?= e($badgeTone) ?>" aria-hidden="true"><span class="pbadge-icon"><?= $badgeIcon ?></span></span>
+                            <span><?= e(PROFILE_BADGE_NAMES[$badgeKey]) ?></span>
+                        </label>
+                    <?php endforeach; ?>
+                </div>
+            </fieldset>
+
+            <button type="submit" class="button">Save joining and privacy</button>
+        </form>
+
+        <section class="admin-panel" id="invites">
+            <h2>Invite codes</h2>
+            <?= $panelNotes('invites') ?>
+            <p class="hint">For invite-only joining (<em>Who can join</em> above). Each code works the number of times you choose, until it expires. Codes are easy to read out: no 0/O or 1/I.</p>
+            <form method="post" class="invite-form">
+                <?= csrf_field() ?>
+                <input type="hidden" name="action" value="create_invite">
+                <label for="invite_uses">Uses</label>
+                <input id="invite_uses" name="uses" type="number" min="1" max="1000" value="1">
+                <label for="invite_days">Expires after (days, 0 = never)</label>
+                <input id="invite_days" name="days" type="number" min="0" max="365" value="14">
+                <label for="invite_note">Note <span class="hint">only the team sees this, e.g. who it's for</span></label>
+                <input id="invite_note" name="note" maxlength="100">
+                <button type="submit" class="button small">Make an invite code</button>
+            </form>
+            <?php $invites = db()->query('SELECT i.*, u.username AS made_by FROM invite_codes i LEFT JOIN users u ON u.id = i.created_by ORDER BY i.created_at DESC LIMIT 50')->fetchAll(); ?>
+            <?php if ($invites): ?>
+                <div class="table-wrap">
+                    <table class="list-table">
+                        <thead><tr><th>Code</th><th>Uses left</th><th>Expires</th><th>Note</th><th></th></tr></thead>
+                        <tbody>
+                        <?php foreach ($invites as $invite): $expired = $invite['expires_at'] !== null && strtotime($invite['expires_at'] . ' UTC') < time(); ?>
+                            <tr class="<?= $expired || !(int) $invite['uses_left'] ? 'is-done' : '' ?>">
+                                <td><code><?= e($invite['code']) ?></code></td>
+                                <td><?= (int) $invite['uses_left'] ?></td>
+                                <td><?= $invite['expires_at'] ? e(($expired ? 'expired ' : '') . date('j M Y', strtotime($invite['expires_at'] . ' UTC'))) : 'never' ?></td>
+                                <td><?= e($invite['note']) ?><?= $invite['made_by'] ? ' <span class="meta">by ' . e($invite['made_by']) . '</span>' : '' ?></td>
+                                <td><?= $button('revoke_invite', ['code' => $invite['code']], 'Cancel', 'ghost') ?></td>
+                            </tr>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php endif; ?>
+        </section>
+    <?php endif; ?>
+    <?php if ($section === 'moderation'): ?>
+        <form method="post" class="admin-panel wide-panel settings-part" id="settings-moderation" action="admin?tab=settings&amp;section=moderation" data-unsaved-warn>
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="settings">
+            <input type="hidden" name="settings_part" value="moderation">
+            <h2>Moderation</h2>
+            <?= $panelNotes('settings-moderation') ?>
+            <fieldset class="option-settings" id="moderator-permissions">
+                <legend>What moderators can do</legend>
+                <p class="hint">Admins can always do everything. Suspending, admin rights, settings and badges given by hand stay with admins.</p>
+                <?php foreach (MODERATOR_PERMISSIONS as $permission => [$permissionLabel, $permissionDefault]):
+                    $permissionSaved = setting('mod_perm_' . $permission);
+                    $permissionOn = $permissionSaved === null || $permissionSaved === '' ? $permissionDefault : $permissionSaved === '1'; ?>
+                    <label class="check"><input type="checkbox" name="mod_perm_<?= e($permission) ?>" value="1" <?= $permissionOn ? 'checked' : '' ?>> <?= e($permissionLabel) ?></label>
+                <?php endforeach; ?>
+            </fieldset>
+            <fieldset class="option-settings" id="listing-review">
+                <legend>Listings</legend>
+                <label class="check">
+                    <input type="checkbox" name="require_approval" value="1" <?= setting('require_approval') === '1' ? 'checked' : '' ?>>
+                    <span><strong>Review new listings before they go live</strong><br>
+                    <span class="hint">New listings, and changes to live ones, wait in the Review tab until an admin or moderator approves them. Listers get a message when you approve or reject. Admins' own listings go live straight away.</span></span>
+                </label>
+            </fieldset>
+
+            <button type="submit" class="button">Save moderation settings</button>
+        </form>
+
+        <form method="post" class="admin-panel" id="word-lists" action="admin?tab=settings&amp;section=moderation" data-unsaved-warn>
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="save_word_lists">
+            <h2>Word lists</h2>
+            <?= $panelNotes('word-lists') ?>
+            <p class="hint">Checked whenever a listing, bundle or wanted post is saved, as whole words, ignoring capitals. One word or phrase per line.</p>
+            <label for="banned_terms">Words that stop it being saved <span class="hint">the member is asked to reword it</span></label>
+            <textarea id="banned_terms" name="banned_terms" rows="8"><?= e(implode("\n", banned_terms())) ?></textarea>
+            <p class="hint"><?= setting('banned_terms') === null ? 'This is the built-in list (hormones, prescription medication, needles and sharps).' : 'You\'ve changed this from the built-in list.' ?></p>
+            <label for="review_terms">Words that send it for review first <span class="hint">it waits in the Review tab, even when review is off</span></label>
+            <textarea id="review_terms" name="review_terms" rows="5" placeholder="e.g. a brand name that's often counterfeit"><?= e(implode("\n", review_terms())) ?></textarea>
+            <p class="hint">Admins' own listings aren't held back.</p>
+            <button type="submit" class="button">Save word lists</button>
+            <?php if (setting('banned_terms') !== null): ?>
+                <label class="check"><input type="checkbox" name="reset_banned" value="1"> Put the blocked words back to the built-in list when saving</label>
+            <?php endif; ?>
+        </form>
+
+        <form method="post" class="admin-panel" id="trusted-links" action="admin?tab=settings&amp;section=moderation" data-unsaved-warn>
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="save_trusted_links">
+            <h2>Trusted websites</h2>
+            <?= $panelNotes('trusted-links') ?>
+            <p class="hint">Links to other websites show a “You're leaving” warning first. Links to these open straight away. One per line; up to <?= TRUSTED_LINKS_MAX ?>.</p>
+            <label for="trusted_links">Websites to trust</label>
+            <textarea id="trusted_links" name="trusted_links" rows="6" spellcheck="false" placeholder="nhs.uk&#10;*.gov.uk&#10;example.org/help/" aria-describedby="trusted-links-help"><?= e(implode("\n", trusted_link_patterns())) ?></textarea>
+            <ul class="hint" id="trusted-links-help">
+                <li>The project's own GitHub pages (<code>github.com/michellefindlay/euphoriaexchange</code>, linked from the footer) are on the list to start with; take them off if you'd rather they weren't.</li>
+                <li><code>example.org</code>: that website (and www.example.org), any page</li>
+                <li><code>*.example.org</code>: example.org and all its subdomains, such as shop.example.org</li>
+                <li><code>example.org/help/</code>: only pages that start with /help/; <code>*</code> in a path matches anything, such as <code>example.org/*.pdf</code></li>
+                <li>Entries anyone could register under, such as <code>*</code>, <code>*.com</code> or <code>*.co.uk</code>, aren't allowed. Members' messages can contain links too, so only trust websites you're sure of.</li>
+            </ul>
+            <button type="submit" class="button">Save trusted websites</button>
+        </form>
+    <?php endif; ?>
+    <?php if ($section === 'categories'): ?>
+        <form method="post" class="admin-panel wide-panel settings-part" id="settings-categories" action="admin?tab=settings&amp;section=categories" data-unsaved-warn>
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="settings">
+            <input type="hidden" name="settings_part" value="categories">
+            <h2>Categories</h2>
+            <?= $panelNotes('settings-categories') ?>
+            <fieldset class="category-toggles" id="categories">
+                <legend>Categories and subcategories</legend>
+                <p class="hint">Untick a category or subcategory to hide it from browsing, the list-something form and the house rules page. Existing listings are kept, not deleted, and come back if you tick it again.</p>
+                <?php $disabled = disabled_categories(); ?>
+                <?php $disabledSubcategories = disabled_subcategories(); ?>
+                <div class="category-grid">
+                    <?php foreach (categories() as $slug => $c): ?>
+                        <div class="category-group">
+                            <label class="check">
+                                <input type="checkbox" name="categories[]" value="<?= e($slug) ?>" <?= in_array($slug, $disabled, true) ? '' : 'checked' ?>>
+                                <strong><?= e($c['name']) ?></strong>
+                            </label>
+                            <div class="subcategory-toggles">
+                                <?php foreach ($c['subs'] as $subSlug => $sub): $key = "$slug/$subSlug"; ?>
+                                    <label class="check">
+                                        <input type="checkbox" name="subcategories[]" value="<?= e($key) ?>" <?= in_array($key, $disabledSubcategories, true) ? '' : 'checked' ?>>
+                                        <span><?= e($sub['name']) ?></span>
+                                    </label>
+                                <?php endforeach; ?>
+                            </div>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+            </fieldset>
+
+            <button type="submit" class="button">Save categories</button>
+        </form>
+    <?php endif; ?>
+    <?php if ($section === 'connections'): ?>
+        <?php
+        $chatOn = chat_targets();
+        $discordSaved = discord_settings();
+        $connections = [
+            ['community-chat', 'Community chat', $chatOn ? 'on' : 'off', $chatOn ? 'Posting to ' . implode(' and ', array_map(static fn (string $t): string => CHAT_TARGET_NAMES[$t], array_keys($chatOn))) : 'Not posting anywhere'],
+            ['discord-verification', 'Discord verification', discord_verify_ready() ? 'on' : ($discordSaved['enabled'] ? 'half' : 'off'),
+                discord_verify_ready() ? (discord_recheck_ready() ? 'With daily role re-checks' : 'Without daily re-checks (no bot token)') : ($discordSaved['enabled'] ? 'Switched on, but not finished setting up' : 'Members can\'t verify with Discord')],
+            ['wallet-passes', 'Apple Wallet', wallet_apple_ready() ? 'on' : 'off', wallet_apple_ready() ? 'Members can add their QR card' : 'Not set up'],
+            ['wallet-passes', 'Google Wallet', wallet_google_ready() ? 'on' : 'off', wallet_google_ready() ? 'Members can add their QR card' : 'Not set up'],
+        ];
+        ?>
+        <section class="admin-panel wide-panel" id="connections-summary">
+            <h2>What's connected</h2>
+            <ul class="connection-list">
+                <?php foreach ($connections as [$connectionPanel, $connectionName, $connectionState, $connectionNote]): ?>
+                    <li>
+                        <a href="#<?= e($connectionPanel) ?>"><?= e($connectionName) ?></a>
+                        <span class="tag connection-<?= e($connectionState) ?>"><?= $connectionState === 'on' ? 'On' : ($connectionState === 'half' ? 'Not finished' : 'Off') ?></span>
+                        <span class="hint"><?= e($connectionNote) ?></span>
+                    </li>
+                <?php endforeach; ?>
+            </ul>
+        </section>
+
+        <?php
+        $chatTargets = chat_targets();
+        $chatDiscordSaved = (setting('chat_discord_webhook') ?? '') !== '';
+        $chatTokenSaved = (setting('chat_matrix_token') ?? '') !== '';
+        $chatSkipped = chat_skipped_categories();
+        ?>
+        <form method="post" class="admin-panel wide-panel" id="community-chat" action="admin?tab=settings&amp;section=connections" data-unsaved-warn>
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="save_chat">
+            <h2>Community chat <span class="tag"><?= $chatTargets ? 'Posting to ' . e(implode(' and ', array_map(static fn (string $t): string => CHAT_TARGET_NAMES[$t], array_keys($chatTargets)))) : 'Off' ?></span></h2>
+            <?= $panelNotes('community-chat') ?>
+            <p class="hint">Post new listings and events to a Discord channel or Matrix room your group already uses, so people there see what's new. Each post has the title, category, size, price or type, and a link. It never includes who listed it, their area or photos. Anyone in that channel sees the posts<?= members_only() ? ', but the links only open for signed-in members, because the site is members-only' : '' ?>.</p>
+
+            <fieldset>
+                <legend>What to post</legend>
+                <label class="check"><input type="checkbox" name="chat_post_listings" value="1" <?= setting('chat_post_listings') === '1' ? 'checked' : '' ?>>
+                    <span><strong>New listings</strong><br><span class="hint">When a listing first goes live (after review, if review is on). Listings already live aren't posted.</span></span></label>
+                <label class="check"><input type="checkbox" name="chat_post_events" value="1" <?= setting('chat_post_events') === '1' ? 'checked' : '' ?>>
+                    <span><strong>New events and places</strong><br><span class="hint">When you add one in Events &amp; places.<?= !public_meetups_enabled() ? ' Events are currently hidden from visitors on the site; posting shares their details with the channel.' : '' ?></span></span></label>
+            </fieldset>
+
+            <fieldset>
+                <legend>Never post listings from these categories</legend>
+                <p class="hint">For example, ones members might not want announced somewhere more public.</p>
+                <?php foreach (categories() as $slug => $category): ?>
+                    <label class="check"><input type="checkbox" name="chat_skip_categories[]" value="<?= e($slug) ?>" <?= in_array($slug, $chatSkipped, true) ? 'checked' : '' ?>> <?= e($category['name']) ?></label>
+                <?php endforeach; ?>
+            </fieldset>
+
+            <h3>Discord</h3>
+            <label for="chat_discord_webhook">Webhook address <span class="hint">in Discord: Channel settings → Integrations → Webhooks → New webhook → Copy webhook URL</span></label>
+            <input id="chat_discord_webhook" name="chat_discord_webhook" type="password" maxlength="500" autocomplete="off"
+                   placeholder="<?= $chatDiscordSaved ? 'Saved. Leave blank to keep it' : 'https://discord.com/api/webhooks/…' ?>">
+            <?php if ($chatDiscordSaved): ?>
+                <label class="check"><input type="checkbox" name="clear_discord" value="1"> Stop posting to Discord (remove the saved webhook)</label>
+            <?php endif; ?>
+            <p class="hint">Anyone with this address can post to the channel, so it's kept like a password and not shown again.</p>
+            <p class="chat-test-row">
+                <button type="submit" form="chat-test-form" name="target" value="discord" class="button small ghost"<?= isset($chatTargets['discord']) ? '' : ' disabled aria-describedby="chat-test-discord-note"' ?>>Send test message to Discord</button>
+                <?php if (!isset($chatTargets['discord'])): ?><span class="hint" id="chat-test-discord-note">Save a webhook address first.</span><?php endif; ?>
+            </p>
+
+            <h3>Matrix</h3>
+            <div class="charity-row">
+                <div>
+                    <label for="chat_matrix_homeserver">Server <span class="hint">the bot account's homeserver</span></label>
+                    <input id="chat_matrix_homeserver" name="chat_matrix_homeserver" maxlength="300" value="<?= e(setting('chat_matrix_homeserver') ?? '') ?>" placeholder="https://matrix.org">
+                </div>
+                <div>
+                    <label for="chat_matrix_room">Room ID <span class="hint">Room settings → Advanced</span></label>
+                    <input id="chat_matrix_room" name="chat_matrix_room" maxlength="300" value="<?= e(setting('chat_matrix_room') ?? '') ?>" placeholder="!AbCdEf123:matrix.org">
+                </div>
+            </div>
+            <label for="chat_matrix_token">Access token <span class="hint">from a separate bot account that has joined the room</span></label>
+            <input id="chat_matrix_token" name="chat_matrix_token" type="password" maxlength="500" autocomplete="off"
+                   placeholder="<?= $chatTokenSaved ? 'Saved. Leave blank to keep it' : '' ?>">
+            <?php if ($chatTokenSaved): ?>
+                <label class="check"><input type="checkbox" name="clear_matrix_token" value="1"> Stop posting to Matrix (remove the saved token)</label>
+            <?php endif; ?>
+            <p class="hint">Use an account made just for this, never your own: the token can do anything that account can. It's not shown again after saving.</p>
+            <p class="chat-test-row">
+                <button type="submit" form="chat-test-form" name="target" value="matrix" class="button small ghost"<?= isset($chatTargets['matrix']) ? '' : ' disabled aria-describedby="chat-test-matrix-note"' ?>>Send test message to Matrix</button>
+                <?php if (!isset($chatTargets['matrix'])): ?><span class="hint" id="chat-test-matrix-note">Save the server, room ID and access token first.</span><?php endif; ?>
+            </p>
+
+            <p class="hint">Posts go out with emails and push alerts<?= cron_running() ? ' in the background, and failed ones are retried (Settings → Maintenance)' : '; set up cron (Settings → Maintenance) so failed posts are retried' ?>.</p>
+            <?= $reauthField('reauth-chat') ?>
+            <button type="submit" class="button">Save community chat settings</button>
+        </form>
+        <?php // The test message buttons above (one for each chat) send this form. ?>
+        <form method="post" id="chat-test-form" action="admin?tab=settings&amp;section=connections" hidden>
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="test_chat">
+        </form>
+
+        <?php
+        $discord = discord_settings();
+        $discordStats = discord_stats();
+        $discordError = explode('|', setting('discord_last_error') ?? '', 2);
+        ?>
+        <form method="post" class="admin-panel wide-panel" id="discord-verification" action="admin?tab=settings&amp;section=connections" data-unsaved-warn>
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="save_discord">
+            <h2>Discord verification <span class="tag"><?= discord_verify_ready() ? 'On' : 'Off' ?></span></h2>
+            <?= $panelNotes('discord-verification') ?>
+            <p class="hint">New members waiting for approval can sign in with Discord once. If they have one of the roles below in your Discord server, they're approved straight away; otherwise they wait for you as usual. The site keeps only their Discord username and ID (shown to admins only), and cancels Discord's login token straight after the check.</p>
+            <?php if (!member_approval_on()): ?>
+                <p class="flash flash-info">Member approval is switched off (Settings → Joining &amp; privacy), so new members are approved anyway. Turn it on for Discord verification to make a difference.</p>
+            <?php endif; ?>
+            <?php if (discord_verify_ready()): ?>
+                <div class="stats">
+                    <div><strong><?= $discordStats['linked'] ?></strong> linked</div>
+                    <div><strong><?= $discordStats['with_role'] ?></strong> with the role</div>
+                    <div><strong><?= $discordStats['approved_by_discord'] ?></strong> approved by their role</div>
+                </div>
+            <?php endif; ?>
+
+            <label class="check"><input type="checkbox" name="discord_verify_enabled" value="1" <?= $discord['enabled'] ? 'checked' : '' ?>>
+                <span><strong>Let members verify with Discord</strong></span></label>
+
+            <h3>1. Your Discord application</h3>
+            <p class="hint">At <strong>discord.com/developers/applications</strong>, make a new application. Under <strong>OAuth2</strong>, add this redirect exactly:</p>
+            <pre class="cron-line"><code><?= e(discord_redirect_uri()) ?></code></pre>
+            <p class="hint">If that address is wrong, set the site address in the E-mail tab first.</p>
+            <div class="charity-row">
+                <div>
+                    <label for="discord_client_id">Application (client) ID</label>
+                    <input id="discord_client_id" name="discord_client_id" maxlength="40" inputmode="numeric" value="<?= e($discord['client_id']) ?>">
+                </div>
+                <div>
+                    <label for="discord_client_secret">Client secret <span class="hint">OAuth2 → Reset Secret</span></label>
+                    <input id="discord_client_secret" name="discord_client_secret" type="password" maxlength="500" autocomplete="off"
+                           placeholder="<?= $discord['client_secret'] !== '' ? 'Saved. Leave blank to keep it' : '' ?>">
+                    <?php if ($discord['client_secret'] !== ''): ?><label class="check"><input type="checkbox" name="clear_discord_secret" value="1"> Remove the saved secret</label><?php endif; ?>
+                </div>
+            </div>
+
+            <h3>2. Your server and roles</h3>
+            <p class="hint">In Discord, turn on Developer Mode (User Settings → Advanced), then right-click your server or a role to copy its ID.</p>
+            <div class="charity-row">
+                <div>
+                    <label for="discord_guild_id">Server ID</label>
+                    <input id="discord_guild_id" name="discord_guild_id" maxlength="40" inputmode="numeric" value="<?= e($discord['guild_id']) ?>">
+                </div>
+                <div>
+                    <label for="discord_role_ids">Role IDs <span class="hint">any one of these is enough; separate with commas</span></label>
+                    <input id="discord_role_ids" name="discord_role_ids" maxlength="1000" value="<?= e(implode(', ', $discord['role_ids'])) ?>">
+                </div>
+            </div>
+            <label for="discord_role_hint">What members should know <span class="hint">shown on the waiting page, e.g. how to get the role</span></label>
+            <input id="discord_role_hint" name="discord_role_hint" maxlength="300" value="<?= e($discord['hint']) ?>" placeholder="e.g. You'll need the Verified role, which our Discord mods give after a quick chat.">
+            <label for="discord_invite_url">Invite link to your server <span class="hint">optional</span></label>
+            <input id="discord_invite_url" name="discord_invite_url" maxlength="300" value="<?= e($discord['invite']) ?>" placeholder="https://discord.gg/…">
+
+            <h3>3. Daily re-checks <span class="hint">recommended</span></h3>
+            <p class="hint">With a bot token, each linked member's roles are checked once a day by cron. Anyone approved because of their role who no longer has it (or has left the server) goes back to waiting for approval, and you and they are told. Members you approved yourself are never sent back. In the Developer Portal, under <strong>Bot</strong>, copy the token, then add the bot to your server (OAuth2 → URL Generator → scope "bot", no permissions needed).</p>
+            <p class="hint">The bot also sends verified members their notifications (new messages, offers, meet-ups) as <strong>Discord direct messages</strong>, without any message text. Members can switch this off in Account → Notifications, and you can switch it off for everyone under Settings → Features &amp; limits. A member only gets them if they allow direct messages from your server in Discord.</p>
+            <label for="discord_bot_token">Bot token</label>
+            <input id="discord_bot_token" name="discord_bot_token" type="password" maxlength="500" autocomplete="off"
+                   placeholder="<?= $discord['bot_token'] !== '' ? 'Saved. Leave blank to keep it' : 'Without one, roles are only checked when a member verifies' ?>">
+            <?php if ($discord['bot_token'] !== ''): ?><label class="check"><input type="checkbox" name="clear_discord_bot" value="1"> Remove the saved bot token (stop daily re-checks)</label><?php endif; ?>
+            <p class="hint">The client secret and bot token are kept like passwords and not shown again.<?= !cron_running() && $discord['bot_token'] !== '' ? ' Cron isn\'t running, so daily re-checks won\'t happen until it is (Settings → Maintenance).' : '' ?></p>
+            <?php if (($discordError[1] ?? '') !== ''): ?>
+                <p class="flash flash-error">The last re-check failed (<?= e(nice_date($discordError[0])) ?>): <?= e($discordError[1]) ?>. Check the bot token, and that the bot is in the server. Nobody was sent back because of it.</p>
+            <?php endif; ?>
+
+            <?= $reauthField('reauth-discord') ?>
+            <button type="submit" class="button">Save Discord settings</button>
+        </form>
+        <?php if (discord_recheck_ready()): ?>
+            <form method="post" class="admin-panel wide-panel" action="admin?tab=settings&amp;section=connections">
+                <?= csrf_field() ?>
+                <input type="hidden" name="action" value="discord_recheck_now">
+                <strong>Check everyone's roles now</strong>
+                <p class="hint">Useful after changing the roles above. Up to <?= DISCORD_RECHECK_BATCH ?> members are checked straight away, and cron does the rest.</p>
+                <button class="button small">Check roles now</button>
+            </form>
         <?php endif; ?>
 
-        <h3>Apple Wallet</h3>
-        <p class="hint">Needs an Apple Developer account (paid). At <strong>developer.apple.com</strong>: Identifiers → add a <strong>Pass Type ID</strong>; then Certificates → <strong>Pass Type ID Certificate</strong> for it. Open the certificate on a Mac, then in Keychain Access export it with its key as a <strong>.p12</strong> file with a password. Also download Apple's <strong>Worldwide Developer Relations - G4</strong> certificate from apple.com/certificateauthority.</p>
-        <div class="charity-row">
-            <div>
-                <label for="wallet_apple_pass_type_id">Pass Type ID</label>
-                <input id="wallet_apple_pass_type_id" name="wallet_apple_pass_type_id" maxlength="100" value="<?= e($apple['pass_type_id']) ?>" placeholder="pass.uk.example.exchange" spellcheck="false">
-            </div>
-            <div>
-                <label for="wallet_apple_team_id">Team ID <span class="hint">Membership details</span></label>
-                <input id="wallet_apple_team_id" name="wallet_apple_team_id" maxlength="20" value="<?= e($apple['team_id']) ?>" placeholder="ABCDE12345" spellcheck="false">
-            </div>
-        </div>
-        <div class="charity-row">
-            <div>
-                <label for="wallet_apple_p12">Pass certificate (.p12) <span class="hint"><?= $apple['cert'] !== '' ? 'saved: ' . e(wallet_cert_summary($apple['cert'])) : 'not saved yet' ?></span></label>
-                <input id="wallet_apple_p12" name="wallet_apple_p12" type="file" accept=".p12,.pfx,application/x-pkcs12">
-                <label for="wallet_apple_p12_password">Its password</label>
-                <input id="wallet_apple_p12_password" name="wallet_apple_p12_password" type="password" maxlength="200" autocomplete="off">
-            </div>
-            <div>
-                <label for="wallet_apple_wwdr">Apple WWDR G4 certificate (.cer) <span class="hint"><?= $apple['wwdr'] !== '' ? 'saved: ' . e(wallet_cert_summary($apple['wwdr'])) : 'not saved yet' ?></span></label>
-                <input id="wallet_apple_wwdr" name="wallet_apple_wwdr" type="file" accept=".cer,.pem,.crt">
-            </div>
-        </div>
-        <?php if ($apple['cert'] !== '' || $apple['wwdr'] !== ''): ?><label class="check"><input type="checkbox" name="clear_wallet_apple" value="1"> Remove the saved Apple certificates (turns Apple Wallet off)</label><?php endif; ?>
+        <?php $apple = wallet_apple_settings(); $google = wallet_google_settings(); ?>
+        <form method="post" class="admin-panel wide-panel" id="wallet-passes" action="admin?tab=settings&amp;section=connections" enctype="multipart/form-data" data-unsaved-warn>
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="save_wallet">
+            <h2>Wallet passes <span class="tag">Apple <?= wallet_apple_ready() ? 'on' : 'off' ?></span> <span class="tag">Google <?= wallet_google_ready() ? 'on' : 'off' ?></span></h2>
+            <?= $panelNotes('wallet-passes') ?>
+            <p class="hint">Members can keep their profile QR code as a card in Apple Wallet or Google Wallet, to show at swaps. The card shows the site's name, their display name, when they joined and the QR code; nothing else. The buttons appear under <strong>QR code</strong> on members' own profiles once a wallet is set up here. Each needs this site's own account with Apple or Google.</p>
+            <?php if (!function_exists('openssl_pkcs7_sign') || !class_exists('ZipArchive')): ?>
+                <p class="flash flash-info">Apple Wallet needs PHP's OpenSSL and ZIP extensions, and this server is missing <?= !function_exists('openssl_pkcs7_sign') ? 'OpenSSL' : 'ZIP' ?>.</p>
+            <?php endif; ?>
 
-        <h3>Google Wallet</h3>
-        <p class="hint">At <strong>pay.google.com/business/console</strong>, sign up for the Google Wallet API and copy your <strong>issuer ID</strong>. In <strong>Google Cloud</strong>, turn on the Google Wallet API, make a <strong>service account</strong>, and download a <strong>JSON key</strong> for it. Back in the Wallet console, under Users, invite the service account's email as a Developer. Google lets you test straight away; to let every member use it, ask Google for publishing access in the console.</p>
-        <div class="charity-row">
-            <div>
-                <label for="wallet_google_issuer_id">Issuer ID</label>
-                <input id="wallet_google_issuer_id" name="wallet_google_issuer_id" maxlength="40" inputmode="numeric" value="<?= e($google['issuer_id']) ?>">
+            <h3>Apple Wallet</h3>
+            <p class="hint">Needs an Apple Developer account (paid). At <strong>developer.apple.com</strong>: Identifiers → add a <strong>Pass Type ID</strong>; then Certificates → <strong>Pass Type ID Certificate</strong> for it. Open the certificate on a Mac, then in Keychain Access export it with its key as a <strong>.p12</strong> file with a password. Also download Apple's <strong>Worldwide Developer Relations - G4</strong> certificate from apple.com/certificateauthority.</p>
+            <div class="charity-row">
+                <div>
+                    <label for="wallet_apple_pass_type_id">Pass Type ID</label>
+                    <input id="wallet_apple_pass_type_id" name="wallet_apple_pass_type_id" maxlength="100" value="<?= e($apple['pass_type_id']) ?>" placeholder="pass.uk.example.exchange" spellcheck="false">
+                </div>
+                <div>
+                    <label for="wallet_apple_team_id">Team ID <span class="hint">Membership details</span></label>
+                    <input id="wallet_apple_team_id" name="wallet_apple_team_id" maxlength="20" value="<?= e($apple['team_id']) ?>" placeholder="ABCDE12345" spellcheck="false">
+                </div>
             </div>
-            <div>
-                <label for="wallet_google_key">Service account key (.json) <span class="hint"><?= $google['client_email'] !== '' ? 'saved: ' . e($google['client_email']) : 'not saved yet' ?></span></label>
-                <input id="wallet_google_key" name="wallet_google_key" type="file" accept=".json,application/json">
+            <div class="charity-row">
+                <div>
+                    <label for="wallet_apple_p12">Pass certificate (.p12) <span class="hint"><?= $apple['cert'] !== '' ? 'saved: ' . e(wallet_cert_summary($apple['cert'])) : 'not saved yet' ?></span></label>
+                    <input id="wallet_apple_p12" name="wallet_apple_p12" type="file" accept=".p12,.pfx,application/x-pkcs12">
+                    <label for="wallet_apple_p12_password">Its password</label>
+                    <input id="wallet_apple_p12_password" name="wallet_apple_p12_password" type="password" maxlength="200" autocomplete="off">
+                </div>
+                <div>
+                    <label for="wallet_apple_wwdr">Apple WWDR G4 certificate (.cer) <span class="hint"><?= $apple['wwdr'] !== '' ? 'saved: ' . e(wallet_cert_summary($apple['wwdr'])) : 'not saved yet' ?></span></label>
+                    <input id="wallet_apple_wwdr" name="wallet_apple_wwdr" type="file" accept=".cer,.pem,.crt">
+                </div>
             </div>
-        </div>
-        <?php if ($google['client_email'] !== ''): ?><label class="check"><input type="checkbox" name="clear_wallet_google" value="1"> Remove the saved Google key (turns Google Wallet off)</label><?php endif; ?>
-        <p class="hint">Keys and certificates are kept like passwords: never shown again, and choosing no file keeps the saved one.</p>
+            <?php if ($apple['cert'] !== '' || $apple['wwdr'] !== ''): ?><label class="check"><input type="checkbox" name="clear_wallet_apple" value="1"> Remove the saved Apple certificates (turns Apple Wallet off)</label><?php endif; ?>
 
-        <?= $reauthField('reauth-wallet') ?>
-        <button type="submit" class="button">Save wallet settings</button>
-    </form>
+            <h3>Google Wallet</h3>
+            <p class="hint">At <strong>pay.google.com/business/console</strong>, sign up for the Google Wallet API and copy your <strong>issuer ID</strong>. In <strong>Google Cloud</strong>, turn on the Google Wallet API, make a <strong>service account</strong>, and download a <strong>JSON key</strong> for it. Back in the Wallet console, under Users, invite the service account's email as a Developer. Google lets you test straight away; to let every member use it, ask Google for publishing access in the console.</p>
+            <div class="charity-row">
+                <div>
+                    <label for="wallet_google_issuer_id">Issuer ID</label>
+                    <input id="wallet_google_issuer_id" name="wallet_google_issuer_id" maxlength="40" inputmode="numeric" value="<?= e($google['issuer_id']) ?>">
+                </div>
+                <div>
+                    <label for="wallet_google_key">Service account key (.json) <span class="hint"><?= $google['client_email'] !== '' ? 'saved: ' . e($google['client_email']) : 'not saved yet' ?></span></label>
+                    <input id="wallet_google_key" name="wallet_google_key" type="file" accept=".json,application/json">
+                </div>
+            </div>
+            <?php if ($google['client_email'] !== ''): ?><label class="check"><input type="checkbox" name="clear_wallet_google" value="1"> Remove the saved Google key (turns Google Wallet off)</label><?php endif; ?>
+            <p class="hint">Keys and certificates are kept like passwords: never shown again, and choosing no file keeps the saved one.</p>
+
+            <?= $reauthField('reauth-wallet') ?>
+            <button type="submit" class="button">Save wallet settings</button>
+        </form>
+    <?php endif; ?>
+    <?php if ($section === 'maintenance'): ?>
+        <section class="admin-panel" id="backup">
+            <h2>Database backup</h2>
+            <p class="hint">Download a complete SQL backup for restoring into a newly created empty database. It includes email addresses, password hashes, authentication keys, messages and SMTP settings; store it securely. The file is streamed to your device and isn't saved on this server.</p>
+            <form method="post" action="database-backup">
+                <?= csrf_field() ?>
+                <button type="submit" class="button">Download database backup</button>
+            </form>
+        </section>
+
+        <?php
+        $cronLast = setting('cron_last_run') ?? '';
+        $outbox = outbox_stats();
+        $failedJobs = db()->query("SELECT id, kind, payload, attempts, last_error, created_at FROM outbox WHERE status = 'failed' ORDER BY id DESC LIMIT 10")->fetchAll();
+        $cronUrl = site_url('cron?key=' . cron_key());
+        ?>
+        <section class="admin-panel wide-panel" id="cron">
+            <h2>Background tasks (cron)</h2>
+            <?= $panelNotes('cron') ?>
+            <p class="hint">Cron is a scheduler on your web host that runs <code>cron.php</code> regularly. It sends emails and push alerts in the background, so pages stay fast and failed sends are retried. It also runs the daily notifications (saved-search digests and "is this still available?" reminders) once a day from <?= DAILY_JOB_HOUR ?>:00, and tidies up old records.</p>
+
+            <p class="flash <?= cron_running() ? 'flash-success' : 'flash-info' ?>">
+                <?php if (cron_running()): ?>
+                    Cron is running. Last run <?= e(nice_date($cronLast)) ?>. Emails and push alerts are being sent in the background.
+                <?php elseif ($cronLast !== ''): ?>
+                    Cron hasn't run since <?= e(nice_date($cronLast)) ?>. Until it does, emails and push alerts are sent straight away instead, so nothing is lost.
+                <?php else: ?>
+                    Cron isn't set up yet. Emails and push alerts are sent straight away instead, so everything still works. Setting cron up makes pages faster and retries failed sends.
+                <?php endif; ?>
+            </p>
+            <?php if (($r = setting('cron_last_report') ?? '') !== ''): ?><p class="meta">Last report: <?= e($r) ?></p><?php endif; ?>
+
+            <div class="stats">
+                <div><strong><?= $outbox['queued'] ?></strong> waiting to send</div>
+                <div><strong><?= $outbox['sent_today'] ?></strong> sent in the last 24 hours</div>
+                <div><strong><?= $outbox['failed'] ?></strong> failed</div>
+            </div>
+
+            <h3>Set it up</h3>
+            <p>In your hosting control panel, look for <strong>Cron jobs</strong> (often under "Advanced"), choose <strong>every minute</strong> (or every 5 minutes if that's the shortest allowed), and paste <strong>one</strong> of these:</p>
+            <p class="meta">If your host lets you run commands (most cPanel and Plesk hosts):</p>
+            <pre class="cron-line"><code>php <?= e(__DIR__ . '/cron.php') ?> &gt; /dev/null 2&gt;&amp;1</code></pre>
+            <p class="meta">If your host only lets you visit a web address on a schedule:</p>
+            <pre class="cron-line"><code><?= e($cronUrl) ?></code></pre>
+            <p class="hint">Keep that address private: it contains a secret. Some hosts need the full path to PHP instead of just <code>php</code>, e.g. <code>/usr/local/bin/php</code>. Their help pages will say.</p>
+
+            <div class="review-actions">
+                <?= $button('cron_run_now', [], 'Run now', '') ?>
+                <?= $button('cron_run_now', ['daily' => '1'], 'Run now, including the daily job', 'ghost', 'Run the daily notifications now? Members may get their digest and reminders today instead of tomorrow.') ?>
+                <?= $button('cron_new_key', [], 'Make a new secret', 'ghost', 'Make a new cron secret? The current web address will stop working until you update your cron job.') ?>
+            </div>
+
+            <?php if ($failedJobs): ?>
+                <h3>Failed messages</h3>
+                <p class="hint">These were tried <?= OUTBOX_MAX_ATTEMPTS ?> times. Check the E-mail settings, then try them again.</p>
+                <div class="table-wrap">
+                    <table class="list-table">
+                        <thead><tr><th>Type</th><th>To</th><th>Reason</th><th>Queued</th></tr></thead>
+                        <tbody>
+                        <?php foreach ($failedJobs as $j): $p = json_decode((string) $j['payload'], true) ?: []; ?>
+                            <tr>
+                                <td><?= match ($j['kind']) { 'email' => 'Email', 'chat' => 'Chat post', default => 'Push' } ?></td>
+                                <td><?= e(match ($j['kind']) {
+                                    'email' => (string) ($p['to'] ?? ''),
+                                    'chat' => CHAT_TARGET_NAMES[(string) ($p['target'] ?? '')] ?? 'Chat',
+                                    default => 'Member #' . (int) ($p['user_id'] ?? 0),
+                                }) ?><br>
+                                    <span class="meta"><?= e(mb_strimwidth((string) ($p['subject'] ?? $p['title'] ?? $p['text'] ?? ''), 0, 120, '…')) ?></span></td>
+                                <td><?= e($j['last_error']) ?></td>
+                                <td><?= e(nice_date($j['created_at'])) ?></td>
+                            </tr>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+                <div class="review-actions">
+                    <?= $button('outbox_retry', [], 'Try all failed messages again', '') ?>
+                    <?= $button('outbox_clear_failed', [], 'Remove failed messages', 'danger', 'Remove all failed messages? They won\'t be sent.') ?>
+                </div>
+            <?php endif; ?>
+        </section>
+    <?php endif; ?>
 
 <?php elseif ($tab === 'updates'): $release = app_update_cached_release(); ?>
     <section class="admin-panel wide-panel">

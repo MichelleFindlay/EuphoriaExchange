@@ -12,7 +12,7 @@ verify_csrf();
 // The backup holds every member's private data, so it needs the password again (see admin.php).
 if (!admin_recently_confirmed($admin)) {
     flash('error', 'Downloading a backup needs your password again. Confirm it below, then try again.');
-    redirect('admin?tab=settings#admin-reauth');
+    redirect('admin?tab=settings&section=maintenance#admin-reauth');
 }
 record_admin_action((int) $admin['id'], 'download_backup', 'database', null, 'Database backup');
 $pdo = db();

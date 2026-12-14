@@ -3290,3 +3290,69 @@ form.reply.is-dropping .composer-row::after {
 .recovery-codes-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 10px 0 0; }
 .recovery-codes-actions .button { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
 .recovery-codes-actions svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ---------- Admin: Overview ---------- */
+.overview-todo { font-size: 1.1rem; margin: 0; line-height: 1.8; }
+.overview-todo a { font-weight: 600; }
+.overview-alerts { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.admin-page .overview-alerts .flash { margin: 0; }
+.overview-alerts a { color: inherit; }
+
+/* ---------- Admin: Settings pages, search and saving ---------- */
+.admin-page .settings-nav { margin-top: -8px; margin-bottom: 12px; font-size: .95rem; }
+.settings-find { position: relative; max-width: 30rem; }
+.settings-find form { display: flex; gap: 8px; align-items: center; }
+.settings-find input[type=search] { flex: 1; min-width: 0; margin: 0; }
+.settings-find .button { flex: none; margin: 0; }
+.settings-find-results { list-style: none; margin: 6px 0 0; padding: 6px; background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); box-shadow: var(--shadow); }
+.settings-find-results li { margin: 0; }
+.settings-find-results li.hint { padding: 6px 10px; }
+.settings-find-results a { display: flex; justify-content: space-between; gap: 12px; padding: 6px 10px; border-radius: 8px; text-decoration: none; }
+.settings-find-results a:hover, .settings-find-results a:focus-visible { background: var(--surface-2); }
+.settings-part fieldset + fieldset, .settings-part .settings-block + fieldset { margin-top: 18px; }
+/* What the search (or a saved message) pointed at: a brief outline so the eye finds it. */
+.admin-page :is(fieldset, .admin-panel, .settings-block)[id]:target { outline: 3px solid var(--accent); outline-offset: 4px; scroll-margin-top: 90px; }
+@media (prefers-reduced-motion: no-preference) {
+    .admin-page :is(fieldset, .admin-panel, .settings-block)[id]:target { animation: settings-found 2.5s ease-out forwards; }
+}
+@keyframes settings-found { 70% { outline-color: var(--accent); } 100% { outline-color: transparent; } }
+.admin-page .admin-panel[id], .admin-page fieldset[id], .admin-page .settings-block[id] { scroll-margin-top: 90px; }
+.unsaved-note { margin: 16px 0 -8px; font-weight: 600; color: var(--pink); }
+.unsaved-note::before { content: "● "; }
+.connection-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.connection-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.connection-list a { font-weight: 600; min-width: 11rem; }
+.connection-list .tag.connection-on { background: var(--success-bg); color: var(--success-text); }
+.connection-list .tag.connection-half { background: var(--pink-soft); color: var(--text); }
+
+/* ---------- Site logo for each look (Settings → General) ----------
+   With separate logos for light, dark and high contrast, each <img> says which looks it's for;
+   only that one shows, and switching light/dark or high contrast swaps it straight away. */
+.brand-logo-by-look { display: none; }
+html:not([data-theme="dark"]):not(.a11y-contrast) .brand-logo-by-look.logo-light,
+html[data-theme="dark"]:not(.a11y-contrast) .brand-logo-by-look.logo-dark,
+html.a11y-contrast:not([data-theme="dark"]) .brand-logo-by-look.logo-hc-light,
+html.a11y-contrast[data-theme="dark"] .brand-logo-by-look.logo-hc-dark { display: block; }
+@media (prefers-color-scheme: dark) {
+    /* following the device, which is dark: the dark ones instead */
+    html:not([data-theme]):not(.a11y-contrast) .brand-logo-by-look.logo-light { display: none; }
+    html:not([data-theme]):not(.a11y-contrast) .brand-logo-by-look.logo-dark { display: block; }
+    html.a11y-contrast:not([data-theme]) .brand-logo-by-look.logo-hc-light { display: none; }
+    html.a11y-contrast:not([data-theme]) .brand-logo-by-look.logo-hc-dark { display: block; }
+}
+.logo-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 16px; margin-top: 8px; }
+.logo-choice { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.logo-choice label { margin-top: 0; }
+.logo-choice .site-logo-preview { max-width: 100%; }
+.logo-choice input[type=file] { max-width: 100%; }
+.logo-preview-none { min-height: 56px; display: flex; align-items: center; margin: 0; }
+/* Each preview on the background it will be seen on. */
+.site-logo-preview.logo-preview-light { background: #ffffff; }
+.site-logo-preview.logo-preview-dark { background: #1e1b29; }
+.site-logo-preview.logo-preview-contrast { background: linear-gradient(90deg, #ffffff 50%, #000000 50%); border-color: #000000; }
+/* "Logo only": no site name beside it, so the logo can be wider (e.g. one with the name in it). */
+.brand-logo-only .brand-logo { max-width: 200px; max-height: 44px; }
+@media (max-width: 700px) {
+    .brand-logo-only .brand-logo { max-width: 140px; max-height: 36px; }
+}

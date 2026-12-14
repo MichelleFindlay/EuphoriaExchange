@@ -20,7 +20,11 @@ if (!preg_match('/^[a-f0-9]{32}\.(jpg|png|webp|gif)$/', $file)) {
     photo_not_found();
 }
 
-$isLogo = hash_equals((string) (setting('site_logo') ?? ''), $file);
+// The site's logos (light, dark and high contrast) show to everyone, even on a members-only site.
+$isLogo = false;
+foreach (array_keys(SITE_LOGO_SETTINGS) as $logoSetting) {
+    $isLogo = $isLogo || hash_equals((string) (setting($logoSetting) ?? ''), $file);
+}
 $size = in_array($_GET['size'] ?? '', ['small', 'medium'], true) ? (string) $_GET['size'] : '';
 
 if ($isLogo) {

@@ -4,12 +4,13 @@ declare(strict_types=1);
 /*
  * Wallet passes: a member card with the profile QR code, for Apple Wallet (a signed .pkpass
  * file) and Google Wallet (a signed "Save to Google Wallet" link). Each needs the site's own
- * account with Apple or Google, set up by an admin in Settings → Wallet passes; until then
+ * account with Apple or Google, set up by an admin in Settings → Connections → Wallet passes; until then
  * the buttons don't appear. Passes are made when asked for and never stored.
  */
 
 const WALLET_PASS_COLOUR = '#6242a6';    // the site's theme colour
 const WALLET_GOOGLE_CLASS = 'profile_card';
+const WALLET_CERT_WARN_DAYS = 30;     // warn admins (Overview) this many days before a certificate runs out
 
 /** The Apple Wallet settings: pass type ID, team ID, certificate and key (PEM), Apple's WWDR certificate (PEM). */
 function wallet_apple_settings(): array
@@ -110,8 +111,35 @@ function wallet_cert_summary(string $pem): string
         return '';
     }
     $name = (string) ($info['subject']['UID'] ?? $info['subject']['CN'] ?? 'Certificate');
-    $expires = (int) ($info['validTo_time_t'] ?? 0);
+    $expires = wallet_cert_expires($pem);
     return $name . ($expires ? ', ' . ($expires < time() ? 'expired ' : 'expires ') . date('j M Y', $expires) : '');
+}
+
+/** When a saved certificate stops working (a Unix time), or 0 if it can't be read. */
+function wallet_cert_expires(string $pem): int
+{
+    $info = $pem !== '' && function_exists('openssl_x509_parse') ? openssl_x509_parse($pem) : false;
+    return is_array($info) ? (int) ($info['validTo_time_t'] ?? 0) : 0;
+}
+
+/**
+ * Saved Apple Wallet certificates that have run out, or will within WALLET_CERT_WARN_DAYS, for the
+ * admin Overview: "The Apple Wallet pass certificate expires on 3 March 2027." Apple's run for a year.
+ */
+function wallet_cert_warnings(?array $apple = null, ?int $now = null): array
+{
+    $apple ??= wallet_apple_settings();
+    $now ??= time();
+    $warnings = [];
+    foreach (['cert' => 'Apple Wallet pass certificate', 'wwdr' => 'Apple WWDR certificate'] as $field => $what) {
+        $expires = wallet_cert_expires((string) ($apple[$field] ?? ''));
+        if ($expires && $expires < $now) {
+            $warnings[] = 'The ' . $what . ' expired on ' . date('j F Y', $expires) . ', so Apple Wallet cards can\'t be made.';
+        } elseif ($expires && $expires < $now + WALLET_CERT_WARN_DAYS * 86400) {
+            $warnings[] = 'The ' . $what . ' expires on ' . date('j F Y', $expires) . '. Make a new one at developer.apple.com and upload it.';
+        }
+    }
+    return $warnings;
 }
 
 /** What a member's profile card shows. Nothing more than the profile page itself does. */
@@ -290,7 +318,7 @@ function wallet_google_save_url(array $pass, array $s, string $origin): string
     $key = openssl_pkey_get_private($s['private_key']);
     $signature = '';
     if ($key === false || !openssl_sign($unsigned, $signature, $key, OPENSSL_ALGO_SHA256)) {
-        throw new RuntimeException('The Google Wallet link couldn\'t be signed. Check the service account key in Settings → Wallet passes.');
+        throw new RuntimeException('The Google Wallet link couldn\'t be signed. Check the service account key in Settings → Connections → Wallet passes.');
     }
     return 'https://pay.google.com/gp/v/save/' . $unsigned . '.' . $b64($signature);
 }
