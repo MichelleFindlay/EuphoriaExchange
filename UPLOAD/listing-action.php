@@ -101,19 +101,21 @@ switch ($action) {
         if ($listing['status'] !== 'active') {
             redirect($returnTo);
         }
-        // From a conversation: held for that member. "until" (Until tomorrow, Saturday…) makes it end by itself.
-        $reservedFor = str_starts_with($returnTo, 'messages?') ? $withId : null;
-        $until = reserve_until(input($_POST, 'until', 20));
-        reserve_listing($id, $reservedFor, $until);
-        $forName = '';
-        if ($reservedFor) {
-            $nameStmt = db()->prepare('SELECT display_name FROM users WHERE id = ?');
-            $nameStmt->execute([$reservedFor]);
-            $forName = (string) $nameStmt->fetchColumn();
+        // Always for someone and until a time: who (from the list, or any member by username) and when it ends.
+        [$member, $problem] = reserve_member((int) $user['id'], $id, (int) ($_POST['reserve_for'] ?? 0), input($_POST, 'reserve_for_username', 40));
+        $until = null;
+        if ($problem === '') {
+            [$until, $problem] = reserve_until_input(input($_POST, 'reserve_until', 20));
         }
-        $untilText = $until !== null ? (new DateTimeImmutable($until, new DateTimeZone('UTC')))->setTimezone(site_tz())->format('l j F, g:ia') : '';
-        flash('success', 'Reserved' . ($forName !== '' ? ' for ' . $forName : '')
-            . ($untilText !== '' ? " until {$untilText}. After that it's live again, and you'll both be told." : '.'));
+        if ($problem !== '' || $member === null || $until === null) {
+            flash('error', 'Not reserved. ' . $problem);
+            redirect($returnTo . (str_contains($returnTo, '?') ? '&' : '?') . 'reserve=1');
+        }
+        if (!reserve_listing($listing, $user, (int) $member['id'], $until)) {
+            redirect($returnTo);
+        }
+        flash('success', 'Reserved for ' . $member['display_name'] . ' until ' . reservation_until_text($until)
+            . ". They've been told. After that it's live again, and you'll both be told.");
         redirect($returnTo);
     case 'unreserve':
         if ($listing['status'] !== 'active') {

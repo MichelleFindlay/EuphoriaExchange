@@ -354,7 +354,7 @@ if ($listingId && $withId) {
                         <button type="submit" class="tb-button" form="item-form" name="action" value="confirm_available">
                             <?= $tbIcon('M20 6 9 17l-5-5') ?><span class="tb-label">Still available</span></button>
                     <?php else:
-                        // Reserve: hold it for this member until a day (then it's live again and you're both told), or with no end.
+                        // Reserve: for this member (or someone else) until a time; then it's live again and you're both told.
                         $reservedOn = (bool) $listing['reserved'];
                         $reservedForName = '';
                         if ($reservedOn && !empty($listing['reserved_for'])) {
@@ -367,28 +367,15 @@ if ($listingId && $withId) {
                             }
                         }
                         $reservedUntil = reservation_until_label($listing); ?>
-                        <details class="tb-menu tb-reserve-menu">
+                        <details class="tb-menu tb-reserve-menu"<?= isset($_GET['reserve']) ? ' open' : '' ?>>
                             <summary class="tb-button tb-reserve<?= $reservedOn ? ' is-on' : '' ?>" title="<?= $reservedOn ? 'Reserved' . ($reservedForName !== '' ? ' for ' . e($reservedForName) : '') . ($reservedUntil !== '' ? ' ' . e($reservedUntil) : '') : 'Hold it for ' . e($other['display_name']) . ': it stays listed, marked reserved' ?>">
                                 <?= $tbIcon('M6 3h12v18l-6-4-6 4z') ?><span class="tb-label"><?= $reservedOn ? 'Reserved' : 'Reserve' ?></span></summary>
-                            <form method="post" action="listing-action" class="tb-panel tb-list tb-reserve-panel">
-                                <?= csrf_field() ?>
-                                <input type="hidden" name="id" value="<?= (int) $listing['id'] ?>">
-                                <input type="hidden" name="with" value="<?= (int) $withId ?>">
+                            <div class="tb-panel tb-reserve-panel">
+                                <?= render_reserve_form($listing, (int) $user['id'], $withId, 'reserve-form', 'tb-reserve') ?>
                                 <?php if ($reservedOn): ?>
-                                    <p class="tb-panel-note"><strong>Reserved<?= $reservedForName !== '' ? ' for ' . e($reservedForName) : '' ?></strong><?= $reservedUntil !== '' ? ' ' . e($reservedUntil) . ', 9pm. Then it\'s live again and you\'re both told.' : ', with no end date.' ?></p>
-                                    <p class="tb-panel-note">Hold it for <?= e($other['display_name']) ?> instead, or change the end:</p>
-                                <?php else: ?>
-                                    <p class="tb-panel-note">Hold “<?= e($listing['title']) ?>” for <?= e($other['display_name']) ?>. If they haven't collected it by then, it's live again and you're both told.</p>
+                                    <button type="submit" class="button small ghost" form="item-form" name="action" value="unreserve">Make available again</button>
                                 <?php endif; ?>
-                                <input type="hidden" name="action" value="reserve">
-                                <?php foreach (RESERVE_OPTIONS as $reserveKey => $reserveLabel): ?>
-                                    <button type="submit" name="until" value="<?= e($reserveKey) ?>"><?= $tbIcon('M12 7v5l3 2M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z') ?><?= e($reserveLabel) ?> <span class="meta"><?= e(reserve_option_day($reserveKey)) ?></span></button>
-                                <?php endforeach; ?>
-                                <button type="submit" name="until" value=""><?= $tbIcon('M6 3h12v18l-6-4-6 4z') ?>No end date</button>
-                                <?php if ($reservedOn): ?>
-                                    <button type="submit" form="item-form" name="action" value="unreserve"><?= $tbIcon('M3 12h18') ?>Make available again</button>
-                                <?php endif; ?>
-                            </form>
+                            </div>
                         </details>
                     <?php endif; ?>
                     <?php if ($listing['status'] === 'active'): $givenAway = $listing['kind'] === 'free'; // free items are given, not sold ?>

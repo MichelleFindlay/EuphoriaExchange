@@ -118,7 +118,17 @@ render_header($l['title']);
         <?php if ($l['status'] === 'done'): ?>
             <p class="flash flash-info">This listing has been marked as sold.</p>
         <?php elseif ($l['reserved']): ?>
-            <p class="flash flash-info">This item is reserved right now<?= ($reservedUntil = reservation_until_label($l)) !== '' ? ' ' . e($reservedUntil) : '' ?>.</p>
+            <?php $reservedUntilText = $l['reserved_until'] ? reservation_until_text((string) $l['reserved_until']) : '';
+            if ($isOwner): // who it's held for, and until when
+                $forStmt = db()->prepare('SELECT display_name FROM users WHERE id = ?');
+                $forStmt->execute([(int) $l['reserved_for']]);
+                $reservedForName = (string) $forStmt->fetchColumn(); ?>
+                <p class="flash flash-info">Reserved<?= $reservedForName !== '' ? ' for ' . e($reservedForName) : '' ?><?= $reservedUntilText !== '' ? ' until ' . e($reservedUntilText) . '. Then it\'s live again and you\'re both told.' : ', with no end date. <a href="listing?id=' . (int) $l['id'] . '&amp;reserve=1#reserve">Choose who it\'s for and when it ends</a>.' ?></p>
+            <?php elseif ($user && (int) $l['reserved_for'] === (int) $user['id']): ?>
+                <p class="flash flash-success">Reserved for you<?= $reservedUntilText !== '' ? ' until ' . e($reservedUntilText) . '. Arrange to collect it before then.' : '.' ?></p>
+            <?php else: ?>
+                <p class="flash flash-info">This item is reserved right now<?= ($reservedUntil = reservation_until_label($l)) !== '' ? ' ' . e($reservedUntil) : '' ?>.</p>
+            <?php endif; ?>
         <?php elseif ($isOwner && $l['status'] === 'active' && $l['availability_reminder_at']): ?>
             <p class="flash flash-info">Confirm availability within 7 days to keep this listing visible.</p>
         <?php elseif ($l['status'] === 'pending'): ?>
@@ -238,8 +248,6 @@ render_header($l['title']);
                         <?php endif; ?>
                         <?php if ($l['reserved']): ?>
                             <button class="button ghost" name="action" value="unreserve">Mark as available</button>
-                        <?php else: ?>
-                            <button class="button ghost" name="action" value="reserve">Mark as reserved</button>
                         <?php endif; ?>
                         <?php if (!$soldPartners): ?><button class="button" name="action" value="done">Mark as sold</button><?php endif; ?>
                     <?php elseif ($l['status'] === 'done'): ?>
@@ -253,6 +261,12 @@ render_header($l['title']);
                     <button class="button danger" name="action" value="delete">Remove listing</button>
                 </form>
             </div>
+            <?php if ($l['status'] === 'active'): // Reserve: for whom and until when. Opens in place, and works without JavaScript. ?>
+                <details class="reserve-picker" id="reserve"<?= isset($_GET['reserve']) ? ' open' : '' ?>>
+                    <summary class="button ghost"><?= $l['reserved'] ? 'Change reservation&hellip;' : 'Reserve&hellip;' ?></summary>
+                    <?= render_reserve_form($l, (int) $user['id'], 0, 'reserve-form', 'reserve') ?>
+                </details>
+            <?php endif; ?>
             <?php if ($soldPartners): // Who did it go to? Opens in place, and works without JavaScript. ?>
                 <details class="sold-picker">
                     <summary class="button">Mark as sold&hellip;</summary>
@@ -272,7 +286,7 @@ render_header($l['title']);
                     </form>
                 </details>
             <?php endif; ?>
-        <?php elseif ($user && $l['status'] === 'active' && !$l['reserved']): ?>
+        <?php elseif ($user && $l['status'] === 'active' && (!$l['reserved'] || (int) $l['reserved_for'] === (int) $user['id'])): ?>
             <form class="contact" method="post" action="messages?listing=<?= (int) $l['id'] ?>&amp;with=<?= (int) $l['owner_id'] ?>">
                 <?= csrf_field() ?>
                 <label for="body">Message <?= e($l['display_name']) ?> to arrange a meet-up</label>

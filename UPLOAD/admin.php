@@ -44,7 +44,7 @@ $moderatorTabs = array_filter([
  * turning off someone's 2FA, deleting accounts, installing code) need the admin's
  * password again within the last ADMIN_REAUTH_MINUTES. Backups check this too.
  */
-const ADMIN_REAUTH_ACTIONS = ['save_email', 'make_admin', 'reset_2fa', 'delete', 'updates_install', 'updates_auto_save', 'save_chat', 'save_discord'];
+const ADMIN_REAUTH_ACTIONS = ['save_email', 'make_admin', 'reset_2fa', 'delete', 'updates_install', 'updates_auto_save', 'save_chat', 'save_discord', 'save_wallet'];
 const ADMIN_REAUTH_TABS = ['users', 'email', 'updates', 'settings'];
 /** A password box for a form whose change needs the admin's password, while it isn't confirmed. */
 /** How this admin can confirm it's them, for the labels: password, plus an authenticator code if they use one. */
@@ -124,7 +124,10 @@ if (is_post()) {
             if ($action === 'save_discord') {
                 $_SESSION['discord_notes'] = [['error', $message]];
             }
-            $anchors = ['save_discord' => 'discord-verification', 'save_chat' => 'community-chat'];
+            if ($action === 'save_wallet') {
+                $_SESSION['wallet_notes'] = [['error', $message]];
+            }
+            $anchors = ['save_discord' => 'discord-verification', 'save_chat' => 'community-chat', 'save_wallet' => 'wallet-passes'];
             redirect($back . '#' . ($anchors[$action] ?? 'admin-reauth'));
         }
         admin_mark_confirmed($admin);
@@ -461,6 +464,83 @@ if (is_post()) {
                 . '; invite link ' . ($saved['invite'] !== '' ? $saved['invite'] : 'none') . '.'];
             $_SESSION['discord_notes'] = $notes;
             redirect('admin?tab=settings#discord-verification');
+
+        /* --- Wallet passes (Apple Wallet, Google Wallet) --- */
+        case 'save_wallet':
+            $notes = [];
+            // An uploaded file's contents, or null if none was sent (or it's too big to be one of these).
+            $upload = static function (string $field) use (&$notes): ?string {
+                $file = $_FILES[$field] ?? null;
+                if (!is_array($file) || ($file['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
+                    return null;
+                }
+                if (($file['error'] ?? 1) !== UPLOAD_ERR_OK || !is_uploaded_file((string) $file['tmp_name']) || (int) $file['size'] > 200000) {
+                    $notes[] = ['error', 'A file didn\'t upload properly (or was much bigger than a certificate or key), so it wasn\'t used.'];
+                    return null;
+                }
+                return (string) file_get_contents((string) $file['tmp_name']);
+            };
+            // Apple Wallet
+            $passTypeId = trim(input($_POST, 'wallet_apple_pass_type_id', 100));
+            $teamId = strtoupper(trim(input($_POST, 'wallet_apple_team_id', 20)));
+            $idsProblem = wallet_apple_ids_problem($passTypeId, $teamId);
+            if ($idsProblem !== '') {
+                $notes[] = ['error', $idsProblem . ' The Apple IDs weren\'t changed.'];
+            } else {
+                set_setting('wallet_apple_pass_type_id', $passTypeId);
+                set_setting('wallet_apple_team_id', $teamId);
+            }
+            if (!empty($_POST['clear_wallet_apple'])) {
+                foreach (['wallet_apple_cert', 'wallet_apple_key', 'wallet_apple_wwdr'] as $name) {
+                    set_setting($name, '');
+                }
+            } else {
+                if (($p12 = $upload('wallet_apple_p12')) !== null) {
+                    $p12Password = is_string($_POST['wallet_apple_p12_password'] ?? null) ? $_POST['wallet_apple_p12_password'] : '';
+                    [$cert, $key, $problem] = wallet_read_p12($p12, $p12Password);
+                    if ($problem !== '') {
+                        $notes[] = ['error', $problem];
+                    } else {
+                        set_setting('wallet_apple_cert', $cert);
+                        set_setting('wallet_apple_key', $key);
+                    }
+                }
+                if (($wwdrFile = $upload('wallet_apple_wwdr')) !== null) {
+                    $wwdr = wallet_read_wwdr($wwdrFile);
+                    if ($wwdr === '') {
+                        $notes[] = ['error', 'That isn\'t Apple\'s WWDR certificate. Download "Worldwide Developer Relations - G4" from apple.com/certificateauthority.'];
+                    } else {
+                        set_setting('wallet_apple_wwdr', $wwdr);
+                    }
+                }
+            }
+            // Google Wallet
+            $issuerId = trim(input($_POST, 'wallet_google_issuer_id', 40));
+            if ($issuerId !== '' && !preg_match('/^\d{6,30}$/', $issuerId)) {
+                $notes[] = ['error', 'The issuer ID is a long number (Google Pay & Wallet Console → Google Wallet API). It wasn\'t changed.'];
+            } else {
+                set_setting('wallet_google_issuer_id', $issuerId);
+            }
+            if (!empty($_POST['clear_wallet_google'])) {
+                set_setting('wallet_google_client_email', '');
+                set_setting('wallet_google_private_key', '');
+            } elseif (($keyJson = $upload('wallet_google_key')) !== null) {
+                [$email, $privateKey, $problem] = wallet_read_google_key($keyJson);
+                if ($problem !== '') {
+                    $notes[] = ['error', $problem];
+                } else {
+                    set_setting('wallet_google_client_email', $email);
+                    set_setting('wallet_google_private_key', $privateKey);
+                }
+            }
+            $appleOn = wallet_apple_ready();
+            $googleOn = wallet_google_ready();
+            record_admin_action($adminId, 'save_wallet_settings', 'setting', null, 'Wallet passes',
+                'Apple Wallet ' . ($appleOn ? 'on' : 'off') . '; Google Wallet ' . ($googleOn ? 'on' : 'off'));
+            $notes[] = [$notes ? 'info' : 'success', ($notes ? 'Everything else was saved. ' : 'Wallet settings saved. ')
+                . 'Now: Apple Wallet ' . ($appleOn ? 'on' : 'off') . ', Google Wallet ' . ($googleOn ? 'on' : 'off') . '.'];
+            $_SESSION['wallet_notes'] = $notes;
+            redirect('admin?tab=settings#wallet-passes');
 
         case 'discord_recheck_now':
             if (!discord_recheck_ready()) {
@@ -1628,6 +1708,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                         'discord_unapprove_member' => 'Sent back for approval (Discord)',
                         'discord_link_refused' => 'Refused a Discord link',
                         'save_discord_settings' => 'Changed Discord verification settings',
+                        'save_wallet_settings' => 'Changed wallet pass settings',
                         'reject_member' => 'Rejected member',
                         'approve_listing' => 'Approved listing',
                         'reject_listing' => 'Rejected listing',
@@ -2176,6 +2257,64 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
             <button class="button small">Check roles now</button>
         </form>
     <?php endif; ?>
+
+    <?php $apple = wallet_apple_settings(); $google = wallet_google_settings(); ?>
+    <form method="post" class="admin-panel wide-panel" id="wallet-passes" action="admin?tab=settings" enctype="multipart/form-data">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="save_wallet">
+        <h2>Wallet passes <span class="tag">Apple <?= wallet_apple_ready() ? 'on' : 'off' ?></span> <span class="tag">Google <?= wallet_google_ready() ? 'on' : 'off' ?></span></h2>
+        <?php foreach ($_SESSION['wallet_notes'] ?? [] as [$noteType, $noteText]): ?>
+            <p class="flash flash-<?= e($noteType) ?>" role="<?= $noteType === 'error' ? 'alert' : 'status' ?>"><?= e($noteText) ?></p>
+        <?php endforeach; unset($_SESSION['wallet_notes']); ?>
+        <p class="hint">Members can keep their profile QR code as a card in Apple Wallet or Google Wallet, to show at swaps. The card shows the site's name, their display name, when they joined and the QR code; nothing else. The buttons appear under <strong>QR code</strong> on members' own profiles once a wallet is set up here. Each needs this site's own account with Apple or Google.</p>
+        <?php if (!function_exists('openssl_pkcs7_sign') || !class_exists('ZipArchive')): ?>
+            <p class="flash flash-info">Apple Wallet needs PHP's OpenSSL and ZIP extensions, and this server is missing <?= !function_exists('openssl_pkcs7_sign') ? 'OpenSSL' : 'ZIP' ?>.</p>
+        <?php endif; ?>
+
+        <h3>Apple Wallet</h3>
+        <p class="hint">Needs an Apple Developer account (paid). At <strong>developer.apple.com</strong>: Identifiers → add a <strong>Pass Type ID</strong>; then Certificates → <strong>Pass Type ID Certificate</strong> for it. Open the certificate on a Mac, then in Keychain Access export it with its key as a <strong>.p12</strong> file with a password. Also download Apple's <strong>Worldwide Developer Relations - G4</strong> certificate from apple.com/certificateauthority.</p>
+        <div class="charity-row">
+            <div>
+                <label for="wallet_apple_pass_type_id">Pass Type ID</label>
+                <input id="wallet_apple_pass_type_id" name="wallet_apple_pass_type_id" maxlength="100" value="<?= e($apple['pass_type_id']) ?>" placeholder="pass.uk.example.exchange" spellcheck="false">
+            </div>
+            <div>
+                <label for="wallet_apple_team_id">Team ID <span class="hint">Membership details</span></label>
+                <input id="wallet_apple_team_id" name="wallet_apple_team_id" maxlength="20" value="<?= e($apple['team_id']) ?>" placeholder="ABCDE12345" spellcheck="false">
+            </div>
+        </div>
+        <div class="charity-row">
+            <div>
+                <label for="wallet_apple_p12">Pass certificate (.p12) <span class="hint"><?= $apple['cert'] !== '' ? 'saved: ' . e(wallet_cert_summary($apple['cert'])) : 'not saved yet' ?></span></label>
+                <input id="wallet_apple_p12" name="wallet_apple_p12" type="file" accept=".p12,.pfx,application/x-pkcs12">
+                <label for="wallet_apple_p12_password">Its password</label>
+                <input id="wallet_apple_p12_password" name="wallet_apple_p12_password" type="password" maxlength="200" autocomplete="off">
+            </div>
+            <div>
+                <label for="wallet_apple_wwdr">Apple WWDR G4 certificate (.cer) <span class="hint"><?= $apple['wwdr'] !== '' ? 'saved: ' . e(wallet_cert_summary($apple['wwdr'])) : 'not saved yet' ?></span></label>
+                <input id="wallet_apple_wwdr" name="wallet_apple_wwdr" type="file" accept=".cer,.pem,.crt">
+            </div>
+        </div>
+        <?php if ($apple['cert'] !== '' || $apple['wwdr'] !== ''): ?><label class="check"><input type="checkbox" name="clear_wallet_apple" value="1"> Remove the saved Apple certificates (turns Apple Wallet off)</label><?php endif; ?>
+
+        <h3>Google Wallet</h3>
+        <p class="hint">At <strong>pay.google.com/business/console</strong>, sign up for the Google Wallet API and copy your <strong>issuer ID</strong>. In <strong>Google Cloud</strong>, turn on the Google Wallet API, make a <strong>service account</strong>, and download a <strong>JSON key</strong> for it. Back in the Wallet console, under Users, invite the service account's email as a Developer. Google lets you test straight away; to let every member use it, ask Google for publishing access in the console.</p>
+        <div class="charity-row">
+            <div>
+                <label for="wallet_google_issuer_id">Issuer ID</label>
+                <input id="wallet_google_issuer_id" name="wallet_google_issuer_id" maxlength="40" inputmode="numeric" value="<?= e($google['issuer_id']) ?>">
+            </div>
+            <div>
+                <label for="wallet_google_key">Service account key (.json) <span class="hint"><?= $google['client_email'] !== '' ? 'saved: ' . e($google['client_email']) : 'not saved yet' ?></span></label>
+                <input id="wallet_google_key" name="wallet_google_key" type="file" accept=".json,application/json">
+            </div>
+        </div>
+        <?php if ($google['client_email'] !== ''): ?><label class="check"><input type="checkbox" name="clear_wallet_google" value="1"> Remove the saved Google key (turns Google Wallet off)</label><?php endif; ?>
+        <p class="hint">Keys and certificates are kept like passwords: never shown again, and choosing no file keeps the saved one.</p>
+
+        <?= $reauthField('reauth-wallet') ?>
+        <button type="submit" class="button">Save wallet settings</button>
+    </form>
 
 <?php elseif ($tab === 'updates'): $release = app_update_cached_release(); ?>
     <section class="admin-panel wide-panel">

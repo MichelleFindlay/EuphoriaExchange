@@ -490,6 +490,16 @@ try {
     if (!str_contains($fitsPage, 'class="fit-tag"') || !str_contains($fitsPage, '>Your size</span>')) {
         $problems[] = '[member] a listing in the member\'s sizes should be tagged "Your size"';
     }
+    // New recovery codes come with a "Download backup codes" link: a text file built into the link.
+    $db->exec("UPDATE users SET totp_secret = 'JBSWY3DPEHPK3PXP' WHERE id = {$memberId}");
+    http('POST', $base . 'account', $cookies, ['csrf' => $csrf, 'action' => 'new_codes', 'current_password' => $password]);
+    [, $securityPage] = http('GET', $base . 'account?section=security', $cookies);
+    if (!str_contains($securityPage, 'Download backup codes') || !str_contains($securityPage, 'href="data:text/plain;charset=utf-8,')
+        || !str_contains($securityPage, '-recovery-codes.txt"')) {
+        $problems[] = '[member] new recovery codes should come with a "Download backup codes" text file';
+    }
+    $db->exec("UPDATE users SET totp_secret = NULL, totp_last_step = NULL WHERE id = {$memberId}");
+    $db->exec("DELETE FROM recovery_codes WHERE user_id = {$memberId}");
     // A sold listing offers "List a similar item": a new listing with its wording copied, ready for new photos.
     [, $soldPage] = http('GET', $base . "listing?id={$soldId}", $cookies);
     [, $similarForm] = http('GET', $base . "listing-form?copy={$soldId}", $cookies);
@@ -971,13 +981,19 @@ try {
     if ($status !== 200 || !str_contains($leaving, 'You\'re leaving') || !str_contains($leaving, 'href="https://example.org/page?a=1"')) {
         $problems[] = "[member] the leaving page should warn, then link straight to the other website (HTTP {$status})";
     }
+    // Wallet cards: with no wallet set up in admin there are no buttons, and asking for a card goes back to the profile.
+    [, $walletProfile] = http('GET', $base . 'member?id=' . $memberId, $cookies);
+    [$walletStatus, , , $walletHeaders] = http('GET', $base . 'wallet-pass?wallet=apple', $cookies);
+    if (str_contains($walletProfile, 'wallet-pass?') || $walletStatus !== 302 || !preg_grep('/^Location:\s*member\?id=' . $memberId . '$/i', $walletHeaders)) {
+        $problems[] = "[member] wallet cards shouldn't be offered until an admin sets them up (HTTP {$walletStatus})";
+    }
     // Sizes have their own page: pressing size buttons saves them, and saving the profile keeps them.
     http('POST', $base . 'account?section=sizes', $cookies, ['csrf' => $csrf, 'action' => 'sizes',
-        'size_clothing' => ['UK 14', 'M'], 'size_shoes' => ['UK 7'], 'size_gear_other' => 'Custom fit']);
+        'size_clothing' => ['UK 14', 'M'], 'size_shoes' => ['UK 7'], 'size_gear_band' => ['34'], 'size_gear_cup' => ['DD'], 'size_gear_other' => 'Custom fit']);
     http('POST', $base . 'account', $cookies, ['csrf' => $csrf, 'action' => 'profile', 'display_name' => 'Smoke Member']);
     $sizes = $db->query("SELECT size_clothing, size_shoes, size_gear FROM users WHERE id = {$memberId}")->fetch();
-    if (($sizes['size_clothing'] ?? '') !== 'UK 14, M' || ($sizes['size_shoes'] ?? '') !== 'UK 7' || ($sizes['size_gear'] ?? '') !== 'Custom fit') {
-        $problems[] = '[member] sizes should save from Account → Sizes and stay when the profile is saved';
+    if (($sizes['size_clothing'] ?? '') !== 'UK 14, M' || ($sizes['size_shoes'] ?? '') !== 'UK 7' || ($sizes['size_gear'] ?? '') !== 'UK 34DD, Custom fit') {
+        $problems[] = '[member] sizes should save from Account → Sizes (bras from a band and a cup) and stay when the profile is saved';
     }
     // What other members see is saved on Privacy & Data, and saving the profile leaves it alone.
     http('POST', $base . 'account?section=privacy', $cookies, ['csrf' => $csrf, 'action' => 'privacy', 'profile_area_visible' => '1', 'show_last_seen' => '1']);
@@ -995,8 +1011,10 @@ try {
         $problems[] = '[member] Account → Sizes should save an instant "in my sizes" alert for the chosen category';
     }
     [$status, $body] = http('GET', $base . 'account?section=sizes', $cookies);
-    if ($status !== 200 || !str_contains($body, 'class="size-chip"') || !str_contains($body, 'value="UK 14" checked') || !str_contains($body, 'Accessories · In my sizes')) {
-        $problems[] = '[member] Account → Sizes should show size buttons, with saved sizes pressed';
+    if ($status !== 200 || !str_contains($body, 'class="size-chip"') || !str_contains($body, 'value="UK 14" checked') || !str_contains($body, 'Accessories · In my sizes')
+        || !str_contains($body, 'Chosen: UK 14, M') || !str_contains($body, 'data-size-steps') || !str_contains($body, 'Check and save') || !str_contains($body, 'data-measure-open') || !str_contains($body, 'class="size-item has-chosen"') || !str_contains($body, 'value="US 10" checked disabled')
+        || !str_contains($body, 'value="M" checked disabled data-was="1"') || !str_contains($body, 'value="M" data-kept') || !str_contains($body, 'name="size_gear_band[]" value="34" checked') || !str_contains($body, 'name="size_gear_cup[]" value="DD" checked')) {
+        $problems[] = '[member] Account → Sizes should show size buttons, with saved sizes pressed and listed';
     }
 
     [, $body] = http('GET', $base);
@@ -1091,21 +1109,45 @@ try {
         $problems[] = '[seller] a member should see their warning on their account page';
     }
 
-    // Reserving from a conversation holds it for that member until a chosen day; when that passes it's live again and both are told.
+    // Reserving from a conversation: the form picks that member and suggests an end; it's held for them until then, and they're told.
     $heldId = $newListing($sellerId, ['title' => 'Smoke test reserved top']);
     $db->prepare('INSERT INTO messages (listing_id, sender_id, recipient_id, body) VALUES (?, ?, ?, ?)')
         ->execute([$heldId, $memberId, $sellerId, 'Could you hold it until Saturday?']);
     [, $heldPage, $sellerCookies] = http('GET', $base . "messages?listing={$heldId}&with={$memberId}", $sellerCookies);
     preg_match('/name="csrf" value="([^"]+)"/', $heldPage, $m);
-    if (!str_contains($heldPage, 'tb-reserve-menu') || !str_contains($heldPage, 'name="until" value="saturday"')) {
-        $problems[] = '[seller] Reserve in a conversation should offer how long to hold it';
+    if (!str_contains($heldPage, 'tb-reserve-menu') || !preg_match('/<option value="' . $memberId . '"[^>]*selected/', $heldPage)
+        || !preg_match('/name="reserve_until" required value="\d{4}-\d\d-\d\dT23:59"/', $heldPage) || !str_contains($heldPage, 'name="reserve_for_username"')) {
+        $problems[] = '[seller] Reserve in a conversation should pick that member and suggest an end date and time';
     }
-    http('POST', $base . 'listing-action', $sellerCookies, ['csrf' => $m[1] ?? '', 'id' => $heldId, 'with' => $memberId, 'action' => 'reserve', 'until' => 'tomorrow']);
+    // Without an end, or for someone who isn't a member, nothing is reserved.
+    http('POST', $base . 'listing-action', $sellerCookies, ['csrf' => $m[1] ?? '', 'id' => $heldId, 'with' => $memberId, 'action' => 'reserve', 'reserve_for' => $memberId, 'reserve_until' => '']);
+    http('POST', $base . 'listing-action', $sellerCookies, ['csrf' => $m[1] ?? '', 'id' => $heldId, 'with' => $memberId, 'action' => 'reserve',
+        'reserve_for' => $memberId, 'reserve_for_username' => 'nobody-by-this-name', 'reserve_until' => date('Y-m-d\T23:59', time() + 2 * 86400)]);
+    if ((int) $db->query("SELECT reserved FROM listings WHERE id = {$heldId}")->fetchColumn()) {
+        $problems[] = '[seller] a reservation needs an end, and someone on the site to be for';
+    }
+    http('POST', $base . 'listing-action', $sellerCookies, ['csrf' => $m[1] ?? '', 'id' => $heldId, 'with' => $memberId, 'action' => 'reserve',
+        'reserve_for' => $memberId, 'reserve_until' => date('Y-m-d\T23:59', time() + 2 * 86400)]);
     $held = $db->query("SELECT reserved, reserved_for, reserved_until FROM listings WHERE id = {$heldId}")->fetch();
     [, $heldPage] = http('GET', $base . "messages?listing={$heldId}&with={$memberId}", $sellerCookies);
+    $toldHeld = (int) $db->query("SELECT COUNT(*) FROM notifications WHERE type = 'reservation_made' AND user_id = {$memberId}")->fetchColumn();
     if (!(int) $held['reserved'] || (int) $held['reserved_for'] !== $memberId || $held['reserved_until'] === null
-        || !str_contains($heldPage, 'Reserved for')) {
-        $problems[] = '[seller] reserving from a conversation should hold it for that member until the chosen day';
+        || !str_contains($heldPage, 'Reserved for') || $toldHeld < 1) {
+        $problems[] = '[seller] reserving from a conversation should hold it for that member until the chosen time, and tell them';
+    }
+    // The member sees it's held for them: on the listing (and can still message) and under Held for you.
+    $heldMemberCookies = login($base, 'member', $password);
+    [, $heldListingPage] = http('GET', $base . "listing?id={$heldId}", $heldMemberCookies);
+    [, $heldSavedPage] = http('GET', $base . 'saved', $heldMemberCookies);
+    if (!str_contains($heldListingPage, 'Reserved for you') || !str_contains($heldListingPage, 'class="contact"')
+        || !str_contains($heldSavedPage, 'Held for you') || !str_contains($heldSavedPage, 'Smoke test reserved top')) {
+        $problems[] = '[member] an item reserved for you should say so on the listing and show under Held for you';
+    }
+    // On the listing page the seller has the same form, with the people who asked about it.
+    [, $heldListingPage] = http('GET', $base . "listing?id={$heldId}", $sellerCookies);
+    if (!str_contains($heldListingPage, 'id="reserve"') || !preg_match('/<option value="' . $memberId . '"/', $heldListingPage)
+        || !str_contains($heldListingPage, 'Change reservation')) {
+        $problems[] = '[seller] the listing page should offer Reserve with who it\'s for and until when';
     }
     $db->exec("UPDATE listings SET reserved_until = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE id = {$heldId}");
     // An offer with a few hours left: both sides get one reminder (in the same scan).

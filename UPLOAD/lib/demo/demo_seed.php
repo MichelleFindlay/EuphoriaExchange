@@ -80,7 +80,7 @@ function demo_seed(PDO $pdo): void
     // Shoes
     $L['boots'] = $listing($alex, 'shoes', 'womens-large', 'Black ankle boots', 'sell', 1200, 'like_new', 'UK 9', 'Worn twice, just not my style after all. Block heel, comfy for walking.', 3, ['brand' => 'Dr. Martens', 'heel_height' => '4 cm'], $at('Kingsholm, Gloucester') + ['charity_id' => $charity, 'charity_percent' => 25]);
     $L['loafers'] = $listing($jordan, 'shoes', 'mens-small', 'Brown leather loafers', 'sell', 1000, 'good', 'UK 6', 'Smart and comfortable. Re-soled last year.', 70, ['brand' => 'Clarks']);
-    $L['heels'] = $listing($riley, 'shoes', 'boots-heels', 'Silver party heels', 'swap', null, 'good', 'EU 43', 'Worn to one party. Would swap for flats in the same size.', 110, ['heel_height' => '8 cm'], ['swap_for' => 'Flats, EU 43']);
+    $L['heels'] = $listing($riley, 'shoes', 'boots-heels', 'Silver party heels', 'swap', null, 'good', 'UK 9', 'Worn to one party. Would swap for flats in the same size.', 110, ['heel_height' => '8 cm'], ['swap_for' => 'Flats, UK 9']);
     // Gender-affirming gear
     $L['binder'] = $listing($sam, 'gear', 'binders', 'Half-length binder', 'free', null, 'good', 'M', 'Washed and in good condition. A little stretched at the hem but still firm. No longer my size.', 7, ['brand_model' => 'gc2b'], ['washed' => 1]);
     $L['forms'] = $listing($riley, 'gear', 'breast-forms', 'Silicone breast forms', 'sell', 2500, 'like_new', 'Cup C', 'Used a handful of times, cleaned and stored in their case.', 60, ['included_parts' => 'Storage case']);

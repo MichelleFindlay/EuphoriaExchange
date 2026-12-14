@@ -406,34 +406,118 @@ const SOLD_SHOWN_DAYS = 90;
 
 /* ---------- Reservations that end ---------- */
 
-/** How long a seller can hold an item for someone. A reservation ends at 9pm (site time) that day. */
-const RESERVE_OPTIONS = [
-    'tomorrow' => 'Until tomorrow',
-    '3days'    => 'For 3 days',
-    'saturday' => 'Until Saturday',
-    'week'     => 'For a week',
-];
-const RESERVE_END_HOUR = 21;
+/*
+ * Every reservation is for someone and has an end. The seller picks who (the person they're
+ * messaging, anyone else who asked about it, or any member by username) and when it ends: by
+ * default the end of the day they've agreed to meet, or a few days ahead if there's no plan yet.
+ * When the time's up the item is live again and both of them are told.
+ */
+const RESERVE_END_TIME = '23:59';  // the end of a day, in site time
+const RESERVE_DEFAULT_DAYS = 3;    // with no meet-up agreed: the end of the day this many days ahead
+const RESERVE_MAX_DAYS = 60;       // the furthest ahead a reservation can end
 
-/** When a reservation chosen now ends, in UTC ("Y-m-d H:i:s"), or null for no end date / an unknown choice. */
-function reserve_until(string $key, ?DateTimeImmutable $now = null): ?string
+/** The end of a day (site time) as UTC "Y-m-d H:i:s". */
+function reserve_end_of_day(DateTimeImmutable $day): string
 {
-    $now = ($now ?? new DateTimeImmutable('now'))->setTimezone(site_tz());
-    $day = match ($key) {
-        'tomorrow' => $now->modify('+1 day'),
-        '3days' => $now->modify('+3 days'),
-        'saturday' => $now->modify('next saturday'), // the coming Saturday (a week on, if it's Saturday today)
-        'week' => $now->modify('+7 days'),
-        default => null,
-    };
-    return $day?->setTime(RESERVE_END_HOUR, 0)->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+    [$hour, $minute] = array_map('intval', explode(':', RESERVE_END_TIME));
+    return $day->setTimezone(site_tz())->setTime($hour, $minute)->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
 }
 
-/** The day a reservation chosen now would end, for the menu: "Sat 19 Dec". */
-function reserve_option_day(string $key, ?DateTimeImmutable $now = null): string
+/**
+ * When a reservation ends if the seller doesn't choose: the end of the agreed meet-up's day
+ * (a UTC start, if there is one still to come), or the end of the day RESERVE_DEFAULT_DAYS ahead.
+ */
+function reserve_default_until(?string $meetupStartUtc, ?DateTimeImmutable $now = null): string
 {
-    $until = reserve_until($key, $now);
-    return $until === null ? '' : (new DateTimeImmutable($until, new DateTimeZone('UTC')))->setTimezone(site_tz())->format('D j M');
+    $now = ($now ?? new DateTimeImmutable('now'))->setTimezone(site_tz());
+    if ($meetupStartUtc !== null && $meetupStartUtc !== '') {
+        $end = reserve_end_of_day(new DateTimeImmutable($meetupStartUtc, new DateTimeZone('UTC')));
+        if ($end > $now->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s')) {
+            return $end;
+        }
+    }
+    return reserve_end_of_day($now->modify('+' . RESERVE_DEFAULT_DAYS . ' days'));
+}
+
+/** The next agreed meet-up about this item for each member the seller's meeting: [member id => UTC start]. */
+function reserve_meetup_starts(int $listingId, int $ownerId): array
+{
+    $stmt = db()->prepare(
+        "SELECT IF(proposer_id = ?, recipient_id, proposer_id) AS member_id, MIN(starts_at) AS starts_at FROM meetup_proposals
+         WHERE listing_id = ? AND status = 'accepted' AND starts_at >= UTC_TIMESTAMP() - INTERVAL 1 DAY
+           AND (proposer_id = ? OR recipient_id = ?)
+         GROUP BY member_id"
+    );
+    $stmt->execute([$ownerId, $listingId, $ownerId, $ownerId]);
+    $starts = [];
+    foreach ($stmt->fetchAll() as $row) {
+        $starts[(int) $row['member_id']] = (string) $row['starts_at'];
+    }
+    return $starts;
+}
+
+/** A UTC time as the value of a datetime-local box, in site time. */
+function reserve_input_value(string $utc): string
+{
+    return (new DateTimeImmutable($utc, new DateTimeZone('UTC')))->setTimezone(site_tz())->format('Y-m-d\TH:i');
+}
+
+/**
+ * Reads a typed end (a datetime-local value, site time): [UTC "Y-m-d H:i:s" or null, problem].
+ * It has to be in the future and no more than RESERVE_MAX_DAYS ahead.
+ */
+function reserve_until_input(string $local, ?DateTimeImmutable $now = null): array
+{
+    $now = ($now ?? new DateTimeImmutable('now'))->setTimezone(site_tz());
+    $local = trim($local);
+    $at = DateTimeImmutable::createFromFormat('!Y-m-d\TH:i', $local, site_tz());
+    if ($at === false || $at->format('Y-m-d\TH:i') !== $local) {
+        return [null, 'Choose a date and time for the reservation to end.'];
+    }
+    if ($at <= $now) {
+        return [null, 'The reservation has to end some time after now.'];
+    }
+    if ($at > $now->modify('+' . RESERVE_MAX_DAYS . ' days')) {
+        return [null, 'A reservation can last up to ' . RESERVE_MAX_DAYS . ' days. Choose an earlier end.'];
+    }
+    return [$at->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s'), ''];
+}
+
+/**
+ * Who a seller is reserving an item for: someone who messaged about it (picked from the list)
+ * or any member by username (which wins if both are given). Returns [member row or null, problem].
+ */
+function reserve_member(int $ownerId, int $listingId, int $pickedId, string $username): array
+{
+    $username = ltrim(trim($username), '@');
+    if ($username !== '') {
+        $stmt = db()->prepare('SELECT id, username, display_name, is_banned, approval FROM users WHERE username = ?');
+        $stmt->execute([$username]);
+        $member = $stmt->fetch() ?: null;
+        if (!$member) {
+            return [null, "There's no member called @{$username}. Check their username on their profile."];
+        }
+    } elseif ($pickedId > 0) {
+        $partners = array_column(listing_conversation_partners($listingId, $ownerId), null, 'id');
+        if (!isset($partners[$pickedId])) {
+            return [null, 'Choose who you\'re reserving it for.'];
+        }
+        $stmt = db()->prepare('SELECT id, username, display_name, is_banned, approval FROM users WHERE id = ?');
+        $stmt->execute([$pickedId]);
+        $member = $stmt->fetch() ?: null;
+    } else {
+        return [null, 'Choose who you\'re reserving it for.'];
+    }
+    if (!$member) {
+        return [null, 'Choose who you\'re reserving it for.'];
+    }
+    if ((int) $member['id'] === $ownerId) {
+        return [null, 'You can\'t reserve your own item for yourself. Choose who it\'s for.'];
+    }
+    if ((int) $member['is_banned'] || $member['approval'] !== 'approved' || member_blocked_between($ownerId, (int) $member['id'])) {
+        return [null, 'You can\'t reserve it for that member right now.'];
+    }
+    return [$member, ''];
 }
 
 /** "until Sat 19 Dec" for a reserved listing with an end date, or ''. */
@@ -445,28 +529,158 @@ function reservation_until_label(array $listing): string
     return 'until ' . (new DateTimeImmutable((string) $listing['reserved_until'], new DateTimeZone('UTC')))->setTimezone(site_tz())->format('D j M');
 }
 
+/** The end of a reservation in full: "Saturday 19 December, 11:59pm". */
+function reservation_until_text(string $untilUtc): string
+{
+    return (new DateTimeImmutable($untilUtc, new DateTimeZone('UTC')))->setTimezone(site_tz())->format('l j F, g:ia');
+}
+
 /** What a conversation says about a reserved item, for whoever's looking ($me). */
 function reservation_notice(array $listing, int $me): string
 {
     if (empty($listing['reserved'])) {
         return '';
     }
-    $until = reservation_until_label($listing);
     $forMe = !empty($listing['reserved_for']) && (int) $listing['reserved_for'] === $me;
+    $until = !empty($listing['reserved_until']) ? reservation_until_text((string) $listing['reserved_until']) : '';
     return ($forMe ? 'This item is reserved for you' : 'This item is reserved right now')
-        . ($until !== '' ? ' ' . $until . ' (9pm), then it\'s available to everyone again' : '')
+        . ($until !== '' ? ' until ' . $until . ', then it\'s available to everyone again' : '')
         . '. Your conversation remains available.';
 }
 
 /**
- * Reserves an active listing: for someone in particular (they're told if it lapses) and until
- * a time, or with neither for a plain "Reserved" with no end.
+ * The reserve form, the same on the listing page and in a conversation: who it's for (the
+ * person you're messaging is picked already; anyone else who asked is in the list; or type any
+ * member's username) and when it ends (the end of the day you've agreed to meet, or a few days
+ * ahead). Each person in the list carries their own default end, which the page's script puts in
+ * the box when you pick them, unless you've changed it yourself.
  */
-function reserve_listing(int $listingId, ?int $forUserId, ?string $untilUtc): void
+function render_reserve_form(array $listing, int $ownerId, int $withId, string $class, string $idPrefix): string
 {
-    db()->prepare("UPDATE listings SET reserved = 1, reserved_for = ?, reserved_until = ?, updated_at = CURRENT_TIMESTAMP,
+    $listingId = (int) $listing['id'];
+    $partners = listing_conversation_partners($listingId, $ownerId);
+    $starts = reserve_meetup_starts($listingId, $ownerId);
+    $currentFor = !empty($listing['reserved']) ? (int) ($listing['reserved_for'] ?? 0) : 0;
+    $partnerIds = array_column($partners, 'id');
+    $picked = in_array($withId, $partnerIds, true) ? $withId : (in_array($currentFor, $partnerIds, true) ? $currentFor : ($partnerIds[0] ?? 0));
+    $defaultFor = static function (int $memberId) use ($listing, $currentFor, $starts): string {
+        if ($memberId > 0 && $memberId === $currentFor && !empty($listing['reserved_until'])) {
+            return (string) $listing['reserved_until']; // already held for them: keep the end they have
+        }
+        return reserve_default_until($starts[$memberId] ?? null);
+    };
+    $now = new DateTimeImmutable('now', site_tz());
+    $html = '<form method="post" action="listing-action" class="' . e($class) . '" data-reserve-form>'
+        . csrf_field()
+        . '<input type="hidden" name="id" value="' . $listingId . '">'
+        . ($withId > 0 ? '<input type="hidden" name="with" value="' . $withId . '">' : '')
+        . '<input type="hidden" name="action" value="reserve">';
+    if (!empty($listing['reserved'])) {
+        $forName = '';
+        if ($currentFor) {
+            $nameStmt = db()->prepare('SELECT display_name FROM users WHERE id = ?');
+            $nameStmt->execute([$currentFor]);
+            $forName = (string) $nameStmt->fetchColumn();
+        }
+        $html .= '<p class="reserve-now"><strong>Reserved' . ($forName !== '' ? ' for ' . e($forName) : '') . '</strong>'
+            . (!empty($listing['reserved_until']) ? ' until ' . e(reservation_until_text((string) $listing['reserved_until'])) . '.' : ', with no end date. Choose who it\'s for and when it ends.')
+            . '</p>';
+    }
+    if ($partners) {
+        $html .= '<label for="' . e($idPrefix) . '-for">Reserve for</label><select id="' . e($idPrefix) . '-for" name="reserve_for">';
+        foreach ($partners as $p) {
+            $meet = isset($starts[$p['id']]) ? ' (meeting ' . utc_to_local($starts[$p['id']])->format('D j M') . ')' : '';
+            $html .= '<option value="' . (int) $p['id'] . '" data-until="' . e(reserve_input_value($defaultFor((int) $p['id']))) . '"'
+                . ((int) $p['id'] === $picked ? ' selected' : '') . '>' . e($p['display_name']) . e($meet) . '</option>';
+        }
+        $html .= '</select>'
+            . '<label for="' . e($idPrefix) . '-user">Or someone else on the site <span class="hint">their username, from their profile</span></label>';
+    } else {
+        $html .= '<label for="' . e($idPrefix) . '-user">Reserve for <span class="hint">their username, from their profile</span></label>';
+    }
+    $html .= '<input id="' . e($idPrefix) . '-user" name="reserve_for_username" maxlength="40" autocomplete="off" spellcheck="false" placeholder="username"'
+        . ($partners ? '' : ' required') . ' data-until="' . e(reserve_input_value(reserve_default_until(null))) . '">'
+        . '<label for="' . e($idPrefix) . '-until">Until</label>'
+        . '<input type="datetime-local" id="' . e($idPrefix) . '-until" name="reserve_until" required'
+        . ' value="' . e(reserve_input_value($defaultFor($picked))) . '"'
+        . ' min="' . e($now->format('Y-m-d\TH:i')) . '" max="' . e($now->modify('+' . RESERVE_MAX_DAYS . ' days')->format('Y-m-d\TH:i')) . '">'
+        . '<p class="hint">Starts at the end of the day you\'ve agreed to meet, or ' . RESERVE_DEFAULT_DAYS . ' days from now if you haven\'t. '
+        . 'They\'re told it\'s held for them. When it ends, it\'s live again and you\'re both told.</p>'
+        . '<button type="submit" class="button small">' . (!empty($listing['reserved']) ? 'Update reservation' : 'Reserve') . '</button>'
+        . '</form>';
+    return $html;
+}
+
+/**
+ * Reserves an active listing for a member until a time (UTC). Returns false if it isn't active.
+ * The member is told, unless it was already held for them (then only the end moved).
+ */
+function reserve_listing(array $listing, array $owner, int $forUserId, string $untilUtc): bool
+{
+    $listingId = (int) $listing['id'];
+    $wasFor = !empty($listing['reserved']) && (int) ($listing['reserved_for'] ?? 0) === $forUserId;
+    $stmt = db()->prepare("UPDATE listings SET reserved = 1, reserved_for = ?, reserved_until = ?, updated_at = CURRENT_TIMESTAMP,
         availability_confirmed_at = UTC_TIMESTAMP(), availability_reminder_at = NULL
-        WHERE id = ? AND status = 'active'")->execute([$forUserId, $untilUtc, $listingId]);
+        WHERE id = ? AND status = 'active'");
+    $stmt->execute([$forUserId, $untilUtc, $listingId]);
+    if (!$stmt->rowCount()) {
+        $check = db()->prepare("SELECT 1 FROM listings WHERE id = ? AND status = 'active'");
+        $check->execute([$listingId]);
+        if (!$check->fetchColumn()) {
+            return false;
+        }
+    }
+    reservation_tell_member($listing, $owner, $forUserId, $untilUtc, $wasFor);
+    return true;
+}
+
+/** Tells a member an item is now held for them (or that the end changed), in notifications and by push. */
+function reservation_tell_member(array $listing, array $owner, int $forUserId, string $untilUtc, bool $changed = false): void
+{
+    $listingId = (int) $listing['id'];
+    $ownerId = (int) $owner['id'];
+    $title = (string) $listing['title'];
+    $until = reservation_until_text($untilUtc);
+    $thread = db()->prepare('SELECT 1 FROM messages WHERE listing_id = ?
+        AND ((sender_id = ? AND recipient_id = ?) OR (sender_id = ? AND recipient_id = ?)) LIMIT 1');
+    $thread->execute([$listingId, $ownerId, $forUserId, $forUserId, $ownerId]);
+    $link = $thread->fetchColumn() ? "messages?listing={$listingId}&with={$ownerId}" : "listing?id={$listingId}";
+    $heading = $changed ? 'Reservation changed' : 'Reserved for you';
+    $body = $changed
+        ? "{$owner['display_name']} is now holding “{$title}” for you until {$until}."
+        : "{$owner['display_name']} has reserved “{$title}” for you until {$until}. After that it's available to everyone again, so arrange to collect it before then.";
+    try {
+        create_notification($forUserId, 'reservation_made', $heading, $body, $link);
+        send_push_to_user($forUserId, $heading, "“{$title}” is held for you until {$until}.", site_url($link), 'listing-reservation-' . $listingId);
+    } catch (Throwable $ex) {
+        error_log('Euphoria Exchange: reservation notice failed for listing ' . $listingId . ': ' . $ex->getMessage());
+    }
+}
+
+/**
+ * When two members agree a meet-up about an item one of them is holding for the other, and
+ * the reservation would end before that day is out, it's stretched to the end of that day.
+ */
+function reservation_stretch_to_meetup(int $listingId, int $memberA, int $memberB, string $startsAtUtc): void
+{
+    $end = reserve_end_of_day(new DateTimeImmutable($startsAtUtc, new DateTimeZone('UTC')));
+    db()->prepare("UPDATE listings SET reserved_until = ?, updated_at = UTC_TIMESTAMP()
+        WHERE id = ? AND status = 'active' AND reserved = 1 AND reserved_until IS NOT NULL AND reserved_until < ?
+          AND ((user_id = ? AND reserved_for = ?) OR (user_id = ? AND reserved_for = ?))")
+        ->execute([$end, $listingId, $end, $memberA, $memberB, $memberB, $memberA]);
+}
+
+/** Items held for a member right now (soonest end first), with the seller's name. */
+function reservations_held_for(int $memberId): array
+{
+    $stmt = db()->prepare(
+        "SELECT l.id, l.title, l.photo, l.price_pence, l.kind, l.reserved_until, l.user_id AS owner_id, u.display_name AS owner_name
+         FROM listings l JOIN users u ON u.id = l.user_id
+         WHERE l.reserved = 1 AND l.reserved_for = ? AND l.status = 'active' AND u.is_banned = 0
+         ORDER BY l.reserved_until IS NULL, l.reserved_until LIMIT 50"
+    );
+    $stmt->execute([$memberId]);
+    return $stmt->fetchAll();
 }
 
 /**

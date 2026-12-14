@@ -480,15 +480,22 @@ render_header($section === 'profile' ? 'Your account' : ACCOUNT_SECTIONS[$sectio
     <?php endif; ?>
 
     <?php if ($section === 'sizes'): ?>
-    <form method="post" class="admin-panel" id="sizes">
+    <form method="post" class="admin-panel" id="sizes" data-size-steps>
         <?= csrf_field() ?>
         <input type="hidden" name="action" value="sizes">
-        <h2>My sizes <?= help_tip('My sizes', 'Private to you. Used for “Fits me” on Browse and for size alerts. Press a size to choose it, press again to take it off.', 'sizes') ?></h2>
+        <h2>My sizes <?= help_tip('My sizes', 'Private to you. Used for “Fits me” on Browse and for size alerts. Choose your UK sizes: listings in US sizes match them too. Press a size to choose it, press again to take it off.', 'sizes') ?></h2>
         <p class="hint">Private to you. “Fits me” on the browse page uses these to show listings in your sizes.</p>
+        <div class="size-page-tools" data-size-tools><?= size_measure_guide_all() ?></div>
         <?= size_profile_picker('size_clothing', (string) $profile['size_clothing'], CATEGORY_SIZE_TYPES['clothing'], 'Clothing sizes') ?>
         <?= size_profile_picker('size_shoes', (string) $profile['size_shoes'], CATEGORY_SIZE_TYPES['shoes'], 'Footwear sizes') ?>
         <?= size_profile_picker('size_gear', (string) $profile['size_gear'], CATEGORY_SIZE_TYPES['gear'], 'Gender-affirming gear sizes') ?>
-        <button type="submit" class="button">Save my sizes</button>
+        <?php // With JavaScript the sections become steps, ending with this check-and-save step (js/app.js "Sizes, step by step"). ?>
+        <div class="size-review" data-size-review hidden>
+            <h3 tabindex="-1">Check and save</h3>
+            <p class="hint">Here's what you've chosen. Change any of it, then save.</p>
+            <dl class="size-review-list" data-size-review-list></dl>
+        </div>
+        <button type="submit" class="button" data-size-save>Save my sizes</button>
     </form>
 
     <?php
@@ -795,6 +802,12 @@ render_header($section === 'profile' ? 'Your account' : ACCOUNT_SECTIONS[$sectio
                 <ul class="code-list">
                     <?php foreach ($showCodes as $c): ?><li><code><?= e($c) ?></code></li><?php endforeach; ?>
                 </ul>
+                <?php // A text file of the codes, built into the link itself (nothing more is kept on the server). ?>
+                <p class="recovery-codes-actions">
+                    <a class="button small" href="<?= e(recovery_codes_download_url($user, $showCodes)) ?>" download="<?= e(recovery_codes_filename()) ?>">
+                        <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>Download backup codes</a>
+                    <span class="hint">A text file to keep somewhere safe, such as a password manager or a USB stick. Don't leave it in your Downloads folder.</span>
+                </p>
             </div>
         <?php endif; ?>
 

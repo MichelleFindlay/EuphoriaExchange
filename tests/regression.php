@@ -39,6 +39,7 @@ require __DIR__ . '/../UPLOAD/lib/members/device_lib.php';
 require __DIR__ . '/../UPLOAD/lib/community/message_photo_lib.php';
 require __DIR__ . '/../UPLOAD/lib/community/chat_lib.php';
 require __DIR__ . '/../UPLOAD/lib/members/discord_lib.php';
+require __DIR__ . '/../UPLOAD/lib/members/wallet_lib.php';
 require __DIR__ . '/../UPLOAD/lib/core/places_lib.php';
 require __DIR__ . '/../UPLOAD/lib/members/trust_lib.php';
 require __DIR__ . '/../UPLOAD/lib/members/badges_lib.php';
@@ -97,9 +98,9 @@ $assert($detailParams === ['%Uniq\\%%'], 'detail filter values are parameterized
 ]);
 $assert(str_contains($sizeProfileSql, 'l.category IN (?, ?)') && str_contains($sizeProfileSql, 'l.size REGEXP ?'), 'size matches are scoped to matching categories and exact size tokens');
 $assert($sizeProfileParams === [
-    'clothing', 'accessories', '(^|[^[:alnum:].])(UK 14|M)([^[:alnum:].]|$)',
+    'clothing', 'accessories', '(^|[^[:alnum:].])(UK 14|US 10|M)([^[:alnum:].]|$)',
     'shoes', '(^|[^[:alnum:].])(EU 42)([^[:alnum:].]|$)',
-], 'size profile terms are parameterized in SQL order, and clothing sizes also cover accessories');
+], 'size profile terms are parameterized in SQL order, clothing sizes also cover accessories, and UK sizes bring their equivalents');
 $assert(size_profile_filter(['size_clothing' => '', 'size_shoes' => '', 'size_gear' => '']) === ['', []], 'empty size profiles do not add a browse filter');
 $assert(in_array('scam', MEMBER_REPORT_REASONS, true), 'report form offers scam as a reason');
 $assert(!in_array('javascript', MEMBER_REPORT_REASONS, true), 'report reasons reject arbitrary values');
@@ -972,20 +973,29 @@ $assert(str_contains($routed, 'href="leaving?to=https%3A%2F%2Fother.example%2Fx%
 
 $reserveNow = new DateTimeImmutable('2026-12-14 10:00', site_tz()); // a Monday
 $reserveAt = static fn (?string $utc): string => $utc === null ? '' : (new DateTimeImmutable($utc, new DateTimeZone('UTC')))->setTimezone(site_tz())->format('Y-m-d H:i');
-$assert($reserveAt(reserve_until('tomorrow', $reserveNow)) === '2026-12-15 21:00' && $reserveAt(reserve_until('3days', $reserveNow)) === '2026-12-17 21:00'
-    && $reserveAt(reserve_until('saturday', $reserveNow)) === '2026-12-19 21:00' && $reserveAt(reserve_until('week', $reserveNow)) === '2026-12-21 21:00'
-    && reserve_until('', $reserveNow) === null && reserve_until('forever', $reserveNow) === null,
-    'a reservation ends at 9pm (site time) on the chosen day; no choice means no end');
-$assert($reserveAt(reserve_until('saturday', new DateTimeImmutable('2026-12-19 10:00', site_tz()))) === '2026-12-26 21:00'
-    && reserve_option_day('saturday', $reserveNow) === 'Sat 19 Dec' && count(RESERVE_OPTIONS) === 4,
-    '"Until Saturday" on a Saturday means next Saturday, and the menu shows the day');
-$reservedListing = ['reserved' => 1, 'reserved_for' => 7, 'reserved_until' => reserve_until('saturday', $reserveNow)];
+$meetUtc = static fn (string $local): string => (new DateTimeImmutable($local, site_tz()))->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+$assert($reserveAt(reserve_default_until(null, $reserveNow)) === '2026-12-17 23:59'
+    && $reserveAt(reserve_default_until($meetUtc('2026-12-19 14:30'), $reserveNow)) === '2026-12-19 23:59'
+    && $reserveAt(reserve_default_until($meetUtc('2026-12-14 09:00'), $reserveNow)) === '2026-12-14 23:59'
+    && $reserveAt(reserve_default_until($meetUtc('2026-12-13 14:00'), $reserveNow)) === '2026-12-17 23:59'
+    && $reserveAt(reserve_default_until('', $reserveNow)) === '2026-12-17 23:59',
+    'a reservation ends at the end of the day you\'ve agreed to meet, or 3 days ahead with no meet-up (or one that\'s passed)');
+[$typedUntil, $typedProblem] = reserve_until_input('2026-12-18T18:30', $reserveNow);
+$assert($reserveAt($typedUntil) === '2026-12-18 18:30' && $typedProblem === ''
+    && reserve_until_input('', $reserveNow)[0] === null && reserve_until_input('2026-12-14T09:00', $reserveNow)[0] === null
+    && reserve_until_input('2026-02-30T10:00', $reserveNow)[0] === null && reserve_until_input('tomorrow', $reserveNow)[0] === null
+    && reserve_until_input('2027-03-01T10:00', $reserveNow)[0] === null && reserve_until_input('2027-02-12T10:00', $reserveNow)[1] === ''
+    && reserve_input_value($meetUtc('2026-12-19 23:59')) === '2026-12-19T23:59',
+    'a typed reservation end has to be a real time, after now and within 60 days');
+$reservedListing = ['reserved' => 1, 'reserved_for' => 7, 'reserved_until' => $meetUtc('2026-12-19 23:59')];
 $assert(reservation_until_label($reservedListing) === 'until Sat 19 Dec' && reservation_until_label(['reserved' => 0, 'reserved_until' => '2026-12-19 21:00:00']) === ''
-    && str_starts_with(reservation_notice($reservedListing, 7), 'This item is reserved for you until Sat 19 Dec (9pm)')
-    && str_starts_with(reservation_notice($reservedListing, 8), 'This item is reserved right now until Sat 19 Dec')
+    && reservation_until_text($meetUtc('2026-12-19 23:59')) === 'Saturday 19 December, 11:59pm'
+    && str_starts_with(reservation_notice($reservedListing, 7), 'This item is reserved for you until Saturday 19 December, 11:59pm')
+    && str_starts_with(reservation_notice($reservedListing, 8), 'This item is reserved right now until Saturday 19 December')
     && reservation_notice(['reserved' => 1], 8) === 'This item is reserved right now. Your conversation remains available.'
     && reservation_notice(['reserved' => 0], 7) === '',
     'a conversation says who it\'s reserved for and when that ends');
+$assert(in_array('reservation_made', MEMBER_NOTIFICATION_TYPES, true), 'the member something is reserved for is told');
 $offerMade = ['created_at' => '2026-12-14 10:00:00'];
 $offerAt = static fn (string $utc): int => strtotime($utc . ' UTC');
 $assert(offer_expires_at($offerMade) === $offerAt('2026-12-16 10:00:00') && OFFER_REMINDER_HOURS < OFFER_EXPIRY_HOURS
@@ -1011,4 +1021,110 @@ $assert(listing_fits_sizes(['category' => 'clothing', 'size' => 'uk 14 (fits 12-
     && !listing_fits_sizes(['category' => 'shoes', 'size' => 'UK 14'], $fitter) && !listing_fits_sizes(['category' => 'clothing', 'size' => ''], $fitter)
     && !listing_fits_sizes(['category' => 'clothing', 'size' => 'UK 14'], ['size_clothing' => '']),
     '"Your size" matches a whole saved size in the right categories, like Fits me');
+$assert(size_equivalents('UK 12', ['clothing']) === ['UK 12', 'US 8', 'M']
+    && size_equivalents('UK 7', ['footwear']) === ['UK 7', 'US W 9', 'US M 8']
+    && size_equivalents('UK 8', ['footwear']) === ['UK 8', 'US W 10', 'US M 9']
+    && size_equivalents('UK 34DD', ['gear', 'clothing']) === ['UK 34DD', 'Cup DD']
+    && size_equivalents('Chest 40in', ['clothing']) === ['Chest 40in']
+    && size_equivalents('UK 7', ['clothing']) === ['UK 7'] && size_equivalents('Adjustable', ['clothing', 'footwear', 'gear']) === ['Adjustable']
+    && size_equivalents('US 8', ['clothing']) === ['US 8'],
+    'a UK size matches the usual US and letter equivalents (only sizes the site offers, and only from UK)');
+$assert(!is_standard_size('EU 40') && !is_standard_size('JP 25.5cm') && is_standard_size('US W 9') && is_standard_size('UK 34DD') && is_standard_size('Chest 40in')
+    && !isset(size_catalogue()['footwear']['EU']) && split_size_profile('UK 12, EU 40') === [['UK 12'], ['EU 40']],
+    'only UK and US sizes are offered for now; a size saved from a list that\'s off is kept as another size');
+$assert(listing_fits_sizes(['category' => 'clothing', 'size' => 'US 10'], $fitter) && listing_fits_sizes(['category' => 'shoes', 'size' => 'US W 9'], $fitter)
+    && listing_fits_sizes(['category' => 'shoes', 'size' => 'us m 8'], $fitter) && !listing_fits_sizes(['category' => 'shoes', 'size' => 'US W 9.5'], $fitter)
+    && size_profile_terms($fitter, true)[1] === [['shoes'], ['UK 7', 'US W 9', 'US M 8']],
+    '"Your size" and Fits me find listings in US sizes from saved UK sizes');
+$assert(submitted_size_profile(['size_gear_band' => ['34', '36'], 'size_gear_cup' => ['DD'], 'size_gear' => ['Cup C'], 'size_gear_other' => ''], 'size_gear') === 'Cup C, UK 34DD, UK 36DD'
+    && submitted_size_profile(['size_gear_band' => ['34'], 'size_gear_cup' => [], 'size_gear_other' => ''], 'size_gear') === ''
+    && submitted_size_profile(['size_gear_band' => ['33', '34'], 'size_gear_cup' => ['Z', 'B'], 'size_gear_other' => ''], 'size_gear') === 'UK 34B'
+    && size_profile_bra_parts(['UK 34DD', 'UK 36D', 'Cup C', 'UK 14']) === [[34, 36], ['DD', 'D']],
+    'bras on Account → Sizes are a band row and a cup row: each band chosen goes with each cup chosen');
+$assert(is_standard_size('UK 24AA') && is_standard_size('UK 60H') && is_standard_size('UK 48DD') && !is_standard_size('UK 62B') && !is_standard_size('UK 25B')
+    && submitted_size_profile(['size_gear_band' => ['24', '60'], 'size_gear_cup' => ['F'], 'size_gear_other' => ''], 'size_gear') === 'UK 24F, UK 60F'
+    && size_profile_bra_parts(['UK 24A', 'UK 56G']) === [[24, 56], ['A', 'G']],
+    'bra bands cover every UK size from 24 to 60');
+$assert(size_bra_for(31, 36) === [32, 'D'] && size_bra_for(33.5, 39) === [34, 'DD'] && size_bra_for(30, 29) === [30, 'AA']
+    && size_bra_for(60, 72) === null && size_bra_for(20, 24) === null
+    && size_foot_cm(7) === 25.5 && size_shoe_for_foot(25.5) === 7.0 && size_shoe_for_foot(25.7) === 7.0 && size_shoe_for_foot(10) === null
+    && size_dress_measurements(12) === ['bust' => 36, 'waist' => 29, 'hips' => 39] && size_inches_text(56) === '56in (142cm)',
+    'measuring: a bra size from underbust and bust, a shoe size from foot length, and the usual dress measurements');
+$dressGuide = size_measure_guide('dress');
+$topGuide = size_measure_guide('top');
+$assert(str_contains($dressGuide, 'How to measure') && str_contains($dressGuide, '<th scope="row">UK 32</th>') && str_contains($dressGuide, '56in (142cm)')
+    && str_contains($topGuide, '<th scope="row">S</th><td>32–34in</td>') && str_contains($topGuide, '<th scope="row">XXS</th><td>28in</td>')
+    && str_contains(size_measure_guide('bra'), 'data-bra-calc hidden') && str_contains(size_measure_guide('shoe'), 'data-shoe-calc hidden')
+    && str_contains(size_measure_guide('binder'), 'Never size down') && size_measure_guide('us') === '' && size_measure_guide('other') === '',
+    'each clothing tile has a How to measure guide, and the letter chart agrees with the UK sizes they\'re matched from');
+$measureAll = size_measure_guide_all();
+$assert(substr_count($measureAll, 'data-measure-tab') === 9 && substr_count($measureAll, 'role="tabpanel"') === 9
+    && str_contains($measureAll, 'href="help#measuring-for-your-sizes"') && str_contains($measureAll, 'id="measure-bra"')
+    && !str_contains($measureAll, 'data-bra-calc') && str_contains($measureAll, 'The Bras tile has a calculator')
+    && substr_count($measureAll, 'aria-selected="true"') === 1 && !str_contains($measureAll, 'id="measure-us"'),
+    'the Sizes page\'s How to measure has a tab for each kind of clothing (calculators stay in the tiles), and links to Help without JavaScript');
+// Wallet passes, with throwaway keys and certificates made here (no Apple or Google account needed).
+$walletPass = ['serial' => 'profile-7', 'site' => 'Test Exchange', 'name' => 'Sam', 'since' => 'March 2026',
+    'link' => 'https://swap.example/member?id=7', 'about' => 'Scan to open Sam\'s profile on Test Exchange.', 'logo' => 'https://swap.example/icons/icon-192.png'];
+$assert(wallet_apple_ids_problem('pass.uk.example.exchange', 'ABCDE12345') === '' && wallet_apple_ids_problem('uk.example', '') !== ''
+    && wallet_apple_ids_problem('', 'abc') !== '' && wallet_rgb('#6242a6') === 'rgb(98, 66, 166)'
+    && wallet_google_id('3388000000012345678', 'profile 7') === '3388000000012345678.profile_7',
+    'wallet settings check Apple\'s ID formats, and Google IDs use only allowed characters');
+$walletKey = function_exists('openssl_pkey_new') ? openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]) : false;
+if ($walletKey !== false) {
+    $selfSigned = static function (array $subject, $key): string {
+        $cert = openssl_csr_sign(openssl_csr_new($subject, $key), null, $key, 30);
+        openssl_x509_export($cert, $pem);
+        return $pem;
+    };
+    openssl_pkey_export($walletKey, $walletKeyPem);
+    $walletCert = $selfSigned(['CN' => 'Pass Type ID: pass.test.example'], $walletKey);
+    $wwdrPem = $selfSigned(['CN' => 'Apple Worldwide Developer Relations Test'], $walletKey);
+    openssl_pkcs12_export($walletCert, $p12, $walletKey, 'secret');
+    [$p12Cert, $p12Key, $p12Problem] = wallet_read_p12($p12, 'secret');
+    $wwdrDer = base64_decode(preg_replace('/-----[^-]+-----|\s+/', '', $wwdrPem));
+    $assert($p12Problem === '' && str_contains($p12Cert, 'BEGIN CERTIFICATE') && str_contains($p12Key, 'PRIVATE KEY')
+        && wallet_read_p12($p12, 'wrong')[2] !== '' && wallet_read_wwdr($wwdrDer) !== '' && wallet_read_wwdr($wwdrPem) === $wwdrPem
+        && wallet_read_wwdr($walletCert) === '' && str_starts_with(wallet_cert_summary($walletCert), 'Pass Type ID: pass.test.example, expires'),
+        'the pass certificate is read from a .p12 with its password, and Apple\'s WWDR certificate from a .cer or PEM');
+    $appleSettings = ['pass_type_id' => 'pass.test.example', 'team_id' => 'ABCDE12345', 'cert' => $p12Cert, 'key' => $p12Key, 'wwdr' => $wwdrPem];
+    $passJson = json_decode(wallet_apple_pass_json($walletPass, $appleSettings), true);
+    $assert($passJson['passTypeIdentifier'] === 'pass.test.example' && $passJson['serialNumber'] === 'profile-7'
+        && $passJson['barcodes'][0]['format'] === 'PKBarcodeFormatQR' && $passJson['barcodes'][0]['message'] === 'https://swap.example/member?id=7'
+        && $passJson['generic']['primaryFields'][0]['value'] === 'Sam' && $passJson['sharingProhibited'] === true,
+        'an Apple Wallet card holds the profile QR code and the display name');
+    if (class_exists('ZipArchive') && function_exists('openssl_pkcs7_sign')) {
+        $pkpass = wallet_apple_pkpass($walletPass, $appleSettings);
+        $zipPath = tempnam(sys_get_temp_dir(), 'eet');
+        file_put_contents($zipPath, $pkpass);
+        $zip = new ZipArchive();
+        $zip->open($zipPath);
+        $manifest = json_decode((string) $zip->getFromName('manifest.json'), true) ?: [];
+        $hashesMatch = $manifest !== [];
+        foreach ($manifest as $name => $hash) {
+            $hashesMatch = $hashesMatch && sha1((string) $zip->getFromName($name)) === $hash;
+        }
+        $signature = (string) $zip->getFromName('signature');
+        $zip->close();
+        unlink($zipPath);
+        $assert($hashesMatch && isset($manifest['pass.json'], $manifest['icon.png'], $manifest['logo.png']) && strlen($signature) > 500 && $signature[0] === "\x30",
+            'an Apple Wallet pass is a zip with a manifest of every file\'s hash, and a signature');
+    }
+    $googleJson = json_encode(['type' => 'service_account', 'client_email' => 'wallet@test.iam.gserviceaccount.com', 'private_key' => $walletKeyPem]);
+    [$googleEmail, $googleKey, $googleProblem] = wallet_read_google_key($googleJson);
+    $assert($googleProblem === '' && $googleEmail === 'wallet@test.iam.gserviceaccount.com' && wallet_read_google_key('{"type":"user"}')[2] !== '',
+        'a Google service account key is read from its JSON file');
+    $saveUrl = wallet_google_save_url($walletPass, ['issuer_id' => '3388000000012345678', 'client_email' => $googleEmail, 'private_key' => $googleKey], 'https://swap.example');
+    $jwt = explode('.', substr($saveUrl, strlen('https://pay.google.com/gp/v/save/')));
+    $claims = json_decode((string) base64_decode(strtr($jwt[1] ?? '', '-_', '+/')), true) ?: [];
+    $object = $claims['payload']['genericObjects'][0] ?? [];
+    $publicKey = openssl_pkey_get_details($walletKey)['key'];
+    $assert(str_starts_with($saveUrl, 'https://pay.google.com/gp/v/save/') && count($jwt) === 3
+        && openssl_verify($jwt[0] . '.' . $jwt[1], (string) base64_decode(strtr($jwt[2], '-_', '+/')), $publicKey, OPENSSL_ALGO_SHA256) === 1
+        && $claims['aud'] === 'google' && $claims['typ'] === 'savetowallet' && $claims['origins'] === ['https://swap.example']
+        && $object['id'] === '3388000000012345678.profile-7' && $object['classId'] === '3388000000012345678.profile_card'
+        && $object['barcode'] === ['type' => 'QR_CODE', 'value' => 'https://swap.example/member?id=7']
+        && $object['header']['defaultValue']['value'] === 'Sam' && isset($object['logo']),
+        'the Save to Google Wallet link is a signed card with the profile QR code');
+}
 fwrite(STDOUT, "Passed {$checks} regression checks.\n");

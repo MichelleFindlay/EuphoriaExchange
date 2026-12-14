@@ -1792,9 +1792,101 @@ html.a11y-contrast .account-panel { border-width: 2px; }
 /* Size buttons (Account → Sizes): tick boxes that look like buttons, so no Ctrl-clicking */
 .size-buttons { border: 0; padding: 0; margin: 0 0 16px; min-width: 0; }
 .size-buttons > legend { font-weight: 600; padding: 0; margin-bottom: 4px; }
-.size-group { margin: 6px 0; }
-.size-group > summary { cursor: pointer; padding: 4px 0; }
-.size-group .size-count { color: var(--muted); font-size: .9rem; }
+/* Account → Sizes, step by step (with JavaScript). */
+.size-wizard-start { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 4px 0 16px; padding: 12px 14px; background: var(--surface-2); border-radius: var(--radius); }
+form .size-wizard-start .button { margin: 0; }
+.size-wizard-start .hint { margin: 0; }
+.size-step-nav .size-wizard-leave { margin-left: auto !important; }
+.size-steps-progress { display: flex; flex-wrap: wrap; gap: 4px 6px; list-style: none; margin: 0 0 14px; padding: 0; counter-reset: sizestep; }
+.size-steps-progress li { counter-increment: sizestep; padding: 4px 10px; border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: .85rem; }
+.size-steps-progress li::before { content: counter(sizestep) ". "; }
+.size-steps-progress li.is-done { color: var(--text); }
+.size-steps-progress li.is-done::before { content: "\2713\00a0"; }
+.size-steps-progress li[aria-current] { background: var(--blue-soft); color: var(--text); font-weight: 600; box-shadow: inset 0 0 0 2px var(--blue); }
+.size-step-nav { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+form .size-step-nav .button, form .size-step-nav .button[type=submit] { margin: 0; }
+.size-review h3 { margin: 0 0 4px; }
+.size-review-list { margin: 8px 0 0; }
+.size-review-list dt { font-weight: 600; margin-top: 10px; }
+.size-review-list dd { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 2px 0 0; }
+.size-review-list dd .button { margin: 0; }
+@media (forced-colors: active) { .size-steps-progress li[aria-current] { border: 2px solid Highlight; } }
+
+/* Account → Sizes: what's chosen, a row or two of UK sizes, and the rest under "More sizes". */
+.size-chosen { margin: 0 0 6px; color: var(--muted); font-size: .92rem; }
+.size-row { margin: 8px 0 2px; }
+.size-row-label { display: block; font-size: .9rem; font-weight: 600; }
+.size-row-label .hint { font-weight: 400; }
+.size-row .size-chips { padding-top: 4px; }
+/* Sizes set from a UK size (US, letter, breast-form cup): ticked, locked and marked "auto". */
+.size-chip.is-auto span { border-style: dashed; cursor: default; }
+.size-chip.is-auto input:checked + span::before { content: none; }
+.size-chip.is-auto span::after { content: "auto"; margin-left: 6px; padding: 0 5px; border-radius: 999px; background: var(--surface); color: var(--muted); font-size: .7rem; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; }
+/* A tile per kind of clothing: icon, name and what's chosen; opens to its sizes, full width. */
+.size-items { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: 8px; margin: 4px 0 8px; }
+.size-item { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.size-item > summary { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 8px 10px; list-style: none; cursor: pointer; text-align: center; border-radius: var(--radius); }
+.size-item > summary::-webkit-details-marker { display: none; }
+.size-item > summary:hover { background: var(--surface-2); }
+.size-item > summary:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+.size-item-icon svg { display: block; fill: none; stroke: var(--blue-text); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.size-item-name { font-weight: 600; font-size: .92rem; line-height: 1.2; }
+.size-item-chosen { min-height: 1.1em; font-size: .82rem; color: var(--blue-text); font-weight: 600; }
+.size-item.has-chosen { border-color: var(--blue); }
+.size-item[open] { grid-column: 1 / -1; border-color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue); } /* without JavaScript */
+.size-item > summary { height: 100%; box-sizing: border-box; }
+.size-item[open] > summary { flex-direction: row; justify-content: flex-start; text-align: left; gap: 10px; background: var(--blue-soft); border-radius: var(--radius) var(--radius) 0 0; }
+.size-item[open] .size-item-chosen { margin-left: auto; }
+.size-item-body { padding: 4px 12px 10px; }
+.size-item-body > .hint { margin: 6px 0 0; }
+/* "How to measure" in each tile: steps, a small chart, and for bras and shoes a calculator. */
+.size-measure { margin: 6px 0 8px; padding: 8px 12px; background: var(--surface-2); border-radius: var(--radius); }
+.size-measure > summary { cursor: pointer; font-weight: 600; color: var(--blue-text); }
+.size-measure p { margin: 8px 0 0; font-size: .9rem; }
+.size-measure-safety { padding: 8px 10px; border-left: 3px solid var(--danger); background: var(--surface); }
+.size-measure-table { max-height: 16rem; margin-top: 8px; overflow: auto; }
+.size-measure-table table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+.size-measure-table caption { text-align: left; color: var(--muted); padding-bottom: 4px; }
+.size-measure-table th, .size-measure-table td { padding: 3px 8px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+.size-measure-table thead th { position: sticky; top: 0; background: var(--surface-2); }
+.size-calc { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 12px; margin-top: 10px; padding: 10px; background: var(--surface); border-radius: var(--radius); }
+.size-calc label { display: flex; flex-direction: column; gap: 2px; margin: 0; font-size: .85rem; font-weight: 600; }
+.size-calc input, .size-calc select { width: 7rem; margin: 0; }
+.size-calc-result { flex-basis: 100%; margin: 4px 0 0 !important; font-weight: 600; }
+.size-calc-result:empty { display: none; }
+.size-calc-result .button { margin: 4px 0 0 6px; }
+
+/* The pop-up a tile opens: just that item's sizes, and Done. */
+/* The Sizes page's tools row (How to measure, Start sizing wizard), and the measuring pop-up. */
+.size-page-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 4px 0 16px; }
+.size-page-tools .size-wizard-start { margin: 0; flex: 1 1 auto; }
+.measure-open { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+.measure-open svg, .measure-tab svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.measure-dialog { width: min(42rem, calc(100vw - 24px)); }
+.measure-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 16px; }
+.measure-tab { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text); font: inherit; font-size: .85rem; cursor: pointer; }
+.measure-tab svg { color: var(--blue-text); }
+.measure-tab:hover { background: var(--surface-2); }
+.measure-tab[aria-selected="true"] { background: var(--blue-soft); border-color: var(--blue); font-weight: 600; }
+.measure-tab:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+.measure-panel { margin: 0 16px 8px; }
+.measure-panel h4 { margin: 0; }
+@media (forced-colors: active) { .measure-tab[aria-selected="true"] { border: 2px solid Highlight; } }
+.size-dialog { width: min(34rem, calc(100vw - 24px)); max-height: calc(100vh - 32px); padding: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+.size-dialog::backdrop { background: rgba(0, 0, 0, .55); }
+.size-dialog-head { display: flex; align-items: center; gap: 10px; padding: 14px 16px 6px; }
+.size-dialog-icon svg { display: block; fill: none; stroke: var(--blue-text); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.size-dialog-title { margin: 0; font-size: 1.15rem; }
+.size-dialog-close { margin-left: auto; width: 2.4rem; height: 2.4rem; border: 0; border-radius: 50%; background: transparent; color: var(--text); font-size: 1.5rem; line-height: 1; cursor: pointer; }
+.size-dialog-close:hover { background: var(--surface-2); }
+.size-dialog-chosen { margin: 0 16px; color: var(--muted); font-size: .9rem; }
+.size-dialog-body .size-item-body { padding: 0 16px 4px; }
+.size-dialog-foot { position: sticky; bottom: 0; display: flex; justify-content: flex-end; padding: 10px 16px 14px; background: var(--surface); border-top: 1px solid var(--border); }
+form .size-dialog-foot .button { margin: 0; }
+@media (forced-colors: active) { .size-item-icon svg, .size-dialog-icon svg { stroke: CanvasText; } .size-item[open] { border: 2px solid Highlight; } .size-dialog { border: 2px solid CanvasText; } }
+.size-other-label { margin-top: 6px; }
+.size-item-other input { width: 100%; margin: 4px 0 6px; box-sizing: border-box; }
+.size-item-other .size-item-chosen { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .size-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 0 4px; }
 .size-chip { position: relative; display: inline-flex; margin: 0; }
 .size-chip input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }
@@ -2070,6 +2162,28 @@ details.checklist:not([open]) { padding-block: 10px; }
 .sold-picker form { padding: 12px 14px; background: var(--surface-2); border-radius: var(--radius); max-width: 32rem; }
 .sold-picker label[for] { display: block; font-weight: 600; margin: 0 0 4px; }
 .sold-picker form .button[type=submit], .sold-picker form button.button { margin-top: 8px; }
+
+/* Favourites: items sellers are holding for you. */
+.held-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.held-list li { padding: 10px 14px; background: var(--surface-2); border-radius: var(--radius); }
+.held-list a { font-weight: 600; }
+.held-list .meta { color: var(--muted); margin-left: 6px; }
+
+/* Reserve: who it's for and until when, on the listing page and in a conversation. */
+.reserve-picker { margin: 10px 0 0; }
+.reserve-picker > summary { display: inline-flex; list-style: none; cursor: pointer; }
+.reserve-picker > summary::-webkit-details-marker { display: none; }
+.reserve-picker[open] > summary { margin-bottom: 10px; }
+.reserve-picker .reserve-form { padding: 12px 14px; background: var(--surface-2); border-radius: var(--radius); max-width: 32rem; }
+.reserve-form { display: grid; gap: 4px; }
+.reserve-form label[for] { display: block; font-weight: 600; margin: 6px 0 0; }
+.reserve-form label .hint { font-weight: 400; }
+.reserve-form select, .reserve-form input:not([type=hidden]) { width: 100%; margin: 0; }
+.reserve-form .hint { margin: 4px 0 0; font-size: .82rem; }
+.reserve-form .reserve-now { margin: 0 0 4px; }
+form.reserve-form .button[type=submit] { margin-top: 8px; justify-self: start; }
+.tb-reserve-panel { width: min(22rem, 90vw); }
+.tb-panel.tb-reserve-panel > .button { margin-top: 8px; }
 
 /* Offline: the "You're offline" page, and the note on a saved conversation. */
 .offline-page { max-width: 36rem; margin: 0 auto; padding: 48px 16px; }
@@ -2931,7 +3045,7 @@ html.a11y-targets .photo-thumb-remove { width: 44px; height: 44px; top: 0; right
 .tb-offer-form .hint { margin: 0; font-size: .82rem; }
 
 /* Snooze: when each choice would bring it back, on the right. */
-.tb-snooze .tb-list button .meta, .tb-reserve-menu .tb-list button .meta { margin-left: auto; padding-left: 12px; font-size: .8rem; }
+.tb-snooze .tb-list button .meta { margin-left: auto; padding-left: 12px; font-size: .8rem; }
 .tb-panel-note { margin: 4px 10px 6px !important; font-size: .82rem; color: var(--muted); }
 
 /* "On my way" and friends, around an agreed meet-up's time: big, easy buttons above the message box. */
@@ -3145,6 +3259,12 @@ form.reply.is-dropping .composer-row::after {
 }
 .profile-qr-panel .qr-box { margin: 0 0 8px; }
 .profile-qr-panel .meta { margin: 0 0 8px; text-align: left; }
+/* Add to Apple / Google Wallet (own profile, when an admin has set them up). */
+.wallet-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 6px; }
+.wallet-button { display: inline-flex; align-items: center; gap: 6px; margin: 0; background: #000; color: #fff; border-color: #000; }
+.wallet-button:hover { background: #222; color: #fff; }
+.wallet-button svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+@media (forced-colors: active) { .wallet-button { border: 2px solid ButtonText; } }
 .profile-link-copy input { width: 100%; font-size: .85rem; }
 @media (max-width: 900px) {
     .member-profile-actions { align-items: flex-start; }
@@ -3167,3 +3287,6 @@ form.reply.is-dropping .composer-row::after {
 #admin-reauth .reauth-passkey { margin-left: 4px; }
 .chat-test-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 14px; }
 .chat-test-row .button[type=submit] { margin: 0; }
+.recovery-codes-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 10px 0 0; }
+.recovery-codes-actions .button { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+.recovery-codes-actions svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }

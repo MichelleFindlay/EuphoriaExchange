@@ -157,6 +157,10 @@ if ($action === 'accept' || $action === 'decline') {
     $status = $action === 'accept' ? 'accepted' : 'declined';
     $pdo->prepare('UPDATE meetup_proposals SET status = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?')
         ->execute([$status, $proposalId]);
+    if ($status === 'accepted') {
+        // Held for one of them? Then it stays held until the end of the day they're meeting.
+        reservation_stretch_to_meetup((int) $proposal['listing_id'], (int) $proposal['proposer_id'], (int) $proposal['recipient_id'], (string) $proposal['starts_at']);
+    }
 } elseif ($action === 'cancel') {
     if (!in_array($proposal['status'], ['pending', 'accepted'], true)) {
         $pdo->rollBack();

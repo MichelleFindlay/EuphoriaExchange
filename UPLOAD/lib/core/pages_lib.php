@@ -331,7 +331,8 @@ Choose *+ New Listing*. Pick a category, give it a clear title and description, 
 - If you pick the same photo twice, or one that's already on the listing, we'll point it out, and only one copy is kept.
 - If you lower the price, the listing shows “was” and the old price for 30 days.
 - At a swap event? On your profile, *QR code* shows a code that people can scan with their phone camera to open your profile and follow you. *Share my profile* copies the link.
-- Holding something for someone? In your conversation with them, *Reserve* lets you choose how long: until tomorrow, for 3 days, until Saturday, for a week, or with no end date. It ends at 9pm on that day. Then the item is available to everyone again and you'll both get a notification, so nothing's held forever for someone who doesn't turn up.
+- Want your QR code to hand? Under *QR code* on your own profile, *Add to Apple Wallet* or *Add to Google Wallet* keeps it as a card in your phone's wallet (when the site has these switched on). The card shows the site's name, your display name, when you joined and the QR code.
+- Holding something for someone? *Reserve* (in your conversation, or *Reserve…* on your listing) asks who it's for and until when. The person you're messaging is picked already, or choose someone else who asked about it, or type any member's username. It ends at 11:59pm on the day you've agreed to meet (or 3 days from now if you haven't agreed one yet), and you can change the date and time. They're told it's held for them and see it under *Held for you* on Favourites. When it ends the item is available to everyone again and you'll both get a notification, so nothing's held forever for someone who doesn't turn up.
 
 ### Where to meet
 
@@ -422,9 +423,24 @@ Your display name, pronouns, general area, a short bio and a profile photo. Your
 
 ### Sizes
 
-Press every size that fits you. Press again to take one off. Your sizes are private: they're only used for *Fits me* and size alerts.
+Each kind of size has a picture tile (*Dresses & skirts*, *Tops & hoodies*, *Trousers & jeans*, *Shoes*, *Bras* and so on) showing what you've chosen in it. Tap a tile and a pop-up asks for just that item's sizes: press every UK size that fits you (press again to take one off), then *Done*. For a size that isn't listed (a brand's own size, or *Adjustable*), use the last tile, *Anything else*, and type it in. The line at the top of each section lists everything you've chosen. For bras, press your band and your cup (each band chosen goes with each cup chosen). You only need UK sizes: pressing one ticks its US size, letter size and (for bras) breast-form cup for you, marked *auto*, and listings in those sizes match too. They're the usual size-chart equivalents (brands vary, so it's a guide). Auto sizes come off when the UK size does; you can still press extra sizes yourself. For a guided way through, press *Start sizing wizard*: it goes one section at a time (skip any that don't apply), and finally *Check and save* shows everything you've chosen with a *Change* button for each. Your sizes are private: they're only used for *Fits me* and size alerts.
 
 ![Size buttons grouped by sizing system, with M and UK 14 pressed](images/help/help-size-buttons.svg)
+
+### Measuring for your sizes
+
+Press *How to measure* at the top of the Sizes page and choose what you're measuring for, or open any tile: each has *How to measure*, with a chart. In short (use a soft tape, level and snug but not tight):
+
+- **Dresses and skirts**: your bust (fullest part), waist (narrowest part) and hips (fullest part). UK 12 is usually about 36in bust, 29in waist and 39in hips, and each size up or down is about 2 inches more or less. If you're across two sizes, go by the biggest, or choose both.
+- **Tops and hoodies**: your bust or chest at the fullest part. S is usually 32 to 34in, M 36 to 38in, L 40 to 42in.
+- **Jackets and suits**: your chest under your arms, in inches; an odd number goes up to the next even size.
+- **Trousers and jeans**: your waist where your trousers sit, with a finger's room, rounded up to the inch.
+- **Shirts**: around the base of your neck, with a finger's room, rounded up to the half inch.
+- **Shoes**: stand on paper with your heel against a wall, mark your longest toe and measure in centimetres, late in the day. Type it into the calculator and it finds your UK size.
+- **Bras**: breathe out and measure under your bust: round to the nearest even number for your band. Then measure loosely around the fullest part: each inch over your band is a cup (1 A, 2 B, 3 C, 4 D, 5 DD, 6 E…). The calculator does this for you, in inches or cm. Fit varies, so a fitting can help.
+- **Binders**: go by the brand's own chart, measuring your chest at the fullest part. Never size down to bind tighter: it can hurt your ribs and breathing.
+
+Your measurements are only used on your screen to work out a size. They're never sent or saved.
 
 ### Content Control
 

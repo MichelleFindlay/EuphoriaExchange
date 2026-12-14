@@ -26,9 +26,25 @@ $stmt = db()->prepare('SELECT * FROM saved_searches WHERE user_id = ? ORDER BY c
 $stmt->execute([$uid]);
 $savedSearches = $stmt->fetchAll();
 
+$heldForMe = reservations_held_for($uid); // items sellers are holding for this member
+
 render_header('Favourites');
 ?>
 <h1>Favourites</h1>
+<?php if ($heldForMe): ?>
+<section class="held-for-you" id="held">
+    <h2>Held for you</h2>
+    <p class="hint">Sellers have reserved these for you. Arrange to collect them before the reservation ends, when they're available to everyone again.</p>
+    <ul class="held-list">
+        <?php foreach ($heldForMe as $held): ?>
+            <li>
+                <a href="messages?listing=<?= (int) $held['id'] ?>&amp;with=<?= (int) $held['owner_id'] ?>"><?= e($held['title']) ?></a>
+                <span class="meta">from <?= e($held['owner_name']) ?><?= $held['reserved_until'] ? ', until ' . e(reservation_until_text((string) $held['reserved_until'])) : '' ?></span>
+            </li>
+        <?php endforeach; ?>
+    </ul>
+</section>
+<?php endif; ?>
 <section>
     <h2>Your favourites <?= help_tip('Favourites', 'Listings you\'ve saved with the heart. If one gets cheaper, we tell you straight away. Your weekly email also tells you if one gets reserved or goes.', 'browsing-and-searching') ?></h2>
     <div class="empty" id="saved-favourites-empty" <?= $savedListings ? 'hidden' : '' ?>>

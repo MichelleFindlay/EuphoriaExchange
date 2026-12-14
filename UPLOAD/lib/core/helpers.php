@@ -167,19 +167,22 @@ function remember_fits_me(bool $on): void
 
 /**
  * A member's saved sizes as [[categories, terms], ...]: clothing sizes (which also cover
- * accessories such as hats, gloves and belts), shoe sizes and gear sizes.
+ * accessories such as hats, gloves and belts), shoe sizes and gear sizes. With $convert,
+ * each UK size also brings its usual equivalents in other systems (size_equivalents()).
  */
-function size_profile_terms(array $user): array
+function size_profile_terms(array $user, bool $convert = false): array
 {
     $groups = [];
     $fieldCategories = ['size_clothing' => ['clothing', 'accessories'], 'size_shoes' => ['shoes'], 'size_gear' => ['gear']];
+    // Which size lists each field's sizes come from, for matching UK sizes in other systems too.
+    $fieldTypes = ['size_clothing' => ['clothing'], 'size_shoes' => ['footwear'], 'size_gear' => ['gear', 'clothing']];
     foreach ($fieldCategories as $field => $categories) {
         $raw = is_string($user[$field] ?? null) ? $user[$field] : '';
         $terms = [];
         foreach (preg_split('/[,;\r\n]+/u', $raw) ?: [] as $term) {
             $term = trim($term);
             if ($term !== '' && mb_strlen($term) <= 60) {
-                $terms[] = $term;
+                array_push($terms, ...($convert && function_exists('size_equivalents') ? size_equivalents($term, $fieldTypes[$field]) : [$term]));
             }
         }
         if ($terms) {
@@ -193,7 +196,7 @@ function size_profile_filter(array $user): array
 {
     $clauses = [];
     $params = [];
-    foreach (size_profile_terms($user) as [$categories, $terms]) {
+    foreach (size_profile_terms($user, true) as [$categories, $terms]) {
         $quotedTerms = array_map(static fn (string $term): string => strtr($term, [
             '\\' => '\\\\', '.' => '\.', '^' => '\^', '$' => '\$', '*' => '\*',
             '+' => '\+', '?' => '\?', '(' => '\(', ')' => '\)', '[' => '\[',
@@ -218,7 +221,7 @@ function listing_fits_sizes(array $listing, array $user): bool
     if ($size === '') {
         return false;
     }
-    foreach (size_profile_terms($user) as [$categories, $terms]) {
+    foreach (size_profile_terms($user, true) as [$categories, $terms]) {
         if (!in_array((string) ($listing['category'] ?? ''), $categories, true)) {
             continue;
         }

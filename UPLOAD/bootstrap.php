@@ -136,6 +136,7 @@ foreach ([
     'members/twofa_lib.php',
     'members/device_lib.php',
     'members/discord_lib.php',
+    'members/wallet_lib.php',
     'members/webauthn_lib.php',
     'core/qr_lib.php',
     'core/places_lib.php',
