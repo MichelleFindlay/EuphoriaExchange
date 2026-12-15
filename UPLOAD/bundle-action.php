@@ -15,7 +15,9 @@ verify_csrf();
 $bundle = find_bundle((int) ($_POST['id'] ?? 0));
 $action = input($_POST, 'action', 20);
 $isOwner = $bundle && (int) $bundle['owner_id'] === (int) $user['id'];
-if (!$bundle || $bundle['status'] === 'removed' || (!$isOwner && !($action === 'admin_remove' && is_admin($user)))) {
+// admin_remove is for admins only, even on your own bundle: it's recorded in the admin log.
+$allowed = $action === 'admin_remove' ? is_admin($user) : $isOwner;
+if (!$bundle || $bundle['status'] === 'removed' || !$allowed) {
     flash('error', 'Bundle not found.');
     redirect('my-listings');
 }

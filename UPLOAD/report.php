@@ -10,7 +10,7 @@ $errors = [];
 $details = '';
 $reason = '';
 
-$resolveTarget = static function (string $type, int $id, int $reporter): ?array {
+$resolveTarget = static function (string $type, int $id, int $reporter) use ($user): ?array {
     if ($id < 1) {
         return null;
     }
@@ -21,16 +21,22 @@ $resolveTarget = static function (string $type, int $id, int $reporter): ?array 
         return $member ? ['label' => 'Member: ' . $member['display_name'], 'user_id' => (int) $member['id']] : null;
     }
     if ($type === 'listing') {
-        $stmt = db()->prepare('SELECT id, title, user_id FROM listings WHERE id = ?');
+        $stmt = db()->prepare(
+            'SELECT l.id, l.title, l.status, l.user_id, l.user_id AS owner_id, u.is_banned AS owner_banned, u.listings_paused_at AS owner_paused
+             FROM listings l JOIN users u ON u.id = l.user_id WHERE l.id = ?'
+        );
         $stmt->execute([$id]);
-        $listing = $stmt->fetch();
-        return $listing && (int) $listing['user_id'] !== $reporter
+        $listing = $stmt->fetch() ?: null;
+        // Only listings they can open: this page shows the title, so it mustn't give away drafts or ones in review.
+        $blocked = $listing && !can_moderate($user) && member_blocked_between($reporter, (int) $listing['owner_id']);
+        return $listing && (int) $listing['user_id'] !== $reporter && listing_visible_to($listing, $user, $blocked)
             ? ['label' => 'Listing: ' . $listing['title'], 'listing_id' => (int) $listing['id'], 'user_id' => (int) $listing['user_id']]
             : null;
     }
     if ($type === 'bundle') {
         $bundle = find_bundle($id);
-        return $bundle && (int) $bundle['owner_id'] !== $reporter && $bundle['status'] !== 'removed'
+        return $bundle && (int) $bundle['owner_id'] !== $reporter
+            && bundle_visible_to($bundle, $user, count(bundle_items($id))) // the same rule as the bundle's own page
             ? ['label' => 'Bundle: ' . $bundle['title'], 'bundle_id' => (int) $bundle['id'], 'user_id' => (int) $bundle['owner_id']]
             : null;
     }
