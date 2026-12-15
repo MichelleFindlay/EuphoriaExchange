@@ -643,6 +643,24 @@ try {
         $problems[] = '[member] typing should stay private for members who hide their last seen time';
     }
     $db->prepare('UPDATE users SET show_last_seen = 1 WHERE id = ?')->execute([$sellerId]);
+    // The same check tells an open conversation its newest message, so a new one shows within seconds (issue #6).
+    $newestInThread = (int) $db->query(
+        "SELECT COALESCE(MAX(id), 0) FROM messages WHERE listing_id = {$listingId}
+         AND ((sender_id = {$memberId} AND recipient_id = {$sellerId}) OR (sender_id = {$sellerId} AND recipient_id = {$memberId}))"
+    )->fetchColumn();
+    [, $body] = http('POST', $base . 'typing', $cookies, ['action' => 'check', 'listing' => $listingId, 'with' => $sellerId]);
+    if (!str_contains($body, '"latest":' . $newestInThread)) {
+        $problems[] = "[member] the quick check should give the conversation's newest message ({$newestInThread}): " . mb_substr($body, 0, 100);
+    }
+    // Typing is only noted in a conversation that has started, not to any lister.
+    $typingNoted = static fn (int $listing, int $with): int => (int) $db->query(
+        "SELECT COUNT(*) FROM typing_states WHERE user_id = {$memberId} AND listing_id = {$listing} AND other_id = {$with}"
+    )->fetchColumn();
+    http('POST', $base . 'typing', $cookies, ['csrf' => $csrf, 'action' => 'start', 'listing' => $listingId, 'with' => $sellerId]);
+    http('POST', $base . 'typing', $cookies, ['csrf' => $csrf, 'action' => 'start', 'listing' => $pausedListingId, 'with' => $pausedId]);
+    if ($typingNoted($listingId, $sellerId) !== 1 || $typingNoted($pausedListingId, $pausedId) !== 0) {
+        $problems[] = '[member] typing should be noted in a conversation that has started, and nowhere else';
+    }
     [, $threadPage] = http('GET', $base . "messages?listing={$listingId}&with={$sellerId}", $cookies);
     if (!str_contains($threadPage, 'id="typing-indicator"')) {
         $problems[] = '[member] the conversation should have a place to show "is typing…"';
@@ -962,6 +980,30 @@ try {
     http('POST', $base . "report?type=bundle&id={$bundleId}", $cookies, ['csrf' => $csrf, 'reason' => 'spam', 'details' => 'Smoke test bundle report']);
     if ((int) $db->query("SELECT bundle_id FROM member_reports WHERE details = 'Smoke test bundle report'")->fetchColumn() !== $bundleId) {
         $problems[] = '[member] a bundle report wasn\'t saved against the bundle';
+    }
+    // The report page shows the title, so it only opens for things the member can see.
+    $hiddenDraftId = $newListing($sellerId, ['status' => 'draft', 'title' => 'Secret draft title']);
+    foreach (["type=listing&id={$hiddenDraftId}" => 'Secret draft title', "type=listing&id={$pendingId}" => 'Waiting for review',
+        "type=listing&id={$pausedListingId}" => 'Listed by someone on a break', "type=listing&id={$blockerListingId}" => 'Listed by a blocker',
+        "type=bundle&id={$pendingBundleId}" => 'Bundle waiting for review'] as $query => $hiddenTitle) {
+        [$status, $body] = http('GET', $base . 'report?' . $query, $cookies);
+        if ($status !== 404 || str_contains($body, $hiddenTitle)) {
+            $problems[] = "[member] report?{$query} gave away something the member can't see (HTTP {$status})";
+        }
+    }
+    [$status] = http('GET', $base . "report?type=listing&id={$listingId}", $cookies);
+    if ($status !== 200) {
+        $problems[] = "[member] a live listing should still be reportable (HTTP {$status})";
+    }
+
+    // A seller can't use the admin removal on their own bundle (it writes to the admin log).
+    $bundleSellerCookies = login($base, 'seller', $password);
+    [, $sellerPage, $bundleSellerCookies] = http('GET', $base . "bundle?id={$pendingBundleId}", $bundleSellerCookies);
+    preg_match('/name="csrf" value="([^"]+)"/', $sellerPage, $bm);
+    http('POST', $base . 'bundle-action', $bundleSellerCookies, ['csrf' => $bm[1] ?? '', 'id' => $pendingBundleId, 'action' => 'admin_remove']);
+    if (!isset($bm[1]) || $db->query("SELECT status FROM bundles WHERE id = {$pendingBundleId}")->fetchColumn() !== 'pending'
+        || (int) $db->query("SELECT COUNT(*) FROM admin_audit_log WHERE admin_id = {$sellerId}")->fetchColumn() !== 0) {
+        $problems[] = '[seller] admin_remove should be refused for a seller, with nothing in the admin log';
     }
 
     // The notifications dropdown gets its list as JSON (and visitors get none).

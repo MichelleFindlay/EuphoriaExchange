@@ -1164,12 +1164,14 @@
     };
     window.setInterval(pollMessages, 30000);
 
-    // "Kit is typing…": while typing here, say so every few seconds (typing.php); while the
-    // conversation is open and on screen, check whether they're typing. When they stop, their
-    // message has probably arrived, so look for it straight away instead of waiting 30 seconds.
+    // While a conversation is open and on screen, a small check every few seconds (typing.php):
+    // is the other person typing ("Kit is typing…", if the site has it on), and is there a newer
+    // message than the page has? If there is, it's fetched straight away, so new messages show
+    // within seconds, however they were sent (typed, a quick reply, a photo, an offer), instead of
+    // at the next 30-second check. While typing here, this member says so every few seconds.
     var typingIndicator = document.getElementById('typing-indicator');
     var replyBox = document.querySelector('form.reply textarea[name="body"]');
-    if (messageThread && typingIndicator) {
+    if (messageThread) {
       var typingPost = function (action) {
         return fetch('typing', {
           method: 'POST',
@@ -1180,7 +1182,7 @@
         }).then(function (r) { return r.ok ? r.json() : null; });
       };
       var lastTypingSent = 0;
-      if (replyBox) {
+      if (replyBox && typingIndicator) {
         replyBox.addEventListener('input', function () {
           var now = Date.now();
           if (replyBox.value.trim() === '' || now - lastTypingSent < 4000) return;
@@ -1189,6 +1191,7 @@
         });
       }
       var showTyping = function (on) {
+        if (!typingIndicator) return;
         var was = !typingIndicator.hidden;
         typingIndicator.hidden = !on;
         if (was && !on) pollMessages(); // they've stopped: their message is probably there
@@ -1198,10 +1201,20 @@
         if (document.hidden || checking) return;
         checking = true;
         typingPost('check').then(function (data) {
-          if (data) showTyping(!!data.typing);
+          if (!data) return;
+          showTyping(!!data.typing);
+          // A message the page hasn't got yet (not while showing starred ones only: they wait for Show all).
+          if (typeof data.latest === 'number' && data.latest > Number(messageThread.dataset.lastId || 0)
+              && messageThread.dataset.starredOnly !== '1') {
+            pollMessages();
+          }
         }).catch(function () { /* offline: try again shortly */ }).then(function () { checking = false; });
       }, 4000);
     }
+    // Back to the tab, or back online: check now rather than at the next 30-second check.
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) pollMessages(); });
+    window.addEventListener('online', pollMessages);
+    window.addEventListener('pageshow', function (ev) { if (ev.persisted) pollMessages(); });
   }
 
   // ---------- Passkeys (WebAuthn) ----------
