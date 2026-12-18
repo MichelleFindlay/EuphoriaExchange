@@ -5,7 +5,7 @@ require_member_if_locked();
 
 $id = (int) ($_GET['id'] ?? 0);
 $stmt = db()->prepare(
-    'SELECT l.*, u.display_name, u.pronouns, u.profile_photo, u.created_at AS member_since, u.id AS owner_id, u.is_banned AS owner_banned, u.listings_paused_at AS owner_paused,
+    'SELECT l.*, u.display_name, u.pronouns, u.profile_photo, u.created_at AS member_since, u.id AS owner_id, u.is_system AS owner_system, u.is_banned AS owner_banned, u.listings_paused_at AS owner_paused,
             (SELECT d.amount_pence FROM charity_donations d WHERE d.listing_id = l.id LIMIT 1) AS charity_donated_amount_pence
      FROM listings l JOIN users u ON u.id = l.user_id WHERE l.id = ?'
 );
@@ -30,7 +30,9 @@ $waiting = $user !== null && !is_approved($user); // signed up, waiting for appr
 if ($waiting) {
     $user = null;
 }
-$isOwner = $user && (int) $user['id'] === (int) $l['owner_id'];
+// The lister, or (for an organisation's listing) anyone running the organisation.
+$isOwner = $user && acts_for($user, (int) $l['owner_id']);
+$listingOrg = (int) $l['owner_system'] === ORGANISATION_ACCOUNT_SYSTEM ? organisation_for_account((int) $l['owner_id']) : null;
 $isSaved = false;
 if ($user && !$isOwner) {
     $savedStmt = db()->prepare('SELECT 1 FROM saved_listings WHERE user_id = ? AND listing_id = ?');
@@ -112,7 +114,9 @@ render_header($l['title']);
     </div>
 
     <div class="listing-info">
-        <?php if ($isOwner && listings_paused($user)): ?>
+        <?php if ($isOwner && $listingOrg && $listingOrg['status'] !== 'approved'): ?>
+            <p class="flash flash-info"><?= e($listingOrg['name']) ?>'s profile isn't on show, so only the people running it can see this listing.</p>
+        <?php elseif ($isOwner && !$listingOrg && listings_paused($user)): ?>
             <p class="flash flash-info">Your listings are paused, so only you can see this one. <a href="my-listings#pause">Bring them back</a></p>
         <?php endif; ?>
         <?php if ($l['status'] === 'done'): ?>
@@ -215,6 +219,18 @@ render_header($l['title']);
             </div>
         <?php endif; ?>
 
+        <?php if ($listingOrg): // listed for an organisation: its page, not a member's ?>
+        <a class="lister" href="organisation?id=<?= (int) $listingOrg['id'] ?>" aria-label="View <?= e($listingOrg['name']) ?>'s profile">
+            <?php if ($listingOrg['photo'] !== null): ?>
+                <img class="lister-avatar organisation-picture" src="<?= e((string) photo_thumb_url($listingOrg['photo'])) ?>" alt="">
+            <?php endif; ?>
+            <span>
+                <strong><?= e($listingOrg['name']) ?></strong>
+                <span class="meta">Organisation · <?= e(organisation_kind_name($listingOrg['kind'])) ?></span>
+            </span>
+            <span class="tag">View profile</span>
+        </a>
+        <?php else: ?>
         <a class="lister" href="member?id=<?= (int) $l['owner_id'] ?>" aria-label="View <?= e($l['display_name']) ?>'s profile">
             <?php if ($user && $l['profile_photo']): ?>
                 <img class="lister-avatar" src="<?= e(profile_photo_url((int) $l['owner_id'], $l['profile_photo'])) ?>" alt="">
@@ -227,6 +243,7 @@ render_header($l['title']);
             </span>
             <span class="tag">View profile</span>
         </a>
+        <?php endif; ?>
 
         <?php if ($isOwner): ?>
             <div class="owner-actions">
@@ -264,7 +281,7 @@ render_header($l['title']);
             <?php if ($l['status'] === 'active'): // Reserve: for whom and until when. Opens in place, and works without JavaScript. ?>
                 <details class="reserve-picker" id="reserve"<?= isset($_GET['reserve']) ? ' open' : '' ?>>
                     <summary class="button ghost"><?= $l['reserved'] ? 'Change reservation&hellip;' : 'Reserve&hellip;' ?></summary>
-                    <?= render_reserve_form($l, (int) $user['id'], 0, 'reserve-form', 'reserve') ?>
+                    <?= render_reserve_form($l, (int) $l['owner_id'], 0, 'reserve-form', 'reserve') ?>
                 </details>
             <?php endif; ?>
             <?php if ($soldPartners): // Who did it go to? Opens in place, and works without JavaScript. ?>
@@ -294,7 +311,7 @@ render_header($l['title']);
                 <?= render_quick_replies(false, true) ?>
                 <?= render_also_ask_picker(also_ask_candidates((int) $l['owner_id'], (int) $l['id'], $user), (string) $l['display_name'], 'listing') ?>
                 <button type="submit" class="button">Send message</button>
-                <?php if ($l['kind'] === 'sell' && $l['price_pence']): ?>
+                <?php if ($l['kind'] === 'sell' && $l['price_pence'] && !$listingOrg): // organisations answer in messages, not offer cards ?>
                     <a class="button ghost" href="messages?listing=<?= (int) $l['id'] ?>&amp;with=<?= (int) $l['owner_id'] ?>#make-offer">Make an offer</a>
                 <?php endif; ?>
             </form>
@@ -319,6 +336,7 @@ render_header($l['title']);
                             data-label-on="&#9829; Favourited" data-label-off="&#9825; Favourite"><?= $isSaved ? '&#9829; Favourited' : '&#9825; Favourite' ?></button>
                 </form>
                 <a class="button small ghost" href="report?type=listing&amp;id=<?= (int) $l['id'] ?>">Report listing</a>
+                <?php if (!$listingOrg): // an organisation's account isn't a member to report or block ?>
                 <a class="button small ghost" href="report?type=member&amp;id=<?= (int) $l['owner_id'] ?>">Report member</a>
                 <form method="post" action="member-action" class="inline">
                     <?= csrf_field() ?>
@@ -330,6 +348,7 @@ render_header($l['title']);
                         <button class="button small danger" name="action" value="block">Block member</button>
                     <?php endif; ?>
                 </form>
+                <?php endif; ?>
             </div>
         <?php endif; ?>
 

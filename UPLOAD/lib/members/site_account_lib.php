@@ -40,7 +40,7 @@ function site_account_id(): int
 function is_site_account(array|int|null $user): bool
 {
     if (is_array($user)) {
-        return !empty($user['is_system']);
+        return (int) ($user['is_system'] ?? 0) === 1; // 2 is an organisation's account (organisation_lib.php)
     }
     return $user !== null && $user > 0 && $user === site_account_id();
 }

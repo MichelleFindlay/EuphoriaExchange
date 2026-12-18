@@ -80,6 +80,16 @@ $db->prepare("UPDATE users SET discord_id = ?, discord_username = 'smoke-member'
 $db->prepare('INSERT INTO charities (name, number, website, description) VALUES (?, ?, ?, ?)')
     ->execute(['Test Trans Support', '123456', 'https://example.test', 'A test charity.']);
 $charityId = (int) $db->lastInsertId();
+// Organisations: one approved (run by the seller, with the member as a manager), one waiting for the team.
+$db->prepare("INSERT INTO organisations (name, kind, description, website, area, status, requested_by, request_note) VALUES (?, 'group', ?, ?, 'Gloucester', 'approved', ?, ?)")
+    ->execute(['Smoke Swap Collective', 'Monthly clothes swaps for the community.', 'https://example.test', $sellerId, 'I run it.']);
+$orgId = (int) $db->lastInsertId();
+$db->prepare("INSERT INTO organisation_members (organisation_id, user_id, role, accepted_at) VALUES (?, ?, 'owner', UTC_TIMESTAMP()), (?, ?, 'manager', UTC_TIMESTAMP())")
+    ->execute([$orgId, $sellerId, $orgId, $memberId]);
+$db->prepare("INSERT INTO organisations (name, kind, description, status, requested_by, request_note) VALUES (?, 'charity', ?, 'pending', ?, ?)")
+    ->execute(['Waiting Charity', 'A charity waiting for approval.', $memberId, 'I volunteer there.']);
+$pendingOrgId = (int) $db->lastInsertId();
+$db->prepare("INSERT INTO organisation_members (organisation_id, user_id, role, accepted_at) VALUES (?, ?, 'owner', UTC_TIMESTAMP())")->execute([$pendingOrgId, $memberId]);
 
 $newListing = function (int $userId, array $extra = []) use ($db): int {
     $cols = array_merge([
@@ -99,6 +109,19 @@ $freeId = $newListing($memberId, ['kind' => 'free', 'price_pence' => null, 'show
 $pendingId = $newListing($sellerId, ['status' => 'pending', 'title' => 'Waiting for review']);
 $draftId = $newListing($memberId, ['status' => 'draft', 'title' => 'Half-finished draft', 'category' => '', 'subcategory' => '', 'item_condition' => null]);
 $soldId = $newListing($memberId, ['status' => 'done', 'title' => 'Already gone', 'sold_to' => $sellerId]);
+// The approved organisation's picture, its own account and a listing for it (organisation_lib.php).
+$orgPhoto = null;
+if (function_exists('imagepng')) {
+    $orgPhoto = bin2hex(random_bytes(16)) . '.png';
+    $orgImage = imagecreatetruecolor(8, 8);
+    imagepng($orgImage, photo_upload_directory() . '/' . $orgPhoto);
+    $db->prepare('UPDATE organisations SET photo = ?, cover = ? WHERE id = ?')->execute([$orgPhoto, $orgPhoto, $orgId]); // the same image as both, for the pages
+}
+$orgAccountId = organisation_account_id(find_organisation($orgId));
+sync_organisation_account($orgId);
+$orgListingId = $newListing($orgAccountId, ['title' => 'Organisation clothes rail', 'kind' => 'sell', 'price_pence' => 500]);
+log_organisation($orgId, $sellerId, 'edited', 'Changed: description'); // so its activity page has a row to show
+log_organisation($orgId, $adminId, 'approved', '', true);
 
 $db->prepare("INSERT INTO meetups (kind, name, location, description, starts_at, ends_at) VALUES ('event', ?, ?, ?, ?, ?)")
     ->execute(['Smoke swap', 'Community hall', 'Test event', gmdate('Y-m-d H:i:s', time() + 7 * 86400), gmdate('Y-m-d H:i:s', time() + 7 * 86400 + 7200)]);
@@ -235,6 +258,7 @@ $pages = array_merge($pages, [
     'demo?view=listing&id=1', 'demo?view=events', "meetups", "report?type=listing&id={$listingId}",
     "verify?token=" . str_repeat('a', 64), 'magic-link?token=bad', 'reset-password?token=bad',
     'help', 'easy-read', 'accessibility',
+    "organisation?id={$orgId}", "organisation?id={$pendingOrgId}", "organisation?id={$orgId}&preview=1", "organisation-messages?id={$orgId}", "organisation-messages?id={$pendingOrgId}", "organisation-log?id={$orgId}", "listing-form?org={$orgId}", "listing?id={$orgListingId}", "organisation-form?id={$orgId}", "organisation-form?id={$pendingOrgId}", 'organisations?q=swap&kind=group',
     // Drafts (only their writer sees them), a sold listing, and "new since your last visit".
     "listing-form?id={$draftId}", "listing?id={$draftId}", 'my-listings?filter=drafts', "listing?id={$soldId}", '?new=1',
     // Show sold on a profile, and a member on a break with a return date.
@@ -257,6 +281,22 @@ $pages = array_values(array_unique($pages));
 
 $roles = ['visitor' => null, 'member' => 'member', 'moderator' => 'moderator', 'admin' => 'admin'];
 $problems = [];
+// A logo on a tall transparent canvas is trimmed to the logo and centred on a square (organisation_lib.php).
+if (function_exists('imagecropauto') && function_exists('imagepng')) {
+    $logoName = bin2hex(random_bytes(16)) . '.png';
+    $logo = imagecreatetruecolor(40, 80);
+    imagealphablending($logo, false);
+    imagesavealpha($logo, true);
+    imagefill($logo, 0, 0, imagecolorallocatealpha($logo, 0, 0, 0, 127));
+    imagefilledrectangle($logo, 15, 50, 34, 69, imagecolorallocate($logo, 200, 100, 150)); // 20x20, low and to the right
+    imagepng($logo, photo_upload_directory() . '/' . $logoName);
+    fit_organisation_picture($logoName);
+    $fitted = @getimagesize(config('upload_dir') . '/' . $logoName);
+    if (!$fitted || $fitted[0] !== $fitted[1] || $fitted[0] < 20 || $fitted[0] > 24) {
+        $problems[] = '[organisations] a logo on a large transparent canvas should be trimmed and squared, got ' . ($fitted ? $fitted[0] . 'x' . $fitted[1] : 'nothing');
+    }
+    delete_photo($logoName);
+}
 $checked = 0;
 foreach ($roles as $role => $username) {
     try {
@@ -1346,6 +1386,147 @@ try {
     }
 } catch (Throwable $ex) {
     $problems[] = 'admin actions: ' . $ex->getMessage();
+}
+
+/* ---------- 6c. Organisations: ask, approve, invite, accept, rename ---------- */
+try {
+    $csrfOn = static function (string $url, array $cookies) use ($base): array {
+        [, $page, $cookies] = http('GET', $base . $url, $cookies);
+        preg_match('/name="csrf" value="([^"]+)"/', $page, $m);
+        return [$m[1] ?? '', $cookies, $page];
+    };
+    $orgMember = login($base, 'member', $password);
+    [$orgCsrf, $orgMember] = $csrfOn('organisation-form', $orgMember);
+    http('POST', $base . 'organisation-form', $orgMember, ['csrf' => $orgCsrf, 'name' => 'Smoke Peer Support', 'kind' => 'support',
+        'description' => 'Peer support on Tuesday evenings.', 'website' => '', 'area' => '', 'request_note' => 'I facilitate the group.']);
+    $askedOrg = $db->query("SELECT o.id, o.status, om.role FROM organisations o JOIN organisation_members om ON om.organisation_id = o.id AND om.user_id = {$memberId}
+        WHERE o.name = 'Smoke Peer Support'")->fetch();
+    $askedId = (int) ($askedOrg['id'] ?? 0);
+    if (!$askedOrg || $askedOrg['status'] !== 'pending' || $askedOrg['role'] !== 'owner') {
+        $problems[] = '[member] asking for an organisation profile should make it wait for the team, with the member as its owner';
+    }
+    $orgSeller = login($base, 'seller', $password);
+    [$hiddenStatus] = http('GET', $base . 'organisation?id=' . $askedId, $orgSeller);
+    [, $directory] = http('GET', $base . 'organisations', $orgSeller);
+    if ($hiddenStatus !== 404 || str_contains($directory, 'Smoke Peer Support')) {
+        $problems[] = '[seller] an organisation waiting for approval should be hidden from other members';
+    }
+    $orgModerator = login($base, 'moderator', $password);
+    [$modCsrf, $orgModerator, $reviewPage] = $csrfOn('admin?tab=review', $orgModerator);
+    http('POST', $base . 'admin?tab=review', $orgModerator, ['csrf' => $modCsrf, 'action' => 'approve_org', 'id' => $askedId]);
+    $approvedStatus = (string) $db->query("SELECT status FROM organisations WHERE id = {$askedId}")->fetchColumn();
+    $told = (int) $db->query("SELECT COUNT(*) FROM notifications WHERE user_id = {$memberId} AND type = 'organisation_update'")->fetchColumn();
+    if (!str_contains($reviewPage, 'Smoke Peer Support') || $approvedStatus !== 'approved' || $told < 1) {
+        $problems[] = '[moderator] an organisation ask should be in Review, and approving it should list it and tell its owner';
+    }
+    // "View public profile": the owner sees it as other members do, with nothing to manage.
+    [, $ownView] = http('GET', $base . 'organisation?id=' . $askedId, $orgMember);
+    [, $publicView] = http('GET', $base . 'organisation?id=' . $askedId . '&preview=1', $orgMember);
+    if (!str_contains($ownView, 'View public profile') || !str_contains($publicView, 'as other members see it')
+        || str_contains($publicView, 'organisation-form?id=' . $askedId . '"') || str_contains($publicView, 'value="invite"')) {
+        $problems[] = '[member] an organisation owner should be able to view the public profile without its editing tools';
+    }
+    // Invite the seller as a manager: nothing until they accept.
+    [$orgCsrf, $orgMember] = $csrfOn('organisation?id=' . $askedId, $orgMember);
+    http('POST', $base . 'organisation-action', $orgMember, ['csrf' => $orgCsrf, 'id' => $askedId, 'action' => 'invite', 'username' => 'seller', 'role' => 'manager']);
+    // Ticking "Show them" on the invitation is kept (tried on someone else, then cancelled).
+    http('POST', $base . 'organisation-action', $orgMember, ['csrf' => $orgCsrf, 'id' => $askedId, 'action' => 'invite', 'username' => 'moderator', 'role' => 'manager', 'shown' => '1']);
+    $shownInvite = $db->query("SELECT shown FROM organisation_members WHERE organisation_id = {$askedId} AND user_id = {$moderatorId}")->fetchColumn();
+    http('POST', $base . 'organisation-action', $orgMember, ['csrf' => $orgCsrf, 'id' => $askedId, 'action' => 'remove', 'user_id' => $moderatorId]);
+    if ((string) $shownInvite !== '1') {
+        $problems[] = '[member] choosing to show someone when inviting them should be kept on the invitation';
+    }
+    $invite = $db->query("SELECT role, shown, accepted_at FROM organisation_members WHERE organisation_id = {$askedId} AND user_id = {$sellerId}")->fetch();
+    $invitedTold = (int) $db->query("SELECT COUNT(*) FROM notifications WHERE user_id = {$sellerId} AND type = 'organisation_invite'")->fetchColumn();
+    [, $sellerProfile] = http('GET', $base . 'member?id=' . $sellerId, $orgMember);
+    if (!$invite || $invite['accepted_at'] !== null || (int) $invite['shown'] !== 0 || $invitedTold < 1 || str_contains($sellerProfile, 'Smoke Peer Support')) {
+        $problems[] = '[member] inviting someone to run an organisation should ask them first, and show nothing on their profile yet';
+    }
+    [$sellerCsrf, $orgSeller] = $csrfOn('organisation?id=' . $askedId, $orgSeller);
+    http('POST', $base . 'organisation-action', $orgSeller, ['csrf' => $sellerCsrf, 'id' => $askedId, 'action' => 'accept', 'shown' => '1']);
+    // A manager can't change who runs it.
+    http('POST', $base . 'organisation-action', $orgSeller, ['csrf' => $sellerCsrf, 'id' => $askedId, 'action' => 'invite', 'username' => 'admin', 'role' => 'owner']);
+    $accepted = $db->query("SELECT accepted_at FROM organisation_members WHERE organisation_id = {$askedId} AND user_id = {$sellerId}")->fetchColumn();
+    $managerInvited = (int) $db->query("SELECT COUNT(*) FROM organisation_members WHERE organisation_id = {$askedId} AND user_id = {$adminId}")->fetchColumn();
+    // Activity: the owner sees who invited whom; a manager can't open it.
+    [, $ownerLog] = http('GET', $base . 'organisation-log?id=' . $askedId, $orgMember);
+    [$managerLogStatus] = http('GET', $base . 'organisation-log?id=' . $askedId, $orgSeller);
+    if (!str_contains($ownerLog, 'Invited someone') || !str_contains($ownerLog, 'Joined') || !str_contains($ownerLog, 'The site team')
+        || $managerLogStatus !== 302) {
+        $problems[] = '[member] an organisation\'s owners should see its activity (invites, joining, the team\'s approval), and managers shouldn\'t';
+    }
+    // A new manager starts hidden, can't show themselves, and is shown once an owner chooses to.
+    [, $hiddenManager] = http('GET', $base . 'member?id=' . $sellerId, $orgMember);
+    http('POST', $base . 'organisation-action', $orgSeller, ['csrf' => $sellerCsrf, 'id' => $askedId, 'action' => 'set_shown', 'user_id' => $sellerId, 'shown' => '1']);
+    $selfShown = (int) $db->query("SELECT shown FROM organisation_members WHERE organisation_id = {$askedId} AND user_id = {$sellerId}")->fetchColumn();
+    http('POST', $base . 'organisation-action', $orgMember, ['csrf' => $orgCsrf, 'id' => $askedId, 'action' => 'set_shown', 'user_id' => $sellerId, 'shown' => '1']);
+    [, $sellerProfile] = http('GET', $base . 'member?id=' . $sellerId, $orgMember);
+    if ($accepted === null || $managerInvited !== 0 || str_contains($hiddenManager, 'Smoke Peer Support') || $selfShown !== 0
+        || !str_contains($sellerProfile, 'Smoke Peer Support')) {
+        $problems[] = '[seller] a new manager should start hidden and only an owner should show them; a manager shouldn\'t be able to invite people';
+    }
+    // The only owner can't leave while the seller still runs it.
+    http('POST', $base . 'organisation-action', $orgMember, ['csrf' => $orgCsrf, 'id' => $askedId, 'action' => 'leave']);
+    if ((int) $db->query("SELECT COUNT(*) FROM organisation_members WHERE organisation_id = {$askedId} AND user_id = {$memberId}")->fetchColumn() !== 1) {
+        $problems[] = '[member] the last owner shouldn\'t be able to leave an organisation others still run';
+    }
+    // A new name waits for the team; the profile keeps its old one until then.
+    [$sellerCsrf, $orgSeller] = $csrfOn('organisation-form?id=' . $askedId, $orgSeller);
+    http('POST', $base . 'organisation-form?id=' . $askedId, $orgSeller, ['csrf' => $sellerCsrf, 'name' => 'Smoke Peer Support Network', 'kind' => 'support',
+        'description' => 'Peer support on Tuesday and Thursday evenings.', 'website' => '', 'area' => '']);
+    $renamed = $db->query("SELECT name, pending_name, description FROM organisations WHERE id = {$askedId}")->fetch();
+    if ($renamed['name'] !== 'Smoke Peer Support' || $renamed['pending_name'] !== 'Smoke Peer Support Network' || !str_contains($renamed['description'], 'Thursday')) {
+        $problems[] = '[seller] renaming an approved organisation should wait for the team, while other changes show straight away';
+    }
+    $db->exec("DELETE FROM organisations WHERE id = {$askedId}");
+
+    // Its picture shows to members; a picture of an organisation still waiting doesn't.
+    if ($orgPhoto !== null) {
+        [$picStatus] = http('GET', $base . 'photo?file=' . $orgPhoto, $orgModerator);
+        $db->prepare('UPDATE organisations SET photo = ? WHERE id = ?')->execute([$orgPhoto, $pendingOrgId]);
+        $db->prepare('UPDATE organisations SET photo = NULL, cover = NULL WHERE id = ?')->execute([$orgId]);
+        [$hiddenPicStatus] = http('GET', $base . 'photo?file=' . $orgPhoto, $orgSeller);
+        $db->prepare('UPDATE organisations SET photo = NULL WHERE id = ?')->execute([$pendingOrgId]);
+        $db->prepare('UPDATE organisations SET photo = ?, cover = ? WHERE id = ?')->execute([$orgPhoto, $orgPhoto, $orgId]);
+        if ($picStatus !== 200 || $hiddenPicStatus !== 404) {
+            $problems[] = "[member] an organisation's picture should show once it's approved (got {$picStatus}) and not while it's waiting (got {$hiddenPicStatus})";
+        }
+    }
+
+    // A listing for the organisation: shown as the organisation's, run by everyone who runs it, no offer cards.
+    $orgBuyer = login($base, 'admin', $password);
+    [$buyerCsrf, $orgBuyer, $orgListingPage] = $csrfOn('listing?id=' . $orgListingId, $orgBuyer);
+    [, $managerListing] = http('GET', $base . 'listing?id=' . $orgListingId, $orgMember);
+    if (!str_contains($orgListingPage, 'organisation?id=' . $orgId) || str_contains($orgListingPage, '#make-offer')
+        || !str_contains($managerListing, 'listing-form?id=' . $orgListingId)) {
+        $problems[] = '[member] an organisation\'s listing should show the organisation as the lister (no offers), and let the people running it edit it';
+    }
+    // A message to it reaches everyone running it, in its shared inbox.
+    http('POST', $base . "messages?listing={$orgListingId}&with={$orgAccountId}", $orgBuyer, ['csrf' => $buyerCsrf, 'body' => 'Is the rail still available?']);
+    $toOrg = (int) $db->query("SELECT COUNT(*) FROM messages WHERE listing_id = {$orgListingId} AND sender_id = {$adminId} AND recipient_id = {$orgAccountId}")->fetchColumn();
+    $orgTold = (int) $db->query("SELECT COUNT(DISTINCT user_id) FROM notifications WHERE type = 'new_message' AND user_id IN ({$sellerId}, {$memberId})
+        AND target_url LIKE 'organisation-messages?id={$orgId}%'")->fetchColumn();
+    [, $inboxList] = http('GET', $base . 'organisation-messages?id=' . $orgId, $orgSeller);
+    if ($toOrg !== 1 || $orgTold !== 2 || !str_contains($inboxList, 'Admin')) {
+        $problems[] = '[admin] a message to an organisation should reach its shared inbox and tell everyone who runs it';
+    }
+    // A manager answers as the organisation; who wrote it is kept for the team.
+    $threadPath = "organisation-messages?id={$orgId}&listing={$orgListingId}&with={$adminId}";
+    [$replyCsrf, $orgMember] = $csrfOn($threadPath, $orgMember);
+    http('POST', $base . $threadPath, $orgMember, ['csrf' => $replyCsrf, 'body' => 'Yes! Come to the swap on Saturday.']);
+    $orgReply = $db->query("SELECT sender_id, sent_by FROM messages WHERE listing_id = {$orgListingId} AND recipient_id = {$adminId} ORDER BY id DESC LIMIT 1")->fetch();
+    [, $buyerThread] = http('GET', $base . "messages?listing={$orgListingId}&with={$orgAccountId}", $orgBuyer);
+    if (!$orgReply || (int) $orgReply['sender_id'] !== $orgAccountId || (int) $orgReply['sent_by'] !== $memberId
+        || !str_contains($buyerThread, 'Smoke Swap Collective') || str_contains($buyerThread, 'id="make-offer"') || str_contains($buyerThread, 'id="meetup-open"')) {
+        $problems[] = '[member] a reply from the shared inbox should come from the organisation (noting who wrote it), with no offer or meet-up cards for the buyer';
+    }
+    // Someone who doesn't run it can't read its messages.
+    [$outsiderStatus] = http('GET', $base . 'organisation-messages?id=' . $orgId, $orgModerator);
+    if ($outsiderStatus !== 302) {
+        $problems[] = '[moderator] only the people running an organisation should see its messages';
+    }
+} catch (Throwable $ex) {
+    $problems[] = 'organisations: ' . $ex->getMessage();
 }
 
 /* ---------- 7. Report ---------- */

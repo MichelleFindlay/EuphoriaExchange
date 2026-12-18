@@ -5,13 +5,35 @@ require __DIR__ . '/bootstrap.php';
 $user = require_login();
 $cats = enabled_categories();
 
+/*
+ * Whose listing it is ($owner): the member's own, or (?org=N, or editing one listed for it) an
+ * organisation they help run, whose account then owns it (see organisation_lib.php). $user is
+ * always the member doing it: their restrictions and review settings still apply.
+ */
+$owner = $user;
+$listingOrg = null;
+$ownerIds = member_account_ids((int) $user['id']);
+$ownerIn = implode(',', array_fill(0, count($ownerIds), '?'));
+$useOwner = static function (int $accountId) use (&$owner, &$listingOrg, $user): void {
+    if ($accountId === (int) $user['id']) {
+        return;
+    }
+    $stmt = db()->prepare('SELECT * FROM users WHERE id = ?');
+    $stmt->execute([$accountId]);
+    $owner = $stmt->fetch() ?: $user;
+    $listingOrg = organisation_for_account($accountId);
+};
+
 // Editing an existing listing?
 $id = (int) ($_GET['id'] ?? 0);
 $existing = null;
 if ($id) {
-    $stmt = db()->prepare("SELECT * FROM listings WHERE id = ? AND user_id = ? AND status <> 'removed'");
-    $stmt->execute([$id, $user['id']]);
+    $stmt = db()->prepare("SELECT * FROM listings WHERE id = ? AND user_id IN ({$ownerIn}) AND status <> 'removed'");
+    $stmt->execute([$id, ...$ownerIds]);
     $existing = $stmt->fetch();
+    if ($existing) {
+        $useOwner((int) $existing['user_id']);
+    }
     if (!$existing) {
         flash('error', 'You can only edit your own listings.');
         redirect('my-listings');
@@ -22,14 +44,26 @@ if ($id) {
 // category, size, details and wording, ready for new photos (photos are never copied).
 $copyFrom = null;
 if (!$existing && ($copyId = (int) ($_GET['copy'] ?? 0)) > 0) {
-    $stmt = db()->prepare("SELECT * FROM listings WHERE id = ? AND user_id = ? AND status <> 'removed'");
-    $stmt->execute([$copyId, $user['id']]);
+    $stmt = db()->prepare("SELECT * FROM listings WHERE id = ? AND user_id IN ({$ownerIn}) AND status <> 'removed'");
+    $stmt->execute([$copyId, ...$ownerIds]);
     $copyFrom = $stmt->fetch() ?: null;
+    if ($copyFrom) {
+        $useOwner((int) $copyFrom['user_id']); // a copy of an organisation's listing is listed for it too
+    }
+}
+// A new listing for an organisation (its page's "Add listing"): only once it's approved.
+if (!$existing && !$copyFrom && ($orgParam = (int) ($_GET['org'] ?? 0)) > 0) {
+    $askedOrg = find_organisation($orgParam);
+    if (!$askedOrg || $askedOrg['status'] !== 'approved' || !organisation_can(organisation_membership($orgParam, (int) $user['id']), 'edit')) {
+        flash('error', 'You can only add listings for an approved organisation you help run.');
+        redirect($askedOrg ? 'organisation?id=' . $orgParam : 'organisations');
+    }
+    $useOwner(organisation_account_id($askedOrg));
 }
 
 $errors = [];
 // Unsaved changes are kept in this browser while typing (see "drafts" in js/app.js), per member and listing.
-$draftKey = (demo_active() ? 'demolisting' : 'listing') . ':' . (int) $user['id'] . ':' . ($existing ? (int) $existing['id'] : 'new');
+$draftKey = (demo_active() ? 'demolisting' : 'listing') . ':' . (int) $owner['id'] . ':' . ($existing ? (int) $existing['id'] : 'new');
 if ($existing) {
     $v = $existing;
     $v['category'] = $existing['category'] . '/' . $existing['subcategory'];
@@ -53,7 +87,7 @@ if ($existing) {
 } else {
     // A new listing starts with the area choices from the member's last one, so a clear-out of
     // ten things doesn't mean typing the same area ten times.
-    $lastListing = last_listing_choices((int) $user['id']);
+    $lastListing = last_listing_choices((int) $owner['id']);
     $v = [
         'category' => input($_GET, 'cat', 100),
         'title' => '', 'description' => '', 'kind' => 'sell', 'price' => '', 'swap_for' => '',
@@ -208,12 +242,12 @@ if (is_post()) {
                 "UPDATE listings SET {$set}, updated_at = CURRENT_TIMESTAMP,
                     availability_confirmed_at = UTC_TIMESTAMP(), availability_reminder_at = NULL
                  WHERE id = ? AND user_id = ?"
-            )->execute([...array_values($row), $existing['id'], $user['id']]);
+            )->execute([...array_values($row), $existing['id'], $owner['id']]);
             $listingId = (int) $existing['id'];
             $notificationStatus = $publishingDraft ? $status : ($status === 'pending' ? 'pending' : null);
             // Cheaper and still live: tell the members who favourited it straight away.
-            if ($status === 'active' && !(int) $existing['reserved'] && !listings_paused($user) && is_price_drop($existing, $data)) {
-                notify_price_drop($listingId, (int) $user['id'], $data['title'], (int) $existing['price_pence'], (int) $data['price_pence']);
+            if ($status === 'active' && !(int) $existing['reserved'] && !listings_paused($owner) && is_price_drop($existing, $data)) {
+                notify_price_drop($listingId, (int) $owner['id'], $data['title'], (int) $existing['price_pence'], (int) $data['price_pence']);
             }
             if ($status === 'draft') {
                 flash('success', 'Draft saved. Only you can see it. Finish it any time from My Listings, on any device.');
@@ -227,7 +261,7 @@ if (is_post()) {
                     : 'Listing updated.');
             }
         } else {
-            $row = $data + ['photo' => null, 'user_id' => $user['id'], 'status' => $asDraft ? 'draft' : ($review ? 'pending' : 'active')];
+            $row = $data + ['photo' => null, 'user_id' => $owner['id'], 'status' => $asDraft ? 'draft' : ($review ? 'pending' : 'active')];
             db()->prepare(
                 'INSERT INTO listings (' . implode(', ', array_keys($row)) . ')
                  VALUES (' . implode(', ', array_fill(0, count($row), '?')) . ')'
@@ -257,11 +291,19 @@ if (is_post()) {
             delete_photo($original);
         }
         set_listing_meetups($listingId, $chosenMeetups);
+        if ($listingOrg) {
+            // On the organisation's activity page: published or changed (saving a draft isn't noted).
+            $loggedStatus = $existing ? ($publishingDraft ? 'published' : ($status === 'draft' ? '' : 'edited')) : ($asDraft ? '' : 'published');
+            if ($loggedStatus !== '') {
+                log_organisation((int) $listingOrg['id'], (int) $user['id'], $loggedStatus === 'published' ? 'listing_added' : 'listing_edited',
+                    $data['title'] . ' (#' . $listingId . ')');
+            }
+        }
         chat_announce_listing($listingId); // to the community chat, if set up, once it's live
         // Listed in reply to a wanted post: offer it to that post straight away.
         $wantedId = (int) ($_POST['wanted_id'] ?? 0);
         if ((!$existing || $existing['status'] === 'draft') && !$asDraft && $wantedId && wanted_enabled()) { // a draft auto-saved from the wanted post counts too
-            $problem = offer_for_wanted($wantedId, $listingId, $user);
+            $problem = offer_for_wanted($wantedId, $listingId, $owner);
             flash($problem === '' ? 'success' : 'info', $problem === ''
                 ? ($review ? 'It will be offered to the wanted post once it\'s approved.' : 'It\'s been offered to the wanted post, and they\'ve been told.')
                 : $problem);
@@ -269,7 +311,7 @@ if (is_post()) {
         if ($notificationStatus !== null) {
             send_listing_submission_email($user, $data['title'], $listingId, $notificationStatus === 'pending');
         }
-        if (listings_paused($user)) {
+        if (!$listingOrg && listings_paused($user)) {
             flash('info', 'Your listings are paused, so other members won\'t see this one until you bring them back from My Listings.');
         }
         $_SESSION['clear_drafts'][] = $draftKey; // saved, so the browser can forget its unsaved copy
@@ -315,7 +357,7 @@ $selectedDetailFields = listing_detail_fields($selectedDetailCategory, $selected
 $isDraft = $existing && $existing['status'] === 'draft';
 // "View drafts": the member's saved drafts, newest first, to go back to any of them.
 $draftStmt = db()->prepare("SELECT id, title, updated_at FROM listings WHERE user_id = ? AND status = 'draft' ORDER BY updated_at DESC, id DESC");
-$draftStmt->execute([(int) $user['id']]);
+$draftStmt->execute([(int) $owner['id']]);
 $myDrafts = $draftStmt->fetchAll();
 render_header($isDraft ? 'Draft listing' : ($existing ? 'Edit listing' : 'New listing'));
 ?>
@@ -334,8 +376,8 @@ render_header($isDraft ? 'Draft listing' : ($existing ? 'Edit listing' : 'New li
                         <?php endforeach; ?>
                     </ul>
                     <p class="drafts-menu-foot">
-                        <?php if ($existing): ?><a href="listing-form">+ Start a new listing</a> · <?php endif; ?>
-                        <a href="my-listings?filter=drafts">Manage drafts</a>
+                        <?php if ($existing): ?><a href="<?= $listingOrg ? 'listing-form?org=' . (int) $listingOrg['id'] : 'listing-form' ?>">+ Start a new listing</a> · <?php endif; ?>
+                        <a href="<?= $listingOrg ? 'organisation?id=' . (int) $listingOrg['id'] . '#org-listings' : 'my-listings?filter=drafts' ?>">Manage drafts</a>
                     </p>
                 <?php else: ?>
                     <p class="hint">No drafts yet. Use <strong>Save as draft</strong> at the bottom of the form to keep a listing for later, and finish it on any device. You can keep as many drafts as you like.</p>
@@ -343,8 +385,11 @@ render_header($isDraft ? 'Draft listing' : ($existing ? 'Edit listing' : 'New li
             </div>
         </details>
     </div>
+    <?php if ($listingOrg): ?>
+        <p class="flash flash-info">Listed for <a href="organisation?id=<?= (int) $listingOrg['id'] ?>"><strong><?= e($listingOrg['name']) ?></strong></a>: it shows the organisation as the lister, and messages about it go to the organisation's shared inbox, where anyone who helps run it can answer.</p>
+    <?php endif; ?>
     <?php if ($isDraft): ?>
-        <p class="flash flash-info">This is a draft, so only you can see it. Publish it when it's ready.</p>
+        <p class="flash flash-info">This is a draft, so only <?= $listingOrg ? 'the people running ' . e($listingOrg['name']) : 'you' ?> can see it. Publish it when it's ready.</p>
     <?php endif; ?>
 
     <?php if (needs_review($user)): ?>
@@ -366,7 +411,7 @@ render_header($isDraft ? 'Draft listing' : ($existing ? 'Edit listing' : 'New li
         <div class="flash flash-info">We've copied “<?= e($copyFrom['title']) ?>”: its category, size, details and wording. Add photos of this one, and change anything that's different.<?= subcategory_rules($copyFrom['category'], $copyFrom['subcategory'])['washed'] ? ' Please confirm it\'s been washed again.' : '' ?></div>
     <?php endif; ?>
 
-    <?php if (listings_paused($user)): ?>
+    <?php if (!$listingOrg && listings_paused($user)): ?>
         <div class="flash flash-info">Your listings are paused, so anything you list or change stays hidden until you <a href="my-listings#pause">bring them back</a>.</div>
     <?php endif; ?>
 
@@ -374,12 +419,12 @@ render_header($isDraft ? 'Draft listing' : ($existing ? 'Edit listing' : 'New li
           data-rules="<?= e(json_encode($rulesMap, JSON_THROW_ON_ERROR)) ?>" novalidate
           data-draft="<?= e($draftKey) ?>" <?= is_post() || $copyFrom ? '' : 'data-draft-restore' ?>
           <?php // New listings and drafts save themselves as a draft about once a minute (listing-autosave.php); live listings never do. ?>
-          <?= (!$existing || $isDraft) && !demo_active() ? 'data-autosave="listing-autosave" data-draft-id="' . ($isDraft ? (int) $existing['id'] : 0) . '" data-draft-base="' . e((demo_active() ? 'demolisting' : 'listing') . ':' . (int) $user['id'] . ':') . '"' : '' ?>>
+          <?= (!$existing || $isDraft) && !demo_active() ? 'data-autosave="listing-autosave' . ($listingOrg ? '?org=' . (int) $listingOrg['id'] : '') . '" data-draft-id="' . ($isDraft ? (int) $existing['id'] : 0) . '" data-draft-base="' . e((demo_active() ? 'demolisting' : 'listing') . ':' . (int) $owner['id'] . ':') . '"' : '' ?>>
         <?= csrf_field() ?>
         <?php // Pressing Enter in a field uses the first button in the form, so make that "save" rather than a photo arrow. ?>
         <button type="submit" class="sr-only" tabindex="-1" aria-hidden="true"><?= $existing && !$isDraft ? 'Save changes' : 'Publish listing' ?></button>
         <?php $forWanted = !$existing && wanted_enabled() ? find_wanted((int) ($_GET['wanted'] ?? $_POST['wanted_id'] ?? 0)) : null; ?>
-        <?php if ($forWanted && $forWanted['status'] === 'open' && (int) $forWanted['user_id'] !== (int) $user['id']): ?>
+        <?php if ($forWanted && $forWanted['status'] === 'open' && (int) $forWanted['user_id'] !== (int) $owner['id']): ?>
             <input type="hidden" name="wanted_id" value="<?= (int) $forWanted['id'] ?>">
             <p class="flash flash-info">You're listing this for <?= e($forWanted['display_name']) ?>'s wanted post:
                 <a href="wanted?id=<?= (int) $forWanted['id'] ?>"><?= e($forWanted['title']) ?></a>. It'll be offered to them when you publish.</p>

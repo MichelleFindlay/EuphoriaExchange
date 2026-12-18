@@ -176,6 +176,26 @@ $following = $rows('SELECT u.display_name, f.created_at FROM member_follows f JO
 $blocked = $rows('SELECT u.display_name, b.created_at FROM member_blocks b JOIN users u ON u.id = b.blocked_id WHERE b.blocker_id = ?', [$uid]);
 $reports = $rows('SELECT reason, details, status, created_at, reviewed_at FROM member_reports WHERE reporter_id = ? ORDER BY created_at', [$uid]);
 $myQuickReplies = $rows('SELECT body, created_at FROM member_quick_replies WHERE user_id = ? ORDER BY id', [$uid]);
+$organisationsYouRun = $rows(
+    'SELECT o.name, o.kind, o.status, om.role, om.shown AS shown_on_profiles, om.created_at AS invited_or_added_at, om.accepted_at,
+            IF(o.requested_by = ?, o.request_note, NULL) AS your_note_to_the_team
+     FROM organisation_members om JOIN organisations o ON o.id = om.organisation_id
+     WHERE om.user_id = ? ORDER BY om.created_at',
+    [$uid, $uid]
+);
+// What you did to organisation profiles, as their owners see it on its activity page.
+$organisationActivity = $rows(
+    'SELECT o.name AS organisation, ol.action, ol.detail, ol.by_team AS as_the_site_team, ol.created_at
+     FROM organisation_log ol JOIN organisations o ON o.id = ol.organisation_id
+     WHERE ol.actor_id = ? ORDER BY ol.id',
+    [$uid]
+);
+$organisationMessages = $rows(
+    'SELECT o.name AS organisation, l.title AS about_listing, m.body, m.created_at
+     FROM messages m JOIN organisations o ON o.account_id = m.sender_id JOIN listings l ON l.id = m.listing_id
+     WHERE m.sent_by = ? AND m.deleted_at IS NULL ORDER BY m.created_at',
+    [$uid]
+);
 $notifications = $rows('SELECT type, title, body, created_at, read_at FROM notifications WHERE user_id = ? ORDER BY created_at', [$uid]);
 
 $site = site_name();
@@ -192,6 +212,9 @@ $export = [
     'conversations_you_archived_or_kept' => $conversationStates,
     'event_rsvps' => $eventRsvps,
     'confirmed_charity_donations' => $charityDonations,
+    'organisations_you_run_or_were_invited_to' => $organisationsYouRun,
+    'messages_you_wrote_for_organisations' => $organisationMessages,
+    'organisation_activity_you_did' => $organisationActivity,
     'saved_searches' => $savedSearches,
     'favourites' => $favourites,
     'members_you_follow' => $following,

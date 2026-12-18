@@ -74,25 +74,42 @@ if (str_starts_with($action, 'bulk_')) {
     redirect($back);
 }
 
-$stmt = db()->prepare('SELECT * FROM listings WHERE id = ? AND user_id = ?');
-$stmt->execute([$id, $user['id']]);
+// Their own listing, or one listed for an organisation they help run: then the changes are made as
+// the organisation (its account is the seller: see organisation_lib.php).
+$owners = member_account_ids((int) $user['id']);
+$stmt = db()->prepare('SELECT * FROM listings WHERE id = ? AND user_id IN (' . implode(',', array_fill(0, count($owners), '?')) . ')');
+$stmt->execute([$id, ...$owners]);
 $listing = $stmt->fetch();
 if (!$listing) {
     flash('error', 'Listing not found.');
     redirect('my-listings');
 }
+$sellerId = (int) $listing['user_id'];
+$seller = $user;
+if ($sellerId !== (int) $user['id']) {
+    $sellerStmt = db()->prepare('SELECT * FROM users WHERE id = ?');
+    $sellerStmt->execute([$sellerId]);
+    $seller = $sellerStmt->fetch() ?: $user;
+}
+$listingOrg = $sellerId !== (int) $user['id'] ? organisation_for_account($sellerId) : null;
+// An organisation's listing: what was done to it goes on the organisation's activity page.
+$logOrg = static function (string $what) use ($listingOrg, $listing, $id, $user): void {
+    if ($listingOrg) {
+        log_organisation((int) $listingOrg['id'], (int) $user['id'], 'listing_changed', $listing['title'] . ' (#' . $id . '): ' . $what);
+    }
+};
 
 $returnTo = 'listing?id=' . $id;
 $withId = (int) ($_POST['with'] ?? 0);
-if ($withId > 0 && $withId !== (int) $user['id']) {
+if ($withId > 0 && $withId !== $sellerId) {
     $threadStmt = db()->prepare(
         'SELECT 1 FROM messages WHERE listing_id = ?
          AND ((sender_id = ? AND recipient_id = ?) OR (sender_id = ? AND recipient_id = ?))
          LIMIT 1'
     );
-    $threadStmt->execute([$id, $user['id'], $withId, $withId, $user['id']]);
+    $threadStmt->execute([$id, $sellerId, $withId, $withId, $sellerId]);
     if ($threadStmt->fetchColumn()) {
-        $returnTo = "messages?listing=$id&with=$withId";
+        $returnTo = $listingOrg ? 'organisation-messages?id=' . (int) $listingOrg['id'] . "&listing=$id&with=$withId" : "messages?listing=$id&with=$withId";
     }
 }
 
@@ -102,7 +119,7 @@ switch ($action) {
             redirect($returnTo);
         }
         // Always for someone and until a time: who (from the list, or any member by username) and when it ends.
-        [$member, $problem] = reserve_member((int) $user['id'], $id, (int) ($_POST['reserve_for'] ?? 0), input($_POST, 'reserve_for_username', 40));
+        [$member, $problem] = reserve_member($sellerId, $id, (int) ($_POST['reserve_for'] ?? 0), input($_POST, 'reserve_for_username', 40));
         $until = null;
         if ($problem === '') {
             [$until, $problem] = reserve_until_input(input($_POST, 'reserve_until', 20));
@@ -111,9 +128,10 @@ switch ($action) {
             flash('error', 'Not reserved. ' . $problem);
             redirect($returnTo . (str_contains($returnTo, '?') ? '&' : '?') . 'reserve=1');
         }
-        if (!reserve_listing($listing, $user, (int) $member['id'], $until)) {
+        if (!reserve_listing($listing, $seller, (int) $member['id'], $until)) {
             redirect($returnTo);
         }
+        $logOrg('reserved for ' . $member['display_name'] . ' until ' . reservation_until_text($until));
         flash('success', 'Reserved for ' . $member['display_name'] . ' until ' . reservation_until_text($until)
             . ". They've been told. After that it's live again, and you'll both be told.");
         redirect($returnTo);
@@ -124,6 +142,7 @@ switch ($action) {
         db()->prepare("UPDATE listings SET reserved = 0, reserved_for = NULL, reserved_until = NULL, updated_at = CURRENT_TIMESTAMP,
             availability_confirmed_at = UTC_TIMESTAMP(), availability_reminder_at = NULL
             WHERE id = ? AND status = 'active'")->execute([$id]);
+        $logOrg('marked as available');
         flash('success', 'Marked as available.');
         redirect($returnTo);
     case 'done':
@@ -132,14 +151,15 @@ switch ($action) {
         }
         // Who it went to: one of the members who messaged about it (or nobody on the site).
         $buyerId = (int) ($_POST['sold_to'] ?? 0);
-        $partners = array_column(listing_conversation_partners($id, (int) $user['id']), 'display_name', 'id');
+        $partners = array_column(listing_conversation_partners($id, $sellerId), 'display_name', 'id');
         $buyerId = isset($partners[$buyerId]) ? $buyerId : null;
         $stmt = db()->prepare("UPDATE listings SET status = 'done', reserved = 0, sold_to = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'active'");
         $stmt->execute([$buyerId, $id]);
         if (!$stmt->rowCount()) {
             redirect($returnTo);
         }
-        $told = announce_listing_sold($listing, $user, $buyerId, !empty($_POST['tell_others']));
+        $logOrg('marked as sold' . ($buyerId ? ' to ' . $partners[$buyerId] : ''));
+        $told = announce_listing_sold($listing, $seller, $buyerId, !empty($_POST['tell_others']));
         flash('success', 'Marked as sold' . ($buyerId ? ' to ' . $partners[$buyerId] : '') . '.'
             . ($told ? ' We\'ve let ' . $told . ($told === 1 ? ' other person' : ' other people') . ' who asked know it\'s gone.' : ''));
         redirect($returnTo);
@@ -150,6 +170,7 @@ switch ($action) {
         $status = needs_review($user) ? 'pending' : 'active';
         db()->prepare("UPDATE listings SET status = ?, reserved = 0, sold_to = NULL, updated_at = CURRENT_TIMESTAMP,
             availability_confirmed_at = UTC_TIMESTAMP(), availability_reminder_at = NULL WHERE id = ?")->execute([$status, $id]);
+        $logOrg($status === 'pending' ? 'reopened (waiting for review)' : 'reopened');
         flash('success', $status === 'pending' ? 'Sent for review. It will go live once an admin approves it.' : 'Listing is live again.');
         redirect($returnTo);
     case 'confirm_available':
@@ -165,7 +186,7 @@ switch ($action) {
                 availability_confirmed_at = UTC_TIMESTAMP(), availability_reminder_at = NULL
                 WHERE id = ? AND user_id = ? AND status = 'active'");
         }
-        $stmt->execute([$id, $user['id']]);
+        $stmt->execute([$id, $sellerId]);
         if (!$stmt->rowCount()) {
             flash('error', 'That listing changed before availability could be confirmed. Please try again.');
             redirect($returnTo);
@@ -178,8 +199,9 @@ switch ($action) {
         // Undoable for a few minutes (the "Undo" bar on the next page), then cleaned up for good.
         if (remove_listing_with_undo($id)) {
             offer_undo_removal([$id]);
+            $logOrg('deleted');
         }
-        redirect('my-listings');
+        redirect($listingOrg ? 'organisation?id=' . (int) $listingOrg['id'] : 'my-listings');
     default:
         redirect($returnTo);
 }

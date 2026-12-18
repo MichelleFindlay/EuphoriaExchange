@@ -40,7 +40,7 @@ function db(): PDO
 }
 
 /** Bump this whenever schema.sql changes, so existing sites upgrade themselves. */
-const SCHEMA_VERSION = 57; // 42: typing_states; 43: message_reactions (both created from schema.sql); 44: hidden_badges; 45: admin options; 46: Discord DMs; 47: any emoji as a reaction; 48: photo fingerprints, starred messages, meet-up place cards, price history; 49: offer cards in conversations; 50: snoozed conversations, member_quick_replies (from schema.sql); 51: private conversation notes, evening-before meet-up reminders, away auto-reply; 52: reservations that end; 53: offer reminders; 54: room for any badge given by hand; 55: the site's own account; 56: meet-up suggestions as cards in the conversation; 57: Discord notification choices
+const SCHEMA_VERSION = 61; // 42: typing_states; 43: message_reactions (both created from schema.sql); 44: hidden_badges; 45: admin options; 46: Discord DMs; 47: any emoji as a reaction; 48: photo fingerprints, starred messages, meet-up place cards, price history; 49: offer cards in conversations; 50: snoozed conversations, member_quick_replies (from schema.sql); 51: private conversation notes, evening-before meet-up reminders, away auto-reply; 52: reservations that end; 53: offer reminders; 54: room for any badge given by hand; 55: the site's own account; 56: meet-up suggestions as cards in the conversation; 57: Discord notification choices; 58: organisations, organisation_members (from schema.sql); 59: organisation pictures, accounts and shared inboxes; 60: organisation cover images; 61: organisation_log (from schema.sql)
 
 /**
  * Creates the tables from schema.sql the first time the site runs, and
@@ -537,6 +537,21 @@ function run_schema_upgrade(PDO $pdo): void
     if ($pdo->query("SHOW COLUMNS FROM users LIKE 'discord_muted'")->fetchColumn() === false) {
         $pdo->exec("ALTER TABLE users ADD COLUMN discord_muted VARCHAR(255) NOT NULL DEFAULT '' AFTER discord_dm_channel");
         $pdo->exec('UPDATE users SET discord_muted = push_muted');
+    }
+
+    // Upgrade: an organisation's picture, its own account (for its listings and shared inbox), and
+    // who in an organisation wrote each message sent from its inbox.
+    if ($pdo->query("SHOW COLUMNS FROM organisations LIKE 'account_id'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE organisations ADD COLUMN photo VARCHAR(64) NULL AFTER pending_name,
+            ADD COLUMN account_id INT UNSIGNED NULL AFTER photo,
+            ADD CONSTRAINT organisations_account_fk FOREIGN KEY (account_id) REFERENCES users (id) ON DELETE SET NULL');
+    }
+    // Upgrade: an organisation's cover image (the banner across the top of its profile).
+    if ($pdo->query("SHOW COLUMNS FROM organisations LIKE 'cover'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE organisations ADD COLUMN cover VARCHAR(64) NULL AFTER photo');
+    }
+    if ($pdo->query("SHOW COLUMNS FROM messages LIKE 'sent_by'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE messages ADD COLUMN sent_by INT UNSIGNED NULL AFTER hidden_by');
     }
 
     // Upgrade: a full-text index for search. If the database can't make one, search keeps

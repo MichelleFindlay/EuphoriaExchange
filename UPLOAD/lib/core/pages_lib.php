@@ -138,6 +138,7 @@ function default_policy_text(string $page): string
 - Anything you post: listings, descriptions, photos, prices, donation pledges and seller-confirmed donation amounts.
 - The sizes you save privately to filter listings, and the specific swap-event dates you RSVP to.
 - Messages you send to other members through the site, including any photos you add to them (only you, the member you're talking to and, if a message is reported, admins and moderators can see these), reactions you add, and the away message you show while taking a break. A message you delete is hidden from the other member but kept, so moderators can still see it if the conversation is reported; it goes when your account does.
+- Organisation profiles you ask for or help run: the profile and its picture, your role, whether you're shown on it, and the note you send the team when asking for one (only the team sees that note). Messages about an organisation's listings can be read by everyone who runs it, and they can see which of them wrote each reply. An organisation's owners (and the site's admins) can see its activity: who changed its profile, who runs it and its listings, and when. It names members as they were called at the time, and is deleted with the organisation; if you delete your account, entries about you leaving don't name you.
 - Wanted posts you make, and whether you said a meet-up went well. Only a count of good swaps is shown on profiles, never who said so.
 - Whether you've turned on discreet mode for emails and alerts.
 - If you enable browser or mobile push notifications: a device subscription endpoint and encryption keys used to deliver notifications to that device.
@@ -173,6 +174,7 @@ Our lawful basis under UK GDPR is our legitimate interest in running a safe comm
 - Signed-in members can see your profile, profile photo, display name, pronouns, profile text, follower and following lists, and listings.
 - Your manually entered general area appears on your profile only if you switch on that option. We don't collect GPS coordinates; listing meeting areas are shown with their listings.
 - Signed-in members can see your last-seen time only while you have that option enabled.
+- An approved organisation's profile can be seen by anyone who can browse the site. Signed-in members can see the people its owners chose to show as running it; anyone else who runs it isn't listed. Owners choose this when they invite someone (the invitation says which), and you're told when an owner later shows or hides you. Until it's approved, only the people running it and the site team can see it.
 - Your saved sizes are private to you. They're used for the “Fits me” filter, for size alerts, and to tag listings “Your size” on your own screen; nobody else sees them.
 - Only site admins can see who RSVPed to an event or how many people are going; attendee lists aren't shown on public event pages.
 - Seller-confirmed donation amounts are self-reported and contribute to the public impact totals shown by charity.
@@ -375,6 +377,14 @@ On Account → Sizes, *Tell me when something in my sizes is listed* sets up an 
 ## Wanted posts
 
 If the site has wanted posts switched on, you can post what you're looking for, such as an item in your size or a lift to an appointment. Others can offer one of their listings, and you'll be told when something new matching your post is listed.
+
+## Organisations
+
+A community group, charity, collective or small business can have a shared profile, run by several members together. Open *Organisations* (in the footer, or the account menu) and press *Ask for an organisation profile*. Tell the team how you're connected to it: only they see that. Nobody else can see the profile until the team has approved it, and you'll get a notification when they have.
+
+Once it's approved, invite the people who run it with you by their username. An **owner** can edit the profile and choose who runs it; a **manager** can edit the profile. Nobody joins until they accept. The owners (and the site's admins) choose who is shown on the organisation's profile, and the organisation on theirs: they choose when inviting someone, the invitation says which, and they can change it any time. A new name for an approved profile is checked by the team first; everything else changes straight away, including its picture (a logo or photo) and its cover image (a wide banner across the top of its profile), both added with *Edit profile*. Owners can see everything done to the profile, who runs it and its listings (and who did it) under *Activity* on its page.
+
+Once it's approved, **Add listing** on its page lists an item for the organisation: the listing shows the organisation as the lister, and everyone who runs it can edit it, reserve it or mark it sold. Messages about its listings go to its shared inbox (**Messages** on its page), where any of you can read and reply as the organisation; the member you're talking to sees the organisation's name, not yours, while the people running it can see who wrote each reply. Organisations don't take offer or meet-up cards: buyers ask about the price and arrange meeting up in their messages.
 
 ## Messages and meet-ups
 

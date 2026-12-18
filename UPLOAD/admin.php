@@ -26,6 +26,7 @@ const ADMIN_TABS = [
     'listings' => 'Listings',
     'meetups'  => 'Events & places',
     'charity'  => 'Charity',
+    'organisations' => 'Organisations',
     'pages'    => 'Pages',
     'email'    => 'E-mail',
     'updates'  => 'Updates',
@@ -91,10 +92,11 @@ function admin_settings_find(string $query): array
 $can = static fn (string $permission): bool => moderator_can($permissionsOf, $permission);
 $moderatorTabs = array_filter([
     'overview' => ADMIN_TABS['overview'],
-    'review'   => $can('review') || $can('approve_members') ? ADMIN_TABS['review'] : null,
+    'review'   => $can('review') || $can('approve_members') || $can('organisations') ? ADMIN_TABS['review'] : null,
     'reports'  => $can('reports') ? ADMIN_TABS['reports'] : null,
     'users'    => $can('members') ? ADMIN_TABS['users'] : null,
     'listings' => $can('remove_listings') ? ADMIN_TABS['listings'] : null,
+    'organisations' => $can('organisations') ? ADMIN_TABS['organisations'] : null,
 ]);
 /*
  * Changes that could hand someone else the site (where sign-in emails go, new admins,
@@ -174,6 +176,7 @@ if (is_post()) {
         $can('reports') ? ['resolve_report', 'dismiss_report', 'claim_report', 'unclaim_report', 'report_team_note',
             'hide_message', 'unhide_message', 'hide_photo', 'unhide_photo'] : [],
         $can('remove_listings') ? ['delete_listing'] : [],
+        $can('organisations') ? ['approve_org', 'reject_org', 'approve_org_name', 'reject_org_name', 'hide_org', 'show_org'] : [],
         $can('members') ? ['warn_member', 'restrict_member', 'add_member_note'] : [],
     );
     if (!$isSiteAdmin && !in_array($action, $moderatorActions, true)) {
@@ -865,7 +868,7 @@ if (is_post()) {
                 redirect('admin?tab=review');
             }
             $ownerId = (int) $listing['user_id'];
-            if ($ownerId === $adminId && !$isSiteAdmin) {
+            if (!$isSiteAdmin && acts_for($admin, $ownerId)) { // their own, or an organisation's they run
                 flash('error', 'Your own listings need reviewing by another moderator or an admin.');
                 redirect('admin?tab=review');
             }
@@ -1149,6 +1152,104 @@ if (is_post()) {
             }
             redirect('admin?tab=pages#' . $page);
 
+        /* --- Organisations (see lib/community/organisation_lib.php) --- */
+        case 'approve_org':
+        case 'reject_org':
+        case 'approve_org_name':
+        case 'reject_org_name':
+        case 'hide_org':
+        case 'show_org':
+        case 'delete_org':
+            $org = find_organisation($postId);
+            $orgBack = input($_POST, 'return', 20) === 'organisations' ? 'admin?tab=organisations' : 'admin?tab=review#organisations';
+            if (!$org) {
+                flash('error', 'That organisation no longer exists.');
+                redirect($orgBack);
+            }
+            $orgName = (string) $org['name'];
+            // As with listings: the team doesn't approve its own asks (another moderator or an admin does).
+            if (!$isSiteAdmin && in_array($action, ['approve_org', 'approve_org_name'], true)
+                && ((int) $org['requested_by'] === $adminId || organisation_role(organisation_membership($postId, $adminId)) !== '')) {
+                flash('error', 'Organisations you run need approving by another moderator or an admin.');
+                redirect($orgBack);
+            }
+            $reason = input($_POST, 'reason', 500);
+            switch ($action) {
+                case 'approve_org':
+                case 'reject_org':
+                    if ($org['status'] !== 'pending') {
+                        flash('error', 'That organisation is no longer waiting for approval.');
+                        redirect($orgBack);
+                    }
+                    $approved = $action === 'approve_org';
+                    db()->prepare('UPDATE organisations SET status = ?, review_note = ?, reviewed_by = ?, reviewed_at = UTC_TIMESTAMP() WHERE id = ?')
+                        ->execute([$approved ? 'approved' : 'rejected', $approved ? '' : $reason, $adminId, $postId]);
+                    notify_organisation_people($postId, $approved ? $orgName . ' is approved' : $orgName . ' wasn\'t approved',
+                        $approved ? 'Its profile is now on the Organisations page. Invite the people who run it with you from its page.'
+                            : ($reason !== '' ? 'The team said: ' . $reason : 'You can change the profile and ask again.'));
+                    flash('success', $orgName . ($approved ? ' is approved and now listed.' : ' wasn\'t approved. Its owners have been told.'));
+                    break;
+                case 'approve_org_name':
+                case 'reject_org_name':
+                    if ($org['pending_name'] === '') {
+                        flash('error', 'That new name is no longer waiting.');
+                        redirect($orgBack);
+                    }
+                    $newName = (string) $org['pending_name'];
+                    if ($action === 'approve_org_name') {
+                        db()->prepare("UPDATE organisations SET name = pending_name, pending_name = '', reviewed_by = ?, reviewed_at = UTC_TIMESTAMP() WHERE id = ?")
+                            ->execute([$adminId, $postId]);
+                        notify_organisation_people($postId, 'New name approved: ' . $newName, $orgName . ' is now called ' . $newName . '.');
+                        flash('success', $orgName . ' is now called ' . $newName . '.');
+                    } else {
+                        db()->prepare("UPDATE organisations SET pending_name = '', review_note = ?, reviewed_by = ?, reviewed_at = UTC_TIMESTAMP() WHERE id = ?")
+                            ->execute([$reason, $adminId, $postId]);
+                        notify_organisation_people($postId, 'New name not approved: ' . $newName,
+                            'It\'s still called ' . $orgName . '.' . ($reason !== '' ? ' The team said: ' . $reason : ''));
+                        flash('success', 'The new name wasn\'t approved; it\'s still ' . $orgName . '.');
+                    }
+                    $orgName .= ' → ' . $newName;
+                    break;
+                case 'hide_org':
+                case 'show_org':
+                    $hiding = $action === 'hide_org';
+                    // Only approved profiles are hidden, and only hidden ones shown again (never one that wasn't approved).
+                    if ($org['status'] !== ($hiding ? 'approved' : 'hidden')) {
+                        flash('error', $orgName . ($hiding ? ' isn\'t on show, so it can\'t be hidden.' : ' isn\'t hidden.'));
+                        redirect($orgBack);
+                    }
+                    db()->prepare('UPDATE organisations SET status = ?, review_note = ?, reviewed_by = ?, reviewed_at = UTC_TIMESTAMP() WHERE id = ?')
+                        ->execute([$hiding ? 'hidden' : 'approved', $hiding ? $reason : '', $adminId, $postId]);
+                    notify_organisation_people($postId, $hiding ? $orgName . ' was hidden' : $orgName . ' is shown again',
+                        $hiding ? 'The team hid its profile, so only the people running it can see it.' . ($reason !== '' ? ' They said: ' . $reason : '')
+                            : 'Its profile is back on the Organisations page.');
+                    flash('success', $orgName . ($hiding ? ' is hidden.' : ' is shown again.'));
+                    break;
+                case 'delete_org':
+                    notify_organisation_people($postId, $orgName . ' was taken down', 'The site team deleted its profile.' . ($reason !== '' ? ' They said: ' . $reason : ''));
+                    if ($org['account_id'] !== null) {
+                        delete_account((int) $org['account_id']); // its listings and conversations go too (and its picture)
+                    } elseif ($org['photo'] !== null) {
+                        delete_photo((string) $org['photo']);
+                    }
+                    if ($org['cover'] !== null) {
+                        delete_photo((string) $org['cover']);
+                    }
+                    db()->prepare('DELETE FROM organisations WHERE id = ?')->execute([$postId]);
+                    flash('success', $orgName . ' was deleted.');
+                    break;
+            }
+            if ($action !== 'delete_org') {
+                sync_organisation_account($postId); // its account's name, and whether its listings show
+                // On its owners' activity page, as the site team (the log is deleted with the organisation).
+                $orgLogAction = ['approve_org' => 'approved', 'reject_org' => 'rejected', 'approve_org_name' => 'name_approved',
+                    'reject_org_name' => 'name_rejected', 'hide_org' => 'hidden', 'show_org' => 'shown_again'][$action];
+                $orgLogDetail = in_array($action, ['approve_org_name', 'reject_org_name'], true) ? $orgName : '';
+                log_organisation($postId, $adminId, $orgLogAction, trim($orgLogDetail . ($reason !== '' ? ($orgLogDetail !== '' ? '. ' : '') . 'Reason: ' . $reason : '')), true);
+            }
+            record_admin_action($adminId, $action, 'organisation', $postId, $orgName, $reason);
+            redirect($orgBack);
+
         case 'charity_settings':
             set_setting('charity_enabled', !empty($_POST['charity_enabled']) ? '1' : '0');
             set_setting('charity_info', input($_POST, 'charity_info', 2000));
@@ -1318,7 +1419,7 @@ $stats = db()->query(
 
 $like = '%' . like_escape($q) . '%';
 $users = $listings = $meetups = $charities = $pending = $pendingMembers = $reports = $activity = [];
-$pendingBundles = $announcements = [];
+$pendingBundles = $announcements = $pendingOrganisations = $organisations = [];
 $communityStats = null;
 $overviewTodo = $overviewAlerts = [];
 
@@ -1342,6 +1443,9 @@ if ($tab === 'overview') {
     }
     if ($can('review') && ($n = site_account_reply_count())) {
         $overviewTodo[] = [$plural($n, 'reply to ' . site_name(), 'replies to ' . site_name()), 'admin?tab=review#site-replies'];
+    }
+    if ($can('organisations') && ($n = pending_organisation_count())) {
+        $overviewTodo[] = [$plural($n, 'organisation to approve', 'organisations to approve'), 'admin?tab=review#organisations'];
     }
     if ($can('reports') && ($n = (int) db()->query("SELECT COUNT(*) FROM member_reports WHERE status = 'open'")->fetchColumn())) {
         $overviewTodo[] = [$plural($n, 'open report', 'open reports'), 'admin?tab=reports'];
@@ -1381,6 +1485,9 @@ if ($tab === 'overview') {
         }
     }
 } elseif ($tab === 'review') {
+    if ($can('organisations')) {
+        $pendingOrganisations = pending_organisations();
+    }
     if ($can('approve_members')) {
         $pendingMembers = db()->query(
             "SELECT * FROM users WHERE approval = 'pending' AND is_banned = 0 ORDER BY created_at"
@@ -1441,6 +1548,8 @@ if ($tab === 'overview') {
     if ($formValues === null) {
         $formValues = meetup_form_values($editId ? find_meetup($editId) : null);
     }
+} elseif ($tab === 'organisations') {
+    $organisations = all_organisations($q);
 } elseif ($tab === 'charity') {
     $charities = all_charities();
     if ($formValues === null) {
@@ -1511,7 +1620,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
 
 <nav class="tabs" aria-label="Admin sections">
     <?php foreach ($visibleTabs as $t => $label): ?>
-        <a href="admin?tab=<?= e($t) ?>" <?= $tab === $t ? 'aria-current="page"' : '' ?>><?= e($label) ?><?php if ($t === 'review' && ($n = pending_count() + ($can('approve_members') ? pending_member_count() : 0))): ?> <span class="badge"><?= $n ?></span><?php elseif ($t === 'reports' && ($n = (int) db()->query("SELECT COUNT(*) FROM member_reports WHERE status = 'open'")->fetchColumn())): ?> <span class="badge"><?= $n ?></span><?php endif; ?></a>
+        <a href="admin?tab=<?= e($t) ?>" <?= $tab === $t ? 'aria-current="page"' : '' ?>><?= e($label) ?><?php if ($t === 'review' && ($n = pending_count() + ($can('approve_members') ? pending_member_count() : 0) + ($can('organisations') ? pending_organisation_count() : 0))): ?> <span class="badge"><?= $n ?></span><?php elseif ($t === 'reports' && ($n = (int) db()->query("SELECT COUNT(*) FROM member_reports WHERE status = 'open'")->fetchColumn())): ?> <span class="badge"><?= $n ?></span><?php endif; ?></a>
     <?php endforeach; ?>
 </nav>
 
@@ -1585,6 +1694,47 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                         </div>
                     </form>
                     <?= $button('site_reply_done', ['listing_id' => $sr['listing_id'], 'member_id' => $sr['member_id']], 'Mark handled without replying') ?>
+                </article>
+            <?php endforeach; ?>
+        </section>
+    <?php endif; ?>
+    <?php if ($pendingOrganisations): ?>
+        <section class="admin-panel wide-panel" id="organisations">
+            <h2>Organisations <span class="badge"><?= count($pendingOrganisations) ?></span></h2>
+            <p class="hint">Shared profiles members asked for, and new names for approved ones. Nobody else sees a profile (or a new name) until it's approved.</p>
+            <?php foreach ($pendingOrganisations as $o): $isRename = $o['status'] === 'approved'; $oid = (int) $o['id']; ?>
+                <article class="review-card">
+                    <div class="review-body">
+                        <p class="meta"><?= $isRename ? 'New name asked for' : 'Asked for' ?> <?= e(nice_date($o['updated_at'])) ?><?php if ($o['requested_username'] !== null): ?> · first asked by <a href="member?id=<?= (int) $o['requested_by'] ?>"><?= e($o['requested_name']) ?></a> <span class="meta">@<?= e($o['requested_username']) ?>, member since <?= e(date('M Y', strtotime($o['requester_since'] . ' UTC'))) ?></span><?php endif; ?></p>
+                        <h3><a href="organisation?id=<?= $oid ?>"><?= e($o['name']) ?></a><?php if ($isRename): ?> → <?= e($o['pending_name']) ?><?php endif; ?></h3>
+                        <?php if (!$isRename && ($o['photo'] !== null || $o['cover'] !== null)): ?>
+                            <p class="organisation-review-images">
+                                <?php if ($o['photo'] !== null): ?><a href="<?= e((string) photo_url($o['photo'])) ?>" data-lightbox="org-<?= $oid ?>"><img src="<?= e((string) photo_thumb_url($o['photo'])) ?>" alt="<?= e($o['name']) ?>'s picture"></a><?php endif; ?>
+                                <?php if ($o['cover'] !== null): ?><a href="<?= e((string) photo_url($o['cover'])) ?>" data-lightbox="org-<?= $oid ?>"><img class="is-cover" src="<?= e((string) photo_thumb_url($o['cover'])) ?>" alt="<?= e($o['name']) ?>'s cover image"></a><?php endif; ?>
+                            </p>
+                        <?php endif; ?>
+                        <dl class="facts">
+                            <dt>Kind</dt><dd><?= e(organisation_kind_name($o['kind'])) ?></dd>
+                            <?php if ($o['area'] !== ''): ?><dt>Area</dt><dd><?= e($o['area']) ?></dd><?php endif; ?>
+                            <?php if ($o['website'] !== ''): ?><dt>Website</dt><dd><a href="<?= e($o['website']) ?>" rel="noopener noreferrer" target="_blank"><?= e($o['website']) ?></a></dd><?php endif; ?>
+                        </dl>
+                        <?php if (!$isRename): ?>
+                            <div class="description"><?= nl2br(e($o['description'])) ?></div>
+                            <p class="meta">How they're connected to it:</p>
+                            <div class="description"><?= $o['request_note'] !== '' ? nl2br(e($o['request_note'])) : '<span class="meta">No answer.</span>' ?></div>
+                        <?php endif; ?>
+                        <div class="review-actions">
+                            <?= $button($isRename ? 'approve_org_name' : 'approve_org', ['id' => $oid], $isRename ? 'Approve new name' : 'Approve', '') ?>
+                            <form method="post" class="reject-form">
+                                <?= csrf_field() ?>
+                                <input type="hidden" name="action" value="<?= $isRename ? 'reject_org_name' : 'reject_org' ?>">
+                                <input type="hidden" name="id" value="<?= $oid ?>">
+                                <label class="sr-only" for="oreason-<?= $oid ?>">Reason</label>
+                                <input id="oreason-<?= $oid ?>" name="reason" maxlength="500" placeholder="Reason (its owners will see this)">
+                                <button class="button small danger">Reject</button>
+                            </form>
+                        </div>
+                    </div>
                 </article>
             <?php endforeach; ?>
         </section>
@@ -1988,6 +2138,13 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                         'take_badge' => 'Took away a badge',
                         'remove_listing' => 'Removed listing',
                         'approve_bundle' => 'Approved bundle',
+                        'approve_org' => 'Approved organisation',
+                        'reject_org' => 'Rejected organisation',
+                        'approve_org_name' => 'Approved organisation\'s new name',
+                        'reject_org_name' => 'Rejected organisation\'s new name',
+                        'hide_org' => 'Hid organisation',
+                        'show_org' => 'Showed organisation again',
+                        'delete_org' => 'Deleted organisation',
                         'reject_bundle' => 'Rejected bundle',
                         'remove_bundle' => 'Removed bundle',
                         'post_announcement' => 'Posted announcement',
@@ -3109,6 +3266,51 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
         <button type="submit" class="button"><?= $f['id'] ? 'Save changes' : 'Add' ?></button>
         <?php if ($f['id']): ?><a class="button ghost" href="admin?tab=meetups">Cancel</a><?php endif; ?>
     </form>
+
+<?php elseif ($tab === 'organisations'): ?>
+    <p>Shared profiles for groups, charities, collectives and small businesses, each run by members. New ones and new names wait in <a href="admin?tab=review#organisations">Review</a>. Hiding one takes it off the site until it's shown again; only the people running it can still see it.</p>
+    <form class="filters" method="get" action="admin">
+        <input type="hidden" name="tab" value="organisations">
+        <label class="sr-only" for="org-q">Search</label>
+        <input id="org-q" name="q" type="search" placeholder="Search by name" value="<?= e($q) ?>">
+        <button type="submit" class="button">Search</button>
+    </form>
+    <div class="table-wrap">
+        <table class="list-table">
+            <thead><tr><th>Organisation</th><th>Kind</th><th>People</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody>
+            <?php foreach ($organisations as $o): $oid = (int) $o['id']; ?>
+                <tr class="<?= in_array($o['status'], ['hidden', 'rejected'], true) ? 'is-done' : '' ?>">
+                    <td><a href="organisation?id=<?= $oid ?>"><strong><?= e($o['name']) ?></strong></a>
+                        <?php if ($o['pending_name'] !== ''): ?><br><span class="meta">New name waiting: <?= e($o['pending_name']) ?></span><?php endif; ?></td>
+                    <td><?= e(organisation_kind_name($o['kind'])) ?></td>
+                    <td><?= (int) $o['people_count'] ?></td>
+                    <td><?= e(organisation_status_label($o)) ?></td>
+                    <td class="actions">
+                        <?php if ($o['status'] === 'approved'): ?>
+                            <form method="post" class="inline org-hide-form">
+                                <?= csrf_field() ?>
+                                <input type="hidden" name="action" value="hide_org">
+                                <input type="hidden" name="id" value="<?= $oid ?>">
+                                <input type="hidden" name="return" value="organisations">
+                                <label class="sr-only" for="ohide-<?= $oid ?>">Reason for hiding</label>
+                                <input id="ohide-<?= $oid ?>" name="reason" maxlength="500" placeholder="Reason (optional)">
+                                <button class="button small ghost">Hide</button>
+                            </form>
+                        <?php elseif ($o['status'] === 'hidden'): ?>
+                            <?= $button('show_org', ['id' => $oid, 'return' => 'organisations'], 'Show again') ?>
+                        <?php endif; ?>
+                        <?php if ($isSiteAdmin): ?>
+                            <?= $button('delete_org', ['id' => $oid, 'return' => 'organisations'], 'Delete', 'danger', 'Delete ' . $o['name'] . '? Its profile goes for good, and the people running it are told.') ?>
+                        <?php endif; ?>
+                    </td>
+                </tr>
+            <?php endforeach; ?>
+            <?php if (!$organisations): ?><tr><td colspan="5" class="meta"><?= $q !== '' ? 'No organisations match.' : 'No organisations yet. Members ask for them from the Organisations page.' ?></td></tr><?php endif; ?>
+            </tbody>
+        </table>
+    </div>
+    <?php if ($isSiteAdmin): ?><p class="hint">To look after one nobody runs any more, open its page: as an admin you can invite people to run it.</p><?php endif; ?>
 
 <?php elseif ($tab === 'charity'): $f = $formValues; ?>
     <form method="post" class="admin-panel" action="admin?tab=charity">
