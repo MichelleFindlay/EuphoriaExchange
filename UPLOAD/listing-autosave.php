@@ -18,11 +18,22 @@ if (!$user) {
     json_response(['error' => 'Please sign in again.'], 401);
 }
 
+// Drafts can be the member's own or an organisation's they help run (listing-autosave?org=N for a new one).
+$ownerIds = member_account_ids((int) $user['id']);
+$ownerId = (int) $user['id'];
+if (($orgParam = (int) ($_GET['org'] ?? 0)) > 0) {
+    $org = find_organisation($orgParam);
+    if (!$org || $org['status'] !== 'approved' || !organisation_can(organisation_membership($orgParam, (int) $user['id']), 'edit')) {
+        json_response(['saved' => false, 'stop' => true]);
+    }
+    $ownerId = organisation_account_id($org);
+}
+
 $draftId = (int) ($_POST['draft_id'] ?? 0);
 $existing = null;
 if ($draftId > 0) {
-    $stmt = db()->prepare("SELECT * FROM listings WHERE id = ? AND user_id = ? AND status = 'draft'");
-    $stmt->execute([$draftId, $user['id']]);
+    $stmt = db()->prepare("SELECT * FROM listings WHERE id = ? AND user_id IN (" . implode(',', array_fill(0, count($ownerIds), '?')) . ") AND status = 'draft'");
+    $stmt->execute([$draftId, ...$ownerIds]);
     $existing = $stmt->fetch() ?: null;
     if (!$existing) {
         // Published, deleted or not theirs: stop auto-saving rather than starting a new draft.
@@ -44,10 +55,10 @@ if ($existing) {
     // Column names are the fixed keys built in code (validate_listing()), never form input.
     $set = implode(', ', array_map(static fn (string $column): string => $column . ' = ?', array_keys($data)));
     db()->prepare("UPDATE listings SET {$set}, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ? AND status = 'draft'")
-        ->execute([...array_values($data), $existing['id'], $user['id']]);
+        ->execute([...array_values($data), $existing['id'], $existing['user_id']]);
     $listingId = (int) $existing['id'];
 } else {
-    $row = $data + ['photo' => null, 'user_id' => $user['id'], 'status' => 'draft'];
+    $row = $data + ['photo' => null, 'user_id' => $ownerId, 'status' => 'draft'];
     db()->prepare('INSERT INTO listings (' . implode(', ', array_keys($row)) . ')
         VALUES (' . implode(', ', array_fill(0, count($row), '?')) . ')')->execute(array_values($row));
     $listingId = (int) db()->lastInsertId();

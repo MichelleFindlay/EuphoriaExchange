@@ -39,8 +39,11 @@ function listing_visible_to(?array $listing, ?array $viewer, bool $blocked): boo
     if ($listing === null || $listing['status'] === 'removed' || $blocked) {
         return false;
     }
+    // The lister, or someone running the organisation it's listed for (see organisation_lib.php).
+    $isLister = $viewer !== null && ((int) $viewer['id'] === (int) $listing['owner_id']
+        || (function_exists('acts_for') && acts_for($viewer, (int) $listing['owner_id'])));
     if ($listing['status'] === 'draft') { // a half-finished listing: only its writer, not even moderators
-        return $viewer !== null && (int) $viewer['id'] === (int) $listing['owner_id'] && empty($listing['owner_banned']);
+        return $isLister && empty($listing['owner_banned']);
     }
 
     $private = in_array($listing['status'], ['pending', 'rejected', 'stale', 'removed'], true)
@@ -48,7 +51,7 @@ function listing_visible_to(?array $listing, ?array $viewer, bool $blocked): boo
         || !empty($listing['owner_paused']); // the lister has paused all their listings
     return !$private
         || can_moderate($viewer)
-        || ($viewer !== null && (int) $viewer['id'] === (int) $listing['owner_id'] && empty($listing['owner_banned']));
+        || ($isLister && empty($listing['owner_banned']));
 }
 
 /**

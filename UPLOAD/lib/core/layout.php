@@ -408,6 +408,7 @@ function render_header(string $title): void
                                     <?php foreach (ACCOUNT_SECTIONS as $sectionKey => $sectionLabel): ?>
                                         <li><a href="<?= e(account_url($sectionKey)) ?>"<?= $page === 'account' && ($_GET['section'] ?? 'profile') === $sectionKey ? ' aria-current="page"' : '' ?>><?= e($sectionLabel) ?></a></li>
                                     <?php endforeach; ?>
+                                    <li><a href="organisations"<?= in_array($page, ['organisations', 'organisation', 'organisation-form'], true) ? ' aria-current="page"' : '' ?>>Organisations</a></li>
                                 </ul>
                                 <form method="post" action="logout" class="account-panel-logout">
                                     <?= csrf_field() ?>
@@ -509,9 +510,9 @@ function render_footer(): void
     <div class="wrap">
         <div class="footer-inner">
             <p>Buy, sell and swap in person. Be kind, be honest, stay safe, and give back.<br>
-                <a href="help">Help</a> · <a href="accessibility">Accessibility</a> · <a href="rules">House rules and safety tips</a> · <a href="terms">Terms and conditions</a> · <a href="privacy">Privacy policy</a><?php if (!$user && setting('demo_enabled') === '1'): ?> · <a href="demo">Demo</a><?php endif; ?></p>
+                <a href="help">Help</a><?php if ($user || !members_only()): ?> · <a href="organisations">Organisations</a><?php endif; ?> · <a href="accessibility">Accessibility</a> · <a href="rules">House rules and safety tips</a> · <a href="terms">Terms and conditions</a> · <a href="privacy">Privacy policy</a><?php if (!$user && setting('demo_enabled') === '1'): ?> · <a href="demo">Demo</a><?php endif; ?></p>
             <div class="footer-actions">
-                <?php if ($user && can_moderate($user)): $isModerator = is_moderator($user) && !is_admin($user); $pendingReview = pending_count() + ($isModerator ? 0 : pending_member_count()); ?>
+                <?php if ($user && can_moderate($user)): $isModerator = is_moderator($user) && !is_admin($user); $pendingReview = pending_count() + ($isModerator ? 0 : pending_member_count()) + (moderator_can($user, 'organisations') ? pending_organisation_count() : 0); ?>
                     <a class="button small" href="admin"<?= basename($_SERVER['SCRIPT_NAME'] ?? '', '.php') === 'admin' ? ' aria-current="page"' : '' ?>><?= $isModerator ? 'Moderation' : 'Admin' ?><?= $pendingReview ? ' <span class="badge" title="Items waiting for review">' . $pendingReview . '</span>' : '' ?></a>
                     <?php if (is_admin($user)): // admins can see exactly what moderators get, and switch back ?>
                         <?php if (!empty($_SESSION['admin_view_as_moderator'])): ?>

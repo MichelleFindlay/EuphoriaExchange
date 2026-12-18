@@ -434,6 +434,7 @@ form .button[type=submit] { margin-top: 20px; }
 .member-profile-text {
     grid-column: 2 / -1; margin: 0; max-width: 70ch; white-space: pre-wrap; overflow-wrap: anywhere;
 }
+.member-profile-organisations { grid-column: 2 / -1; margin: 0; }
 .member-profile-stats {
     grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 8px 24px;
     padding-top: 12px; border-top: 1px solid var(--border);
@@ -474,6 +475,12 @@ form .button[type=submit] { margin-top: 20px; }
 .lister-avatar { width: 42px; height: 42px; border-radius: 50%; object-fit: cover; }
 .profile-photo-preview { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin: 8px 0; }
 .profile-photo-preview img { width: 80px; height: 80px; border-radius: 50%; object-fit: cover; }
+/* An organisation's picture is usually a logo: uploads have their empty margin trimmed and are
+   centred on a square (fit_organisation_picture), so it fills the circle without being cut off.
+   A transparent logo sits on the page's surface colour. */
+.member-profile-avatar img.organisation-picture, img.lister-avatar.organisation-picture, .profile-photo-preview img.organisation-picture {
+    object-fit: cover; background: var(--surface);
+}
 /* Below 900px the page is too narrow (the quick exit takes a column on tablets) for name and buttons side by side. */
 @media (max-width: 900px) {
     .my-profile { grid-template-columns: auto minmax(0, 1fr); gap: 12px; padding: 16px; }
@@ -482,7 +489,7 @@ form .button[type=submit] { margin-top: 20px; }
     .my-profile-actions { justify-content: start; }
     .member-profile { grid-template-columns: auto minmax(0, 1fr); gap: 12px; padding: 16px; }
     .member-profile-avatar { width: 68px; height: 68px; font-size: 1.7rem; }
-    .member-profile-actions, .member-profile-text, .member-profile-stats { grid-column: 1 / -1; }
+    .member-profile-actions, .member-profile-text, .member-profile-stats, .member-profile-organisations { grid-column: 1 / -1; }
     .member-profile-actions { justify-self: start; }
 }
 .table-wrap { overflow-x: auto; }
@@ -584,6 +591,9 @@ form .button[type=submit] { margin-top: 20px; }
 .admin-panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 20px; margin-top: 20px; max-width: 40rem; }
 .list-table td.actions { white-space: nowrap; }
 .list-table td.actions form { margin-right: 4px; }
+/* Admin → Organisations: a short reason box beside its Hide button, rather than one that fills the cell. */
+.list-table td.actions .org-hide-form { display: inline-flex; align-items: center; gap: 6px; }
+.list-table td.actions .org-hide-form input[name="reason"] { width: 14rem; max-width: 100%; min-width: 0; margin: 0; }
 .list-table td .button.small { padding: 4px 10px; font-size: .8rem; }
 code { background: var(--surface-2); padding: 1px 6px; border-radius: 6px; font-size: .9em; }
 
@@ -890,6 +900,30 @@ html.a11y-contrast .hint, html.a11y-contrast .meta { color: var(--text); }
 .wanted-tags { display: flex; gap: 6px; flex-wrap: wrap; }
 .needed-by { background: var(--pink-soft); color: var(--text); }
 .wanted-list.compact li { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border); }
+/* Organisations: the directory, a profile's people and the line on a member's profile. */
+.organisation-initial { display: inline-grid; place-items: center; width: 1.8em; height: 1.8em; margin-right: 4px; border-radius: 50%;
+    background: var(--surface-2); color: var(--accent); font-weight: 700; vertical-align: middle; }
+.organisation-summary { color: var(--muted); overflow-wrap: anywhere; }
+.organisation-people { margin: 20px 0; }
+.organisation-people-list { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 8px 20px; }
+.organisation-invite { margin-top: 16px; }
+.organisation-listings, .organisation-inbox .thread { margin: 20px 0; }
+/* The cover image: a banner across the top of the profile card, to its edges. */
+.organisation-cover { grid-column: 1 / -1; margin: -24px -24px 0; aspect-ratio: 3 / 1; overflow: hidden;
+    border-radius: var(--radius) var(--radius) 0 0; background: var(--surface-2); }
+.organisation-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.organisation-profile.has-cover .member-profile-avatar { margin-top: -56px; box-shadow: var(--shadow); }
+.organisation-cover-preview { display: grid; gap: 8px; margin: 8px 0; }
+.organisation-review-images { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.organisation-review-images img { height: 72px; width: 72px; object-fit: contain; border-radius: 8px; background: var(--surface-2); }
+.organisation-review-images img.is-cover { width: 216px; object-fit: cover; }
+.organisation-cover-preview img { width: 100%; max-width: 480px; aspect-ratio: 3 / 1; object-fit: cover; border-radius: var(--radius); }
+@media (max-width: 900px) {
+    .organisation-cover { margin: -16px -16px 0; aspect-ratio: 2 / 1; }
+    .organisation-profile.has-cover .member-profile-avatar { margin-top: -40px; }
+}
+.organisation-listing-other .meta { display: flex; gap: 8px; align-items: center; margin: 6px 0 0; }
+.organisation-reply { margin-top: 16px; }
 .wanted-post { max-width: 47.5rem; }
 .wanted-post h1 { overflow-wrap: anywhere; }
 .wanted-help { margin-top: 20px; }
@@ -3271,6 +3305,10 @@ form.reply.is-dropping .composer-row::after {
 
 /* Share a profile: copy the link, or a QR code to show at a swap event. */
 .member-profile-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+/* An organisation's header: its buttons in a row (Add listing, Messages, then a Manage menu). */
+.member-profile-actions.organisation-actions { flex-direction: row; flex-wrap: wrap; justify-content: flex-end; align-items: center; }
+.organisation-actions .button { min-width: 0; }
+.organisation-manage > summary.button { margin: 0; }
 .profile-share { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }
 .profile-share .share-row { margin: 0; }
 .profile-share .button svg { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -3293,6 +3331,8 @@ form.reply.is-dropping .composer-row::after {
 .profile-link-copy input { width: 100%; font-size: .85rem; }
 @media (max-width: 900px) {
     .member-profile-actions { align-items: flex-start; }
+    .member-profile-actions.organisation-actions { justify-content: flex-start; }
+    .organisation-manage .drafts-menu-panel { right: auto; left: 0; } /* opens towards the page, not off its edge */
     .profile-share { justify-content: flex-start; }
     /* Centred on the screen, so it's never cut off by the edge. */
     .profile-qr-panel { position: fixed; top: 50%; left: 50%; right: auto; transform: translate(-50%, -50%); z-index: 1000; max-height: 90vh; overflow-y: auto; }

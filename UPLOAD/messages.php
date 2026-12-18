@@ -31,6 +31,8 @@ if ($listingId && $withId) {
     }
     $blocked = member_blocked_between($me, $withId);
     $blockingOther = member_is_blocking($me, $withId);
+    // Talking to an organisation (its shared inbox, answered by the people running it): no offer or meet-up cards.
+    $otherOrg = is_organisation_account($other) ? organisation_for_account($withId) : null;
     // How many of the latest messages to show (50 at a time; see "Show earlier messages").
     $showCount = MESSAGES_PER_PAGE * max(1, min(40, (int) ($_GET['pages'] ?? 1)));
     // The lister is taking a break: existing conversations carry on, but no new ones start.
@@ -256,7 +258,10 @@ if ($listingId && $withId) {
         <section class="message-conversation" aria-label="Conversation">
     <a class="message-mobile-back" href="messages<?= e(preg_replace('/^&/', '?', message_list_keep($sideFolder, $sideFilter))) ?>">&larr; <?= match ($sideFolder) { 'archived' => 'Archived conversations', 'snoozed' => 'Snoozed conversations', default => 'All messages' } ?></a>
     <div class="thread-head">
-        <?php if (!empty($other['is_system'])): // the site's own account: messages from the team ?>
+        <?php if ($otherOrg): // an organisation: answered by whoever runs it, from its shared inbox ?>
+            <h1><a href="organisation?id=<?= (int) $otherOrg['id'] ?>"><?= e($otherOrg['name']) ?></a> <span class="tag">Organisation</span></h1>
+            <p class="hint">Your messages go to everyone who runs <?= e($otherOrg['name']) ?>'s profile, and any of them may reply. Ask about the price or arrange a meet-up in your messages. <a href="organisation?id=<?= (int) $otherOrg['id'] ?>">View profile</a></p>
+        <?php elseif (!empty($other['is_system'])): // the site's own account: messages from the team ?>
             <h1><?= e($other['display_name']) ?> <span class="tag">Site team</span></h1>
             <p class="hint">Messages from the site, such as whether your listing was approved. Replies here go to the site team.</p>
         <?php else: ?>
@@ -334,13 +339,15 @@ if ($listingId && $withId) {
             // only older ones without a card are counted here.
             $meetupWaiting = count(array_filter($meetupProposals, static fn (array $p): bool => $p['status'] === 'pending' && (int) $p['recipient_id'] === $me && empty($p['has_card']))); ?>
             <div class="tb-group">
+                <?php if (!$otherOrg): ?>
                 <a class="tb-button tb-meetup" id="meetup-open" href="#meetup-plans" aria-controls="meetup-plans" title="Plan where and when to meet">
                     <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false" width="18" height="18"><path class="spark-big" d="M10 2.5l1.9 5.1 5.1 1.9-5.1 1.9L10 16.5l-1.9-5.1L3 9.5l5.1-1.9z"/><path class="spark-small" d="M18.5 13.5l1 2.5 2.5 1-2.5 1-1 2.5-1-2.5-2.5-1 2.5-1z"/></svg>
                     <span class="tb-label">Meet up</span>
                     <?php if ($meetupWaiting): ?><span class="tb-count"><?= $meetupWaiting ?><span class="sr-only"> waiting for your answer</span></span><?php endif; ?>
                 </a>
+                <?php endif; ?>
                 <?php // Make an offer (buyers, on items for sale): a small price box; the offer appears in the chat as a card.
-                if ($ownerId !== $me && $listing['kind'] === 'sell' && !$blocked && offer_unavailable_reason($listing, $me) === ''): ?>
+                if ($ownerId !== $me && $listing['kind'] === 'sell' && !$blocked && !$otherOrg && offer_unavailable_reason($listing, $me) === ''): ?>
                     <details class="tb-menu tb-offer" id="make-offer">
                         <summary class="tb-button tb-offer-button" title="Offer a price for this item">
                             <?= $tbIcon('M3 12V4h8l10 10-8 8zM7.5 8h.01') ?><span class="tb-label">Make an offer</span></summary>
@@ -709,6 +716,7 @@ if ($listingId && $withId) {
         </form>
     <?php endif; ?>
     <p class="safety-note">Meeting up? Pick somewhere public and tell a friend. <a href="rules#safety">Safety tips</a></p>
+    <?php if (!$otherOrg): ?>
     <details class="meetup-disclosure" id="meetup-plans">
         <summary class="button small ghost">Set meet-up plans</summary>
     <section class="meetup-proposal-panel" id="meetup-proposals"
@@ -862,6 +870,7 @@ if ($listingId && $withId) {
         <p class="safety-note">Keep plans public, don’t share your home address, and tell someone you trust where you’re going. <a href="rules#safety">Safety tips</a></p>
     </section>
     </details>
+    <?php endif; ?>
         </section>
     </div>
     <?php

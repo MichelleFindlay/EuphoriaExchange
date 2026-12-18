@@ -73,6 +73,10 @@ function offer_unavailable_reason(array $listing, int $buyerId): string
     if (member_blocked_between($buyerId, (int) $listing['user_id'])) {
         return 'Offers are unavailable in this conversation.';
     }
+    // An organisation's listing: ask about the price in a message (nobody answers offer cards for it).
+    if (function_exists('db') && function_exists('organisation_for_account') && organisation_for_account((int) $listing['user_id'])) {
+        return 'Organisations don\'t take offers here. Ask about the price in your message instead.';
+    }
     if (pending_offer((int) $listing['id'], $buyerId)) {
         return 'There\'s already an offer waiting for a reply.';
     }

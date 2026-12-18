@@ -44,6 +44,7 @@ require __DIR__ . '/../UPLOAD/lib/core/places_lib.php';
 require __DIR__ . '/../UPLOAD/lib/members/trust_lib.php';
 require __DIR__ . '/../UPLOAD/lib/members/badges_lib.php';
 require __DIR__ . '/../UPLOAD/lib/demo/demo_lib.php';
+require __DIR__ . '/../UPLOAD/lib/community/organisation_lib.php';
 
 $checks = 0;
 $assert = static function (bool $condition, string $message) use (&$checks): void {
@@ -1147,4 +1148,41 @@ if ($walletKey !== false) {
         && $object['header']['defaultValue']['value'] === 'Sam' && isset($object['logo']),
         'the Save to Google Wallet link is a signed card with the profile QR code');
 }
+// Organisations: asking for a profile, and who may do what with it.
+[$orgData, $orgErrors] = validate_organisation(['name' => '  Gloucester   Trans  Group ', 'kind' => 'group', 'website' => 'example.org',
+    'description' => 'A monthly peer support meet-up.', 'request_note' => 'I run the group.'], true);
+$assert($orgErrors === [] && $orgData['name'] === 'Gloucester Trans Group' && $orgData['website'] === 'https://example.org',
+    'an organisation ask is tidied: spaces in the name squeezed, https:// added to the website');
+[, $orgErrors] = validate_organisation(['name' => 'X', 'kind' => 'spaceship', 'website' => 'not a website', 'description' => 'short'], true);
+$assert(isset($orgErrors['name'], $orgErrors['kind'], $orgErrors['website'], $orgErrors['description'], $orgErrors['request_note']),
+    'an organisation ask needs a name, a known kind, a real website, a description and a note for the team');
+[, $orgErrors] = validate_organisation(['name' => 'Tidy Group', 'kind' => 'group', 'description' => 'We swap clothes every month.'], false);
+$assert($orgErrors === [], 'editing an organisation doesn\'t ask for the note for the team again');
+[, $orgErrors] = validate_organisation(['name' => 'HRT Swap Shop', 'kind' => 'business', 'description' => 'Cheap estradiol and syringes.', 'request_note' => 'Mine.'], true);
+$assert(isset($orgErrors['name'], $orgErrors['description']), 'organisation names and descriptions are checked against the banned words');
+$owner = ['role' => 'owner', 'accepted_at' => '2026-12-01 10:00:00'];
+$manager = ['role' => 'manager', 'accepted_at' => '2026-12-01 10:00:00'];
+$invitedOwner = ['role' => 'owner', 'accepted_at' => null];
+$assert(organisation_can($owner, 'edit') && organisation_can($owner, 'people'), 'an organisation\'s owner can edit it and choose who runs it');
+$assert(organisation_can($manager, 'edit') && !organisation_can($manager, 'people'), 'a manager can edit the profile but not change who runs it');
+$assert(!organisation_can($invitedOwner, 'edit') && !organisation_can(null, 'edit') && organisation_role($invitedOwner) === '',
+    'someone only invited (or not part of it) can\'t change an organisation until they accept');
+$assert(organisation_can(null, 'people', true) && !organisation_can(null, 'delete', true), 'site admins can look after any organisation\'s people');
+$assert(!organisation_visible_to(['status' => 'pending'], null, false) && organisation_visible_to(['status' => 'pending'], $manager, false)
+    && organisation_visible_to(['status' => 'pending'], null, true) && organisation_visible_to(['status' => 'approved'], null, false)
+    && !organisation_visible_to(['status' => 'hidden'], $invitedOwner, false),
+    'an organisation waiting for approval (or hidden) is seen only by the people running it and the team');
+$people = [['user_id' => 1, 'role' => 'owner', 'accepted_at' => 'x'], ['user_id' => 2, 'role' => 'manager', 'accepted_at' => 'x'], ['user_id' => 3, 'role' => 'owner', 'accepted_at' => null]];
+$assert(organisation_would_lose_last_owner($people, 1) && !organisation_would_lose_last_owner($people, 2),
+    'the last owner can\'t leave (or be made a manager) while others still run it; an invited owner doesn\'t count');
+$assert(!organisation_would_lose_last_owner([['user_id' => 1, 'role' => 'owner', 'accepted_at' => 'x']], 1),
+    'the only person running an organisation can still leave it');
+$assert(can_see_organisation_log(['role' => 'owner', 'accepted_at' => 'x'], false) && !can_see_organisation_log(['role' => 'manager', 'accepted_at' => 'x'], false)
+    && !can_see_organisation_log(['role' => 'owner', 'accepted_at' => null], false) && !can_see_organisation_log(null, false) && can_see_organisation_log(null, true),
+    'an organisation\'s activity is for its owners (once they\'ve accepted) and site admins, not managers or the invited');
+$assert(isset(ORGANISATION_LOG_ACTIONS['picture'], ORGANISATION_LOG_ACTIONS['cover'], ORGANISATION_LOG_ACTIONS['listing_changed'], ORGANISATION_LOG_ACTIONS['emptied']),
+    'every organisation activity has a name to show');
+$assert(is_organisation_account(['is_system' => 2]) && !is_organisation_account(['is_system' => 1]) && !is_organisation_account(['is_system' => 0])
+    && !is_organisation_account(null), 'an organisation\'s account is told apart from the site\'s own account and members');
+
 fwrite(STDOUT, "Passed {$checks} regression checks.\n");

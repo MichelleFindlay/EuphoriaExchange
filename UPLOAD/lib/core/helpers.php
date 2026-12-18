@@ -469,6 +469,25 @@ function delete_account(int $userId): void
             // before the database upgrade
         }
     }
+    // Organisation profiles only they ran are hidden (Admin → Organisations can delete them or find new people).
+    try {
+        // Their owners see why someone's gone (with no name on it: the entry outlives the account).
+        $ran = db()->prepare('SELECT organisation_id FROM organisation_members WHERE user_id = ? AND accepted_at IS NOT NULL');
+        $ran->execute([$userId]);
+        foreach ($ran->fetchAll(PDO::FETCH_COLUMN) as $ranOrgId) {
+            log_organisation((int) $ranOrgId, null, 'left', 'Someone who helped run it deleted their account');
+        }
+        db()->prepare("UPDATE organisations o SET o.status = IF(o.status = 'approved', 'hidden', 'rejected'), o.review_note = 'Nobody runs this profile any more.'
+                       WHERE o.status IN ('approved','pending')
+                         AND EXISTS (SELECT 1 FROM organisation_members om WHERE om.organisation_id = o.id AND om.user_id = ? AND om.accepted_at IS NOT NULL)
+                         AND NOT EXISTS (SELECT 1 FROM organisation_members om2 WHERE om2.organisation_id = o.id AND om2.user_id <> ? AND om2.accepted_at IS NOT NULL)")
+            ->execute([$userId, $userId]);
+        // ...and so are their listings (an organisation's account is paused like a member on a break).
+        db()->exec("UPDATE users u JOIN organisations o ON o.account_id = u.id
+                    SET u.listings_paused_at = COALESCE(u.listings_paused_at, UTC_TIMESTAMP()) WHERE o.status <> 'approved'");
+    } catch (PDOException) {
+        // before the database upgrade
+    }
     db()->prepare('DELETE FROM users WHERE id = ?')->execute([$userId]);
     foreach ($photos as $photo) {
         delete_photo($photo);
@@ -1147,10 +1166,12 @@ function undo_listing_removal(int $userId, array $listingIds): int
     if (!$ids) {
         return 0;
     }
+    // Their own listings, and those of organisations they help run (organisation_lib.php).
+    $owners = function_exists('member_account_ids') ? member_account_ids($userId) : [$userId];
     $stmt = db()->prepare('UPDATE listings SET status = removed_from, removed_from = NULL, removed_at = NULL
-        WHERE id IN (' . implode(',', array_fill(0, count($ids), '?')) . ") AND user_id = ? AND status = 'removed'
+        WHERE id IN (' . implode(',', array_fill(0, count($ids), '?')) . ') AND user_id IN (' . implode(',', array_fill(0, count($owners), '?')) . ") AND status = 'removed'
           AND removed_from IS NOT NULL AND removed_at > UTC_TIMESTAMP() - INTERVAL " . undo_seconds() . ' SECOND');
-    $stmt->execute([...$ids, $userId]);
+    $stmt->execute([...$ids, ...$owners]);
     return $stmt->rowCount();
 }
 

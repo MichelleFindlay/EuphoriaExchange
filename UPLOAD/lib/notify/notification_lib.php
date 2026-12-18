@@ -22,6 +22,8 @@ const MEMBER_NOTIFICATION_TYPES = [
     'reservation_made',
     'offer_reminder',
     'badge_given',
+    'organisation_invite',
+    'organisation_update',
 ];
 
 /**
@@ -49,6 +51,8 @@ const NOTIFICATION_ICONS = [
     'reservation_made'     => ['good', 'M6 3h12v18l-6-4-6 4z'],
     'offer_reminder'       => ['listing', 'M12 7v5l3 2M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z'],
     'badge_given'          => ['good', 'M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z'],
+    'organisation_invite'  => ['good', 'M4 21V8l8-5 8 5v13zM9 21v-6h6v6M16 10h-2M10 10H8'],
+    'organisation_update'  => ['listing', 'M4 21V8l8-5 8 5v13zM9 21v-6h6v6'],
 ];
 /** For anything not in the list above: a bell. */
 const NOTIFICATION_ICON_DEFAULT = ['listing', 'M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 21h4'];
@@ -83,6 +87,13 @@ function create_notification(int $userId, string $type, string $title, string $b
     if ($userId < 1 || !in_array($type, MEMBER_NOTIFICATION_TYPES, true)
         || !notification_target_is_safe($url)) {
         throw new InvalidArgumentException('Invalid notification details.');
+    }
+    // For an organisation's account (such as "your listing was approved"): to everyone running it instead.
+    if (function_exists('organisation_for_account') && ($org = organisation_account_people($userId)) !== null) {
+        foreach ($org['people'] as $personId) {
+            create_notification($personId, $type, mb_substr($org['name'] . ': ' . $title, 0, 120), $body, $url);
+        }
+        return;
     }
     db()->prepare(
         'INSERT INTO notifications (user_id, type, title, body, target_url, created_at)

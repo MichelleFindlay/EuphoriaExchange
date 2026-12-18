@@ -191,6 +191,11 @@ render_header($member['display_name']);
     <?php if ($member['profile_text'] !== ''): ?>
         <p class="member-profile-text"><?= nl2br(e($member['profile_text'])) ?></p>
     <?php endif; ?>
+    <?php // Approved organisations they help run, if they chose to be shown on them. ?>
+    <?php if ($memberOrganisations = member_shown_organisations($memberId)): ?>
+        <p class="member-profile-organisations">Helps run
+            <?php foreach ($memberOrganisations as $i => $mo): ?><?= $i ? ', ' : ' ' ?><a href="organisation?id=<?= (int) $mo['id'] ?>"><?= e($mo['name']) ?></a><?php endforeach; ?></p>
+    <?php endif; ?>
     <div class="member-profile-stats">
         <a href="member?id=<?= $memberId ?>&amp;tab=listings"><strong><?= $listingCount ?></strong> listings</a>
         <a href="member?id=<?= $memberId ?>&amp;tab=followers"><strong><?= (int) $member['follower_count'] ?></strong> followers</a>

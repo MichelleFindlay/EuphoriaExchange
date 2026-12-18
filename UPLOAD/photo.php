@@ -37,6 +37,21 @@ if ($isLogo) {
     if (members_only() && ($viewer === null || !is_approved($viewer))) {
         photo_not_found();
     }
+    // An organisation's picture or cover image: shown wherever its profile could be seen (organisation.php).
+    try {
+        $orgStmt = db()->prepare('SELECT * FROM organisations WHERE photo = ? OR cover = ? LIMIT 1');
+        $orgStmt->execute([$file, $file]);
+        $photoOrg = $orgStmt->fetch();
+    } catch (PDOException) {
+        $photoOrg = false; // before the database upgrade
+    }
+    if ($photoOrg) {
+        $orgMembership = $viewer && is_approved($viewer) ? organisation_membership((int) $photoOrg['id'], (int) $viewer['id']) : null;
+        if (!organisation_visible_to($photoOrg, $orgMembership, $viewer !== null && can_review_organisations($viewer))) {
+            photo_not_found();
+        }
+        serve_upload($file, 'private, max-age=86400', $size);
+    }
     // A photo sent in a private message: only the two members in that conversation (and
     // moderators, once the message is reported) can see it.
     $messagePhoto = message_photo_allowed($file, $viewer);

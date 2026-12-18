@@ -21,8 +21,8 @@ if (!empty($_POST['from_card']) && ($cardProposal = (int) ($_POST['proposal_id']
 $stmt = db()->prepare('SELECT id, user_id, title, show_area FROM listings WHERE id = ?');
 $stmt->execute([$listingId]);
 $listing = $stmt->fetch();
-$stmt = db()->prepare('SELECT id FROM users WHERE id = ?');
-$stmt->execute([$withId]);
+$stmt = db()->prepare('SELECT id FROM users WHERE id = ? AND is_system <> ?'); // not with an organisation's account (no one there to answer a card)
+$stmt->execute([$withId, ORGANISATION_ACCOUNT_SYSTEM]);
 if (!$listing || !$stmt->fetchColumn() || $withId === $me
     || ((int) $listing['user_id'] !== $me && (int) $listing['user_id'] !== $withId)) {
     flash('error', 'Meet-up coordination is unavailable for this conversation.');

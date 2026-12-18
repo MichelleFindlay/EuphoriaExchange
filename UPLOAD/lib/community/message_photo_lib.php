@@ -146,6 +146,10 @@ function message_photo_allowed(string $file, ?array $viewer): ?bool
         if ($viewerId === (int) $row['sender_id'] || $viewerId === (int) $row['recipient_id']) {
             return true;
         }
+        // The people running an organisation see the photos in its shared inbox.
+        if (function_exists('acts_for') && (acts_for($viewer, (int) $row['sender_id']) || acts_for($viewer, (int) $row['recipient_id']))) {
+            return true;
+        }
         if (can_moderate($viewer)) {
             $reported = db()->prepare('SELECT 1 FROM member_reports WHERE message_id = ? LIMIT 1');
             $reported->execute([(int) $row['id']]);

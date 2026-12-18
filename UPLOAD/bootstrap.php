@@ -143,6 +143,7 @@ foreach ([
     'core/jobs_lib.php',
     'notify/discreet_lib.php',
     'community/wanted_lib.php',
+    'community/organisation_lib.php',
     'community/chat_lib.php',
     'members/trust_lib.php',
     'members/badges_lib.php',

@@ -143,6 +143,7 @@ const MODERATOR_PERMISSIONS = [
     'remove_listings' => ['Remove listings', false],
     'members'         => ['See the Members tab: warnings, temporary restrictions and team notes', false],
     'see_emails'      => ['See members’ email addresses', false],
+    'organisations'   => ['Approve organisation profiles (and new names for them)', true],
 ];
 
 function moderator_can(?array $user, string $permission): bool

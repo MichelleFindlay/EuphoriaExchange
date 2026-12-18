@@ -241,6 +241,7 @@ CREATE TABLE IF NOT EXISTS messages (
     reply_to_id  INT UNSIGNED NULL,
     hidden_at    DATETIME     NULL,
     hidden_by    INT UNSIGNED NULL,
+    sent_by      INT UNSIGNED NULL,                   -- who wrote it, when sent from an organisation's shared inbox
     KEY messages_recipient (recipient_id, read_at),
     KEY messages_thread (listing_id, sender_id, recipient_id),
     KEY messages_sent (sender_id, listing_id, recipient_id),
@@ -694,4 +695,65 @@ CREATE TABLE IF NOT EXISTS message_photos (
     KEY message_photos_message (message_id, position),
     KEY message_photos_file (file),
     CONSTRAINT message_photos_message_fk FOREIGN KEY (message_id) REFERENCES messages (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Organisations: a shared profile for a group, charity, collective or small business, run by
+-- several members. A member asks for one; it stays hidden until the team approves it
+-- (Admin → Review). A new name for an approved profile waits in pending_name until approved.
+CREATE TABLE IF NOT EXISTS organisations (
+    id           INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    name         VARCHAR(120) NOT NULL,
+    kind         VARCHAR(20)  NOT NULL DEFAULT 'group',
+    description  TEXT         NOT NULL,
+    website      VARCHAR(255) NOT NULL DEFAULT '',
+    area         VARCHAR(100) NOT NULL DEFAULT '',
+    status       ENUM('pending','approved','rejected','hidden') NOT NULL DEFAULT 'pending',
+    request_note VARCHAR(1000) NOT NULL DEFAULT '',   -- for the team: how the asker is connected to it
+    review_note  VARCHAR(500) NOT NULL DEFAULT '',    -- the team's reason, shown to its owners
+    pending_name VARCHAR(120) NOT NULL DEFAULT '',    -- a new name waiting for approval
+    photo        VARCHAR(64)  NULL,                   -- its logo or picture (an upload, served by photo.php)
+    cover        VARCHAR(64)  NULL,                   -- the wide banner across the top of its profile (also an upload)
+    account_id   INT UNSIGNED NULL,                   -- its own account (users.is_system = 2): owns its listings, has its inbox
+    requested_by INT UNSIGNED NULL,
+    reviewed_by  INT UNSIGNED NULL,
+    reviewed_at  DATETIME     NULL,
+    created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY organisations_status (status, name),
+    CONSTRAINT organisations_requested_by_fk FOREIGN KEY (requested_by) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT organisations_reviewed_by_fk FOREIGN KEY (reviewed_by) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT organisations_account_fk FOREIGN KEY (account_id) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Who runs each organisation's profile. Owners can invite and remove people and change roles;
+-- managers can edit the profile. Someone invited isn't part of it until they accept (accepted_at).
+CREATE TABLE IF NOT EXISTS organisation_members (
+    organisation_id INT UNSIGNED NOT NULL,
+    user_id         INT UNSIGNED NOT NULL,
+    role            ENUM('owner','manager') NOT NULL DEFAULT 'manager',
+    shown           TINYINT(1)   NOT NULL DEFAULT 1,   -- listed on the profile (and theirs) as part of it
+    invited_by      INT UNSIGNED NULL,
+    created_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    accepted_at     DATETIME     NULL,
+    PRIMARY KEY (organisation_id, user_id),
+    KEY organisation_members_user (user_id),
+    CONSTRAINT organisation_members_org_fk FOREIGN KEY (organisation_id) REFERENCES organisations (id) ON DELETE CASCADE,
+    CONSTRAINT organisation_members_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT organisation_members_invited_by_fk FOREIGN KEY (invited_by) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- What happened to an organisation's profile, and who did it: shown to its owners (and site admins)
+-- on organisation-log.php. Kept with the organisation and deleted with it.
+CREATE TABLE IF NOT EXISTS organisation_log (
+    id              INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    organisation_id INT UNSIGNED NOT NULL,
+    actor_id        INT UNSIGNED NULL,                 -- who did it (NULL: automatic, or their account is gone)
+    by_team         TINYINT(1)   NOT NULL DEFAULT 0,   -- done by the site team, so shown as the team
+    action          VARCHAR(40)  NOT NULL,
+    detail          VARCHAR(500) NOT NULL DEFAULT '',
+    created_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY organisation_log_org (organisation_id, id),
+    CONSTRAINT organisation_log_org_fk FOREIGN KEY (organisation_id) REFERENCES organisations (id) ON DELETE CASCADE,
+    CONSTRAINT organisation_log_actor_fk FOREIGN KEY (actor_id) REFERENCES users (id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
