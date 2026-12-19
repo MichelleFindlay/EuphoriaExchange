@@ -134,7 +134,8 @@ function browse_visible_where(?array $viewer): array
         $params[] = $slug;
         array_push($params, ...array_keys($category['subs']));
     }
-    $where = ["l.status = 'active'", 'u.is_banned = 0', 'u.listings_paused_at IS NULL',
+    // paused_at: a book its owner has put away for now (book_lib.php).
+    $where = ["l.status = 'active'", 'l.paused_at IS NULL', 'u.is_banned = 0', 'u.listings_paused_at IS NULL',
         $available ? '(' . implode(' OR ', $available) . ')' : '0 = 1'];
     [$blockSql, $blockParams] = member_listing_visibility_filter($viewer && !is_admin($viewer) ? (int) $viewer['id'] : 0);
     if ($blockSql !== '') {

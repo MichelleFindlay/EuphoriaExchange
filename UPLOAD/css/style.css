@@ -316,6 +316,7 @@ form .button[type=submit] { margin-top: 20px; }
 .kind-sell { background: #5bcefa; color: #0b2a3a; }
 .kind-swap { background: #f5a9b8; color: #3e0f1c; }
 .kind-free { background: #ffffff; color: #1f1d2b; border: 1px solid #ddd; }
+.kind-lend { background: #b7d7f5; color: #10263d; }
 .kind-time { background: #cbb8ff; color: #23164d; }
 
 .pager { display: flex; justify-content: center; align-items: center; gap: 20px; margin-top: 28px; }
@@ -3451,3 +3452,337 @@ html.a11y-contrast[data-theme="dark"] .brand-logo-by-look.logo-hc-dark { display
     .photo-tile input, .photo-tile select, .warn-form input, .restrict-form select,
     .profile-link-copy input, .badge-form select, .inbox-sort select { font-size: max(1rem, 16px); }
 }
+
+/* ---------- The bookshelf (bookshelf.php, book_lib.php) ---------- */
+/* The Booknook link sits in the main links on wider screens; the phone tab bar is full, so there
+   members get a book icon in the top bar, and it's in the footer and on the Books category page. */
+@media (min-width: 601px) { .main-nav .icon-nav.nav-phone-only { display: none; } } /* a book icon in the top bar on phones instead */
+@media (max-width: 600px) { .main-nav .main-nav-primary > a.nav-wide-only { display: none; } }
+.browse-bookshelf-link { margin: 4px 0 0; }
+
+.page-head-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* "+ Add a book" for members who help run organisations: whose book is it? */
+.add-book-menu .drafts-menu-panel > .hint { margin: 2px 10px 6px; }
+.add-book-menu .drafts-menu-panel li a .hint { display: block; font-size: .8rem; }
+.page-head-actions .button { margin: 0; }
+/* The filter card: its own field class, not .form-row, whose wide-screen label column would crush these inputs. */
+.bookshelf-filters {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 14px 16px; align-items: end;
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow);
+    padding: 16px 18px; margin-bottom: 20px;
+}
+.shelf-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; }
+.shelf-field-search { grid-column: span 2; }
+.shelf-field > label { margin: 0; font-size: .78rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.bookshelf-filters .shelf-field input, .bookshelf-filters .shelf-field select { width: 100% !important; min-width: 0; margin: 0; flex: none; }
+.shelf-price-range { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: .9rem; }
+.bookshelf-filters .shelf-price-range input { flex: 1 1 0; width: auto !important; }
+.shelf-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; padding-top: 12px; border-top: 1px solid var(--border); }
+.shelf-actions .button { margin: 0; }
+@media (max-width: 30em) {
+    .shelf-field-search { grid-column: 1 / -1; }
+    .shelf-actions .button { flex: 1 1 auto; }
+}
+.bookshelf-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.bookshelf-bar .meta { margin: 0; }
+.bookshelf-views { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; }
+.bookshelf-views a { padding: 6px 14px; color: var(--text); text-decoration: none; font-weight: 600; font-size: .9rem; }
+.bookshelf-views a + a { border-left: 1px solid var(--border); }
+.bookshelf-views a[aria-current] { background: var(--accent); color: var(--accent-text); }
+.bookshelf-views a:focus-visible { outline-offset: -3px; }
+
+/* Status badges, on spines, cards, the list and the book's page. */
+.book-badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: .75rem; font-weight: 700; line-height: 1.4;
+    background: var(--surface-2); color: var(--text); border: 1px solid transparent; }
+.book-badge-sale { background: #5bcefa; color: #0b2a3a; }
+.book-badge-borrow { background: #cbb8ff; color: #23164d; }
+.book-badge-both { background: #f5a9b8; color: #3e0f1c; }
+.book-badge-on_loan { background: #ffd98a; color: #3d2b00; }
+.book-badge-sold { background: #3b3946; color: #fff; }
+.book-badge-swap { background: #f5a9b8; color: #3e0f1c; }
+.book-badge-free { background: #fff; color: #1f1d2b; border-color: #ccc; }
+.book-badge-away { background: var(--surface-2); color: var(--muted); border-color: var(--border); }
+@media (forced-colors: active) { .book-badge { border: 1px solid CanvasText; } }
+
+/* Shelves: one wooden bookcase. The books stand in a single run, on planks drawn behind every
+   row, so it starts as one shelf and gains another each time a row fills up. */
+.bookcase {
+    --plank: 16px; --row: calc(14.75rem + var(--plank));
+    position: relative; margin: 8px 0 32px; padding: 54px 18px 0;
+    border: 14px solid #4a2e1b; border-bottom-width: 22px; border-radius: 48% 48% 8px 8px / 64px 64px 8px 8px;
+    background:
+        radial-gradient(ellipse 70% 55% at 50% 0%, rgba(255, 184, 104, .22), transparent 70%),
+        repeating-linear-gradient(90deg, rgba(0, 0, 0, .08) 0 2px, transparent 2px 46px),
+        linear-gradient(#2c1b11, #1b100a);
+    box-shadow: inset 0 0 0 2px #6e4a2c, inset 0 18px 40px rgba(0, 0, 0, .55), inset 0 -10px 30px rgba(0, 0, 0, .5),
+        0 1px 0 4px #2a190e, 0 22px 40px -12px rgba(0, 0, 0, .6);
+}
+/* The carved crown and a lantern's glow at the top of the arch. */
+.bookcase::before { content: ''; position: absolute; top: 10px; left: 50%; width: 46px; height: 22px; transform: translateX(-50%);
+    border-radius: 50% 50% 6px 6px; background: radial-gradient(circle at 50% 70%, #ffd892, #e59a3c 45%, rgba(229, 154, 60, 0) 72%); opacity: .85; }
+.shelf-row {
+    list-style: none; margin: 0; padding: 0 6px; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0;
+    background: repeating-linear-gradient(to bottom,
+        rgba(0, 0, 0, .5) 0, transparent 22px,
+        transparent calc(var(--row) - var(--plank)),
+        #b4875a calc(var(--row) - var(--plank)), #9a6e45 calc(var(--row) - var(--plank) + 3px),
+        #7a5232 calc(var(--row) - 5px), #4a2f1c calc(var(--row) - 1px), #2a190e var(--row));
+}
+.shelf-book { position: relative; display: flex; align-items: flex-end; height: var(--row); padding: 0 1px var(--plank); }
+/* Decorations between the books (bookshelf_decor()): they stand on the plank like the books do. */
+.shelf-decor { position: relative; z-index: 2; flex: none; display: flex; align-items: flex-end; height: var(--row);
+    padding: 0 8px var(--plank); pointer-events: none; }
+.shelf-decor svg { display: block; overflow: visible; filter: drop-shadow(3px 2px 3px rgba(0, 0, 0, .5)); }
+/* A brass bookend after the last book. */
+.shelf-decor-bookend { padding: 0 6px var(--plank) 3px; }
+.shelf-decor-bookend::before { content: ''; width: 12px; height: 6.5rem; border-radius: 6px 6px 0 0;
+    background: linear-gradient(90deg, #7a5a1e, #e8c779 40%, #b8913d 70%, #6d4f18); box-shadow: 4px 0 6px rgba(0, 0, 0, .45); }
+/* The trailing plant's pot sits on the plank; its vines drape over the edge (not far: books stand below). */
+.shelf-decor-trailing svg { margin-bottom: -44px; } /* 90 tall, pot ends at 46: the vines just drape over the plank */
+.shelf-decor-trailing { z-index: 3; }
+/* The rest of a shelf, waiting for books: outlines of books to come, a note to add one, and on the
+   first empty shelf a sleeping cat. A container query hides it all when the books leave little room. */
+.bookcase-waiting { margin: 0 0 10px; color: var(--muted); font-style: italic; }
+.shelf-space { position: relative; z-index: 1; flex: 1 1 0; min-width: 0; height: var(--row); padding: 0 14px var(--plank);
+    display: flex; align-items: flex-end; justify-content: center; gap: 22px; overflow: hidden; container-type: inline-size; }
+/* Less room, fewer things: the outlines go first, then the note is pinned up over the cat, then the
+   cat goes, then everything. */
+@media (min-width: 601px) {
+    @container (max-width: 44rem) { .shelf-space > .ghost-spines { display: none; } }
+    @container (max-width: 31rem) { .shelf-space > .shelf-space-sign { position: absolute; top: 10px; right: 12px; margin: 0; } }
+    @container (max-width: 19.5rem) { .shelf-space > .shelf-cat { display: none; } }
+}
+@media (max-width: 600px) {
+    @container (max-width: 34rem) { .shelf-space > .ghost-spines { display: none; } }
+    @container (max-width: 27rem) { .shelf-space > .shelf-space-sign { position: absolute; top: 8px; right: 8px; margin: 0; } }
+    @container (max-width: 15.5rem) { .shelf-space > .shelf-cat { display: none; } }
+}
+@container (max-width: 10.5rem) { .shelf-space > * { display: none; } }
+.ghost-spines { display: flex; align-items: flex-end; gap: 4px; flex: none; }
+.ghost-spines span { width: 2.6rem; height: 11rem; border: 2px dashed rgba(240, 205, 130, .4); border-bottom: 0; border-radius: 3px 3px 0 0;
+    background: linear-gradient(rgba(255, 200, 120, .08), rgba(255, 200, 120, .02)); animation: ghost-breathe 4.5s ease-in-out infinite alternate; }
+.ghost-spines span:nth-child(2) { width: 2.2rem; height: 12.75rem; animation-delay: -1.5s; }
+.ghost-spines span:nth-child(3) { width: 3rem; height: 10rem; animation-delay: -3s; }
+@keyframes ghost-breathe { from { opacity: .3; } to { opacity: 1; } }
+.shelf-space-sign { position: relative; align-self: center; flex: none; max-width: 10rem; margin-top: 8px; padding: 10px 14px;
+    transform: rotate(-3deg); border-radius: 4px; text-align: center; text-decoration: none; line-height: 1.25;
+    font-family: Georgia, 'Times New Roman', serif; font-weight: 700; font-size: .9rem; color: #3a2608;
+    background: linear-gradient(#f8efd6, #e6d3a6); box-shadow: 0 6px 12px rgba(0, 0, 0, .55); transition: transform .18s ease; }
+/* A brass pin at the top. */
+.shelf-space-sign::before { content: ''; position: absolute; top: -5px; left: 50%; width: 11px; height: 11px; margin-left: -5px; border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, #fff2c0, #c9a24a 55%, #6d4f18); box-shadow: 0 2px 2px rgba(0, 0, 0, .5); }
+a.shelf-space-sign:hover, a.shelf-space-sign:focus-visible { color: #3a2608; transform: rotate(0deg) scale(1.05); }
+a.shelf-space-sign:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.shelf-cat { flex: none; display: block; width: 18rem; height: auto; overflow: visible; filter: drop-shadow(3px 2px 3px rgba(0, 0, 0, .5));
+    cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; }
+.shelf-cat.is-stroking { cursor: grabbing; }
+.shelf-cat [data-cat-face] { cursor: pointer; }
+/* The cat's moods (app.js): asleep, half awake (pointed at), purring (stroked), awake and chomping (face tapped). */
+.cat-eyes-half, .cat-eyes-open, .cat-mouth-open, .cat-purr, .cat-chomp-word { display: none; }
+.shelf-cat.is-peeking .cat-eyes-shut, .shelf-cat.is-awake .cat-eyes-shut, .shelf-cat.is-awake .cat-eyes-half { display: none; }
+.shelf-cat.is-peeking .cat-eyes-half, .shelf-cat.is-awake .cat-eyes-open { display: inline; }
+.shelf-cat.is-peeking .cat-zs, .shelf-cat.is-awake .cat-zs { display: none; }
+.shelf-cat.is-purring .cat-purr { display: inline; }
+.shelf-cat.is-chomping .cat-mouth-shut { display: none; }
+.shelf-cat.is-chomping .cat-mouth-open, .shelf-cat.is-chomping .cat-chomp-word { display: inline; }
+.cat-purr, .cat-chomp-word { font: 700 14px Georgia, serif; fill: #f3dc9c; transform-box: fill-box; }
+.cat-chomp-word { font-size: 17px; fill: #ffd0dc; }
+/* Everything turns about a fixed point in the drawing (view-box), so the parts stay joined: each ear
+   about its base (tucked under the head), the head about its neck, the tail about where it joins. */
+.cat-ear, .cat-head, .cat-tail, .cat-all { transform-box: view-box; }
+.cat-ear-left { transform-origin: 36px 69px; }
+.cat-ear-right { transform-origin: 64px 68px; }
+.cat-head { transform-origin: 55px 106px; transition: transform .35s ease; }
+.cat-tail { transform-origin: 182px 106px; }
+.cat-ear { transition: transform .3s ease; }
+.cat-mouth-open { transform-box: fill-box; }
+.shelf-cat.is-peeking .cat-ear-left { animation: cat-ear-twitch 1.8s ease-in-out infinite; }
+.shelf-cat.is-awake .cat-ear-left { transform: rotate(-6deg); }
+.shelf-cat.is-awake .cat-ear-right { transform: rotate(6deg); }
+.shelf-cat.is-awake .cat-head { transform: rotate(-4deg) translateY(-2px); }
+.shelf-cat.is-awake .cat-tail { animation: cat-tail-swish .9s ease-in-out infinite alternate; }
+.shelf-cat.is-purring .cat-all { animation: cat-purr-rumble .09s linear infinite; }
+.shelf-cat.is-purring .cat-purr { animation: cat-purr-float 1.6s ease-out infinite; }
+.shelf-cat.is-chomping .cat-mouth-open { transform-origin: 50% 0; animation: cat-chomp .26s ease-in-out infinite alternate; }
+.shelf-cat.is-chomping .cat-chomp-word { animation: cat-purr-float 1.1s ease-out infinite; }
+@keyframes cat-ear-twitch { 0%, 70%, 100% { transform: rotate(0); } 80% { transform: rotate(-9deg); } 90% { transform: rotate(4deg); } }
+@keyframes cat-tail-swish { from { transform: rotate(-2deg); } to { transform: rotate(3deg); } }
+@keyframes cat-purr-rumble { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(.5px, -.4px); } }
+@keyframes cat-purr-float { 0% { opacity: 0; transform: translateY(4px); } 25% { opacity: 1; } 100% { opacity: 0; transform: translateY(-8px); } }
+@keyframes cat-chomp { from { transform: scaleY(.25); } to { transform: scaleY(1); } }
+.cat-z { font: 700 18px Georgia, serif; fill: #f3dc9c; opacity: 0; animation: cat-z 4.2s ease-in infinite; transform-box: fill-box; }
+.cat-z:nth-of-type(2) { font-size: 22px; animation-delay: 1.4s; }
+.cat-z:nth-of-type(3) { font-size: 27px; animation-delay: 2.8s; }
+@keyframes cat-z { 0% { opacity: 0; transform: translate(0, 6px); } 30% { opacity: .9; } 100% { opacity: 0; transform: translate(8px, -10px); } }
+.cat-breathe { transform-box: view-box; transform-origin: 120px 117px; animation: cat-breathe 3.6s ease-in-out infinite; }
+@keyframes cat-breathe { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(1.035); } }
+@media (prefers-reduced-motion: reduce) {
+    .ghost-spines span, .cat-breathe, .shelf-cat * { animation: none !important; }
+    .cat-z { animation: none; opacity: .7; }
+    .shelf-space-sign { transition: none; }
+}
+@media (forced-colors: active) {
+    .ghost-spines, .shelf-cat { display: none; }
+    .shelf-space-sign { border: 1px solid CanvasText; }
+}
+/* Ivy down the sides of the case, and fireflies drifting at the back. */
+.bookcase-ivy { position: absolute; z-index: 4; top: 34px; pointer-events: none; filter: drop-shadow(2px 3px 2px rgba(0, 0, 0, .5)); }
+.bookcase-ivy svg { display: block; }
+.bookcase-ivy-left { left: -22px; }
+.bookcase-ivy-right { right: -22px; top: 48px; transform: scaleX(-1); }
+.bookcase-motes { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; pointer-events: none; }
+.bookcase-motes span { position: absolute; width: 4px; height: 4px; border-radius: 50%; background: #ffe2a0;
+    box-shadow: 0 0 8px 3px rgba(255, 200, 110, .55); opacity: 0; animation: bookcase-firefly 11s ease-in-out infinite; }
+.bookcase-motes span:nth-child(1) { left: 12%; top: 18%; }
+.bookcase-motes span:nth-child(2) { left: 28%; top: 62%; animation-delay: -2s; animation-duration: 13s; }
+.bookcase-motes span:nth-child(3) { left: 44%; top: 30%; animation-delay: -5s; }
+.bookcase-motes span:nth-child(4) { left: 58%; top: 74%; animation-delay: -7s; animation-duration: 9s; }
+.bookcase-motes span:nth-child(5) { left: 71%; top: 22%; animation-delay: -3s; animation-duration: 14s; }
+.bookcase-motes span:nth-child(6) { left: 86%; top: 48%; animation-delay: -9s; }
+.bookcase-motes span:nth-child(7) { left: 20%; top: 88%; animation-delay: -6s; animation-duration: 12s; }
+.bookcase-motes span:nth-child(8) { left: 64%; top: 8%; animation-delay: -1s; }
+.bookcase-motes span:nth-child(9) { left: 92%; top: 84%; animation-delay: -8s; animation-duration: 10s; }
+.bookcase-motes span:nth-child(10) { left: 36%; top: 44%; animation-delay: -4s; animation-duration: 15s; }
+@keyframes bookcase-firefly {
+    0%, 100% { opacity: 0; transform: translate(0, 0); }
+    25% { opacity: .9; transform: translate(14px, -18px); }
+    50% { opacity: .35; transform: translate(-6px, -42px); }
+    75% { opacity: .8; transform: translate(10px, -60px); }
+}
+/* Candle flames flicker, glows breathe, leaves sway. */
+.decor-flame { transform-box: fill-box; transform-origin: 50% 100%; animation: decor-flicker 1.4s ease-in-out infinite alternate; }
+.decor-glow { animation: decor-breathe 3.2s ease-in-out infinite alternate; }
+.decor-sway { transform-box: fill-box; transform-origin: 50% 100%; animation: decor-sway 7s ease-in-out infinite alternate; }
+@keyframes decor-flicker { 0% { transform: scale(1, 1) rotate(-2deg); } 50% { transform: scale(.9, 1.1) rotate(2deg); } 100% { transform: scale(1.05, .94) rotate(-1deg); } }
+@keyframes decor-breathe { from { opacity: .12; } to { opacity: .32; } }
+@keyframes decor-sway { from { transform: rotate(-1.5deg); } to { transform: rotate(1.5deg); } }
+@media (prefers-reduced-motion: reduce) {
+    .bookcase-motes span, .decor-flame, .decor-glow, .decor-sway { animation: none; }
+    .bookcase-motes span { opacity: .5; }
+}
+/* Each group (genre, owner or when added) starts with a brass divider card standing among the books. */
+.shelf-divider { flex: none; display: flex; align-items: flex-end; height: var(--row); padding: 0 5px var(--plank) 9px; }
+.shelf-divider h2 { margin: 0; max-width: 6.5rem; min-height: 5.5rem; padding: 10px 8px 8px; display: flex; flex-direction: column; justify-content: center;
+    gap: 2px; text-align: center; font: 700 .78rem/1.2 Georgia, 'Times New Roman', serif; color: #3a2608; overflow-wrap: anywhere;
+    background: linear-gradient(#f3dc9c, #d2a94f 50%, #b48a34); border-radius: 6px 6px 1px 1px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6), 2px 0 4px rgba(0, 0, 0, .5); }
+.shelf-count { display: block; font-weight: 400; font-size: .9em; opacity: .8; }
+@media (forced-colors: active) { .shelf-divider h2 { border: 1px solid CanvasText; } }
+
+.spine { position: relative; display: flex; flex-direction: column; justify-content: flex-start; gap: 3px;
+    writing-mode: vertical-rl; padding: 18px 4px 32px; border-radius: 3px 3px 1px 1px; overflow: hidden;
+    color: #fff; text-decoration: none; font-weight: 700; line-height: 1.15; font-family: Georgia, 'Times New Roman', serif;
+    background-image: linear-gradient(90deg, rgba(0, 0, 0, .42) 0, rgba(255, 255, 255, .16) 14%, rgba(255, 255, 255, .05) 38%,
+        rgba(0, 0, 0, .06) 70%, rgba(0, 0, 0, .45) 100%);
+    box-shadow: 2px 0 3px rgba(0, 0, 0, .45); text-shadow: 0 1px 1px rgba(0, 0, 0, .5);
+    transition: transform .18s ease, box-shadow .18s ease; }
+/* Gilt bands near the top and bottom. */
+.spine::before, .spine::after { content: ''; position: absolute; left: 0; right: 0; height: 4px;
+    border-top: 1px solid rgba(240, 205, 130, .75); border-bottom: 1px solid rgba(240, 205, 130, .75); }
+.spine::before { top: 7px; }
+.spine::after { bottom: 24px; }
+.spine:hover, .spine:focus-visible { transform: translateY(-10px); color: #fff;
+    box-shadow: 2px 0 3px rgba(0, 0, 0, .45), 0 0 22px rgba(255, 196, 120, .45); }
+.spine:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.spine.is-out { filter: saturate(.55) brightness(.8); }
+.spine-title { font-size: .86rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-block-size: 100%; }
+.spine-author { font-family: system-ui, sans-serif; font-size: .66rem; font-weight: 500; opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spine-badge { position: absolute; left: 3px; right: 3px; bottom: 5px; writing-mode: horizontal-tb; text-align: center; text-shadow: none;
+    font-family: system-ui, sans-serif; font-size: .58rem; padding: 1px 2px; border-radius: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Colours (white text, contrast checked), heights and widths: chosen from the book (book_spine_classes()). */
+.spine-c0 { background-color: #5b3c99; } .spine-c1 { background-color: #1d6670; } .spine-c2 { background-color: #8f2c45; } .spine-c3 { background-color: #2b5585; }
+.spine-c4 { background-color: #6e5310; } .spine-c5 { background-color: #3a6436; } .spine-c6 { background-color: #7e3683; } .spine-c7 { background-color: #434a59; }
+.spine-h0 { height: 11rem; } .spine-h1 { height: 11.75rem; } .spine-h2 { height: 12.5rem; } .spine-h3 { height: 13.25rem; } .spine-h4 { height: 14rem; }
+.spine-w0 { width: 2.4rem; } .spine-w1 { width: 2.8rem; } .spine-w2 { width: 3.2rem; } .spine-w3 { width: 3.6rem; }
+@media (forced-colors: active) {
+    .spine { border: 1px solid LinkText; }
+    .bookcase { border-color: CanvasText; }
+    .bookcase::before, .shelf-decor, .bookcase-ivy, .bookcase-motes { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .spine { transition: none; } .spine:hover, .spine:focus-visible { transform: none; } }
+
+/* The card shown over a spine: on hover, on keyboard focus, or after a first tap (app.js). */
+.shelf-card { display: none; position: absolute; z-index: 30; bottom: calc(100% + 4px); left: 50%; transform: translateX(-50%);
+    width: 15rem; padding: 10px; gap: 4px 10px; grid-template-columns: 64px 1fr; align-items: start;
+    background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
+.shelf-book:focus-within .shelf-card, .shelf-book.is-open .shelf-card { display: grid; }
+@media (hover: hover) { .shelf-book:hover .shelf-card { display: grid; } }
+.shelf-card img, .shelf-card-cover { grid-row: span 3; width: 64px; height: 96px; object-fit: cover; border-radius: 4px; }
+.shelf-card-cover { display: grid; place-items: center; background: var(--surface-2); color: var(--muted); font-size: 1.6rem; font-weight: 700; }
+.shelf-card-title { font-size: .95rem; line-height: 1.25; }
+.shelf-card-text { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; }
+.shelf-card-text .book-badge { align-self: flex-start; }
+.shelf-card-open { display: none; grid-column: 1 / -1; font-weight: 700; }
+.shelf-book.is-open .shelf-card-open { display: block; }
+/* Near the edges of the screen the card would be cut off, so on phones it opens along the bottom. */
+@media (max-width: 600px) {
+    .shelf-book.is-open .shelf-card { position: fixed; left: 12px; right: 12px; bottom: calc(80px + env(safe-area-inset-bottom, 0px)); width: auto; transform: none; }
+    .shelf-book:focus-within:not(.is-open) .shelf-card { display: none; }
+    /* Shorter shelves; the books still wrap onto a new plank when a row is full. */
+    .bookcase { --row: calc(12rem + var(--plank)); padding: 44px 8px 0; border-width: 10px 10px 16px; margin-inline: -4px; }
+    .bookcase-ivy { display: none; } /* too little room at the sides */
+    .ghost-spines span { height: 8.5rem; } .ghost-spines span:nth-child(2) { height: 9.75rem; } .ghost-spines span:nth-child(3) { height: 7.75rem; }
+    .shelf-space { padding-inline: 6px; gap: 10px; }
+    .shelf-space-sign { max-width: 8rem; }
+    .shelf-cat { width: 15rem; }
+    .shelf-divider h2 { min-height: 4.5rem; max-width: 5.5rem; }
+    .spine-h0 { height: 9.5rem; } .spine-h1 { height: 10rem; } .spine-h2 { height: 10.5rem; } .spine-h3 { height: 11rem; } .spine-h4 { height: 11.5rem; }
+}
+
+/* Grid view */
+.book-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 18px; }
+.book-grid-item { display: flex; flex-direction: column; gap: 4px; color: var(--text); text-decoration: none; }
+.book-grid-item:hover .book-grid-title { text-decoration: underline; }
+.book-grid-cover { position: relative; display: block; aspect-ratio: 2 / 3; border-radius: 6px; overflow: hidden; background: var(--surface-2); box-shadow: var(--shadow); }
+.book-grid-cover img { width: 100%; height: 100%; object-fit: cover; }
+.book-grid-cover.no-photo > span:first-child { display: grid; place-items: center; width: 100%; height: 100%; color: #fff; font-size: 2.4rem; font-weight: 700; }
+.book-grid-cover .book-badge { position: absolute; top: 8px; left: 8px; max-width: calc(100% - 16px); }
+.book-grid-title { line-height: 1.25; }
+.book-grid-offer { font-weight: 600; }
+
+/* On the book's page */
+.book-panel { margin: 16px 0; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.book-panel h2 { font-size: 1.1rem; margin: 0 0 8px; }
+.book-panel h3 { font-size: 1rem; margin: 14px 0 6px; }
+.book-panel .book-badge { margin-right: 6px; }
+.book-loan-now { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+.book-loan-now p { flex-basis: 100%; margin: 0; }
+.book-requests { list-style: none; margin: 0; padding: 0; }
+.book-requests > li { padding: 10px 0; border-top: 1px solid var(--border); }
+.book-requests p { margin: 0 0 4px; }
+.book-request-note { margin: 6px 0; padding: 6px 10px; border-left: 3px solid var(--accent); background: var(--surface-2); border-radius: 4px; }
+.book-request-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.book-request-actions input { flex: 1 1 12rem; width: auto; }
+.book-request-actions .button { margin: 0; }
+.book-borrow-form select { max-width: 14rem; }
+
+/* Borrowing and lending (loans.php) */
+.loan-list { list-style: none; margin: 0; padding: 0; }
+.loan-list > li { display: grid; grid-template-columns: minmax(0, 16rem) 1fr; gap: 4px 14px; padding: 10px 0; border-top: 1px solid var(--border); }
+.loan-list > li:first-child { border-top: 0; }
+.loan-list p, .loan-list blockquote { grid-column: 2; margin: 0; }
+.loan-book { grid-row: span 4; display: flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; }
+.loan-book img, .loan-book-cover { width: 44px; height: 66px; object-fit: cover; border-radius: 4px; flex: none; }
+.loan-book-cover { display: grid; place-items: center; background: var(--surface-2); color: var(--muted); font-weight: 700; }
+.loan-actions { grid-column: 2; display: flex; flex-wrap: wrap; gap: 6px; }
+.loan-actions .button, .loan-actions form { margin: 0; }
+@media (max-width: 600px) {
+    .loan-list > li { grid-template-columns: 1fr; }
+    .loan-list p, .loan-list blockquote, .loan-actions { grid-column: 1; }
+    .loan-book { grid-row: auto; }
+}
+
+/* The listing form: lending a book, and the ISBN lookup */
+.lend-field { margin: 10px 0; }
+.lend-field .form-row { margin-top: 8px; }
+.isbn-lookup { margin-top: 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.isbn-lookup .button { margin: 0; }
+.isbn-lookup-status { flex-basis: 100%; margin: 0; font-size: .9rem; }
+.isbn-lookup-status:empty { display: none; }
+.isbn-cover { flex-basis: 100%; display: flex; align-items: center; gap: 10px; }
+.isbn-cover img { border-radius: 4px; box-shadow: var(--shadow); }
+/* The book form (listing-form.php for a book): the ISBN and its lookup lead. */
+.book-form-lede { margin: 10px 0 4px; }
+.book-form-links { margin: 0 0 16px; font-size: .92rem; }
+.book-form #category-details:empty { display: none; }
+.book-form .isbn-lookup .button { font-weight: 700; }

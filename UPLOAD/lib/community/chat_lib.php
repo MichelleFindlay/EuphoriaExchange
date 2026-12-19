@@ -71,6 +71,7 @@ function chat_listing_text(array $listing): string
         'free' => 'Free',
         'swap' => 'To swap',
         'time' => 'Time-swap',
+        'lend' => 'To borrow',
         default => '',
     };
     $parts = array_filter([

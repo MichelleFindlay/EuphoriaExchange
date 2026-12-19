@@ -6,6 +6,7 @@ const LISTING_KINDS = [
     'swap' => 'To swap',
     'free' => 'Free',
     'time' => 'Time-swap',
+    'lend' => 'To borrow', // books only (book_lib.php): lent, not given
 ];
 
 const CONDITIONS = [
@@ -29,6 +30,7 @@ const CONDITIONS_SHORT = [
  * Category flags:
  *   service  – skills and services; listings are always time-swaps with no condition or price.
  * Subcategory flags:
+ *   group    – books only: the section it's listed under in the book menus.
  *   new_only – must be new / sealed (house rule).
  *   washed   – must be washed, with the condition described honestly (house rule).
  */
@@ -72,11 +74,44 @@ function categories(): array
             'glasses'   => ['name' => 'Glasses frames'],
             'watches'   => ['name' => 'Watches'],
         ]],
+        // Books: 'group' sorts them into sections in the book menus (book_genre_groups(), book_lib.php).
+        // The first three and the last two are older; keep their slugs, as listings use them.
         'books' => ['name' => 'Books and media', 'subs' => [
-            'memoirs'   => ['name' => 'Trans memoirs and fiction'],
-            'self-help' => ['name' => 'Self-help, voice training and transition guides'],
-            'zines'     => ['name' => 'Zines and comics'],
-            'films'     => ['name' => 'Films and games'],
+            'memoirs'               => ['name' => 'Trans memoirs and fiction', 'group' => 'Community'],
+            'self-help'             => ['name' => 'Self-help, voice training and transition guides', 'group' => 'Community'],
+            'zines'                 => ['name' => 'Zines and comics', 'group' => 'Community'],
+            'general-fiction'       => ['name' => 'General & Literary Fiction', 'group' => 'Fiction'],
+            'crime-thriller'        => ['name' => 'Crime & Thriller', 'group' => 'Fiction'],
+            'sci-fi-fantasy-horror' => ['name' => 'Sci-Fi, Fantasy & Horror', 'group' => 'Fiction'],
+            'romance'               => ['name' => 'Romance', 'group' => 'Fiction'],
+            'historical-fiction'    => ['name' => 'Historical Fiction', 'group' => 'Fiction'],
+            'classics'              => ['name' => 'Classics', 'group' => 'Fiction'],
+            'graphic-novels'        => ['name' => 'Graphic Novels & Manga', 'group' => 'Fiction'],
+            'poetry-plays'          => ['name' => 'Poetry & Plays', 'group' => 'Fiction'],
+            'biography-memoir'      => ['name' => 'Biography & Memoir', 'group' => 'Non-fiction'],
+            'history-politics'      => ['name' => 'History & Politics', 'group' => 'Non-fiction'],
+            'science-nature'        => ['name' => 'Science, Nature & Technology', 'group' => 'Non-fiction'],
+            'health-wellbeing'      => ['name' => 'Health & Wellbeing', 'group' => 'Non-fiction'],
+            'food-drink'            => ['name' => 'Food & Drink', 'group' => 'Non-fiction'],
+            'home-garden-crafts'    => ['name' => 'Home, Garden & Crafts', 'group' => 'Non-fiction'],
+            'art-music-film'        => ['name' => 'Art, Music & Film', 'group' => 'Non-fiction'],
+            'travel-maps'           => ['name' => 'Travel & Maps', 'group' => 'Non-fiction'],
+            'sport-hobbies'         => ['name' => 'Sport & Hobbies', 'group' => 'Non-fiction'],
+            'religion-philosophy'   => ['name' => 'Religion & Philosophy', 'group' => 'Non-fiction'],
+            'business-money'        => ['name' => 'Business & Money', 'group' => 'Non-fiction'],
+            'humour-gifts'          => ['name' => 'Humour & Gift Books', 'group' => 'Non-fiction'],
+            'baby-picture'          => ['name' => 'Baby & Picture Books (0-5)', 'group' => 'Children\'s & Young Adult'],
+            'early-readers'         => ['name' => 'Early Readers (5-8)', 'group' => 'Children\'s & Young Adult'],
+            'middle-grade'          => ['name' => 'Middle Grade (8-12)', 'group' => 'Children\'s & Young Adult'],
+            'young-adult'           => ['name' => 'Young Adult (12+)', 'group' => 'Children\'s & Young Adult'],
+            'childrens-nonfiction'  => ['name' => 'Children\'s Non-fiction & Activity', 'group' => 'Children\'s & Young Adult'],
+            'textbooks'             => ['name' => 'Textbooks & Study Guides', 'group' => 'Other'],
+            'languages'             => ['name' => 'Languages & Dictionaries', 'group' => 'Other'],
+            'local-interest'        => ['name' => 'Local Interest', 'group' => 'Other'],
+            'rare-collectable'      => ['name' => 'Rare & Collectable', 'group' => 'Other'],
+            'job-lots'              => ['name' => 'Job Lots & Bundles', 'group' => 'Other'],
+            'films'                 => ['name' => 'Films and games', 'group' => 'Other'],
+            'other-books'           => ['name' => 'Other books', 'group' => 'Other'],
         ]],
         'home' => ['name' => 'Home and living', 'subs' => [
             'furniture'  => ['name' => 'Furniture, kitchenware and bedding'],
@@ -208,6 +243,9 @@ function listing_detail_field_catalog(): array
         ],
         'books' => [
             'author' => ['label' => 'Author or creator', 'placeholder' => 'If known'],
+            'isbn' => ['label' => 'ISBN', 'placeholder' => 'e.g. 9781234567897, on the back or by the barcode', 'max' => 20,
+                // Every kind of book; not films and games.
+                'subcategories' => array_values(array_diff(array_keys(categories()['books']['subs']), ['films']))],
             'format' => ['label' => 'Format', 'placeholder' => 'e.g. paperback, DVD, digital code'],
             'language' => ['label' => 'Language', 'placeholder' => 'e.g. English'],
             'edition' => ['label' => 'Edition', 'placeholder' => 'e.g. first edition, 2022'],
@@ -367,5 +405,7 @@ function subcategory_rules(string $cat, string $sub): array
         'washed'   => $washed && !$newOnly,
         'service'  => is_service_category($cat),
         'lift'     => !empty($s['lift']),
+        // Books can be lent as well as sold (the Booknook, book_lib.php), unless an admin switched it off.
+        'lendable' => $cat === BOOK_CATEGORY && (!function_exists('feature_on') || feature_on('bookshelf')),
     ];
 }

@@ -138,7 +138,7 @@ CREATE TABLE IF NOT EXISTS listings (
     subcategory    VARCHAR(50)  NOT NULL,
     title          VARCHAR(120) NOT NULL,
     description    TEXT         NOT NULL,
-    kind           ENUM('sell','swap','free','time') NOT NULL,
+    kind           ENUM('sell','swap','free','time','lend') NOT NULL,  -- lend: books to borrow (book_lib.php)
     price_pence    INT UNSIGNED NULL,
     was_price_pence INT UNSIGNED NULL,               -- the price before a recent drop ("was £12, now £8")
     price_dropped_at DATETIME   NULL,
@@ -169,6 +169,9 @@ CREATE TABLE IF NOT EXISTS listings (
     sold_to        INT UNSIGNED NULL,
     removed_at     DATETIME     NULL,
     removed_from   VARCHAR(20)  NULL,
+    lendable       TINYINT(1)   NOT NULL DEFAULT 0,   -- a book that can be borrowed (kind 'lend', or 'sell' as well)
+    loan_max_days  SMALLINT UNSIGNED NULL,            -- the longest loan its owner offers
+    paused_at      DATETIME     NULL,                 -- put away for now by its owner: off the shelf and browse
     KEY listings_browse (status, category, subcategory, created_at),
     KEY listings_recent (status, created_at),
     KEY listings_photo (photo),
@@ -740,6 +743,46 @@ CREATE TABLE IF NOT EXISTS organisation_members (
     CONSTRAINT organisation_members_org_fk FOREIGN KEY (organisation_id) REFERENCES organisations (id) ON DELETE CASCADE,
     CONSTRAINT organisation_members_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
     CONSTRAINT organisation_members_invited_by_fk FOREIGN KEY (invited_by) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Borrowing books (book_lib.php, bookshelf.php, loans.php): a member asks to borrow a book, its owner
+-- (or anyone running the organisation that owns it) says yes or no, and marks it returned.
+CREATE TABLE IF NOT EXISTS book_loans (
+    id            INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    listing_id    INT UNSIGNED NOT NULL,
+    owner_id      INT UNSIGNED NOT NULL,               -- the book's owner when asked (a member or an organisation's account)
+    borrower_id   INT UNSIGNED NOT NULL,
+    status        ENUM('requested','declined','cancelled','on_loan','returned') NOT NULL DEFAULT 'requested',
+    days          SMALLINT UNSIGNED NOT NULL,          -- how long they asked for
+    note          VARCHAR(500) NOT NULL DEFAULT '',    -- the borrower's note with the request
+    owner_note    VARCHAR(500) NOT NULL DEFAULT '',    -- the owner's reason, when saying no
+    decided_by    INT UNSIGNED NULL,                   -- who said yes or no (for an organisation: which of its people)
+    due_on        DATE         NULL,
+    created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    decided_at    DATETIME     NULL,
+    returned_at   DATETIME     NULL,
+    reminded_at   DATETIME     NULL,                   -- "due back soon" sent
+    overdue_at    DATETIME     NULL,                   -- "overdue" sent
+    PRIMARY KEY (id),
+    KEY book_loans_listing (listing_id, status),
+    KEY book_loans_borrower (borrower_id, status),
+    KEY book_loans_owner (owner_id, status),
+    KEY book_loans_due (status, due_on),
+    CONSTRAINT book_loans_listing_fk FOREIGN KEY (listing_id) REFERENCES listings (id) ON DELETE CASCADE,
+    CONSTRAINT book_loans_owner_fk FOREIGN KEY (owner_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT book_loans_borrower_fk FOREIGN KEY (borrower_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT book_loans_decided_by_fk FOREIGN KEY (decided_by) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Members waiting for a book that's out on loan: told when it's back on the shelf.
+CREATE TABLE IF NOT EXISTS book_waitlist (
+    listing_id INT UNSIGNED NOT NULL,
+    user_id    INT UNSIGNED NOT NULL,
+    created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (listing_id, user_id),
+    KEY book_waitlist_user (user_id),
+    CONSTRAINT book_waitlist_listing_fk FOREIGN KEY (listing_id) REFERENCES listings (id) ON DELETE CASCADE,
+    CONSTRAINT book_waitlist_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- What happened to an organisation's profile, and who did it: shown to its owners (and site admins)

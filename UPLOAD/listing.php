@@ -69,7 +69,7 @@ if ($user && !$isOwner && ($_GET['show'] ?? '') !== '1' && listing_is_muted($l, 
 $bundles = $l['status'] === 'active' ? listing_bundles((int) $l['id'], $user) : [];
 record_listing_view($l, $viewer); // a total for the seller's stats; not who looked
 $similar = $l['status'] === 'active' ? similar_listings($l, $viewer) : [];
-$soldPartners = $isOwner && $l['status'] === 'active' ? listing_conversation_partners((int) $l['id'], (int) $l['owner_id']) : [];
+$soldPartners = $isOwner && $l['status'] === 'active' && $l['kind'] !== 'lend' ? listing_conversation_partners((int) $l['id'], (int) $l['owner_id']) : [];
 favourite_counts(array_column($similar, 'id'));
 
 render_header($l['title']);
@@ -155,6 +155,139 @@ render_header($l['title']);
                         data-share-title="<?= e($l['title']) ?>"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></svg>Share</button>
                 <span class="share-status" role="status"></span>
             </p>
+        <?php endif; ?>
+
+        <?php if (is_book($l) && bookshelf_enabled()): // Buying and borrowing (book_lib.php) ?>
+            <?php
+            $bookLoan = book_current_loan((int) $l['id']);
+            $bookStatus = book_status($l, $bookLoan ? (string) $bookLoan['due_on'] : null);
+            $myBookLoan = $user && !$isOwner ? book_member_loan((int) $l['id'], (int) $user['id']) : null;
+            $bookRequests = $isOwner ? book_waiting_requests((int) $l['id']) : [];
+            $loanLength = $l['loan_max_days'] ? book_loan_length_label((int) $l['loan_max_days']) : '';
+            $canBuy = $l['kind'] === 'sell' && $l['status'] === 'active' && !$bookLoan && !$l['paused_at'] && !$l['reserved'];
+            ?>
+            <section class="book-panel" id="book-loan" aria-labelledby="book-panel-heading">
+                <h2 id="book-panel-heading">Buying and borrowing</h2>
+                <p><span class="book-badge book-badge-<?= e($bookStatus) ?>"><?= e(BOOK_STATUSES[$bookStatus][0]) ?></span>
+                    <?php if ($bookStatus === 'on_loan'): ?>
+                        Out on loan<?= $isOwner ? ' to ' . e($bookLoan['borrower_name']) : '' ?>, due back <?= e(book_due_label((string) $bookLoan['due_on'])) ?><?= $bookLoan['due_on'] < gmdate('Y-m-d') ? ' <strong>(overdue)</strong>' : '' ?>.
+                        <?= $l['kind'] === 'sell' ? 'It can\'t be bought until it\'s back.' : '' ?>
+                    <?php elseif ($bookStatus === 'away'): ?>
+                        Not available right now<?= $l['paused_at'] ? ': its owner has put it away for now' : '' ?>.
+                    <?php elseif ($bookStatus === 'sold'): ?>
+                        This book has gone to a new home.
+                    <?php elseif ($l['lendable']): ?>
+                        <?= $l['kind'] === 'sell' ? 'Buy it, or borrow it' : 'Borrow it' ?> for up to <?= e($loanLength) ?>.
+                    <?php endif; ?>
+                </p>
+
+                <?php if ($isOwner): ?>
+                    <?php if ($bookLoan): ?>
+                        <div class="book-loan-now">
+                            <p>Lent to <a href="member?id=<?= (int) $bookLoan['borrower_id'] ?>"><?= e($bookLoan['borrower_name']) ?></a> on <?= e(nice_date((string) $bookLoan['decided_at'])) ?>.</p>
+                            <form method="post" action="book-action" class="inline">
+                                <?= csrf_field() ?>
+                                <input type="hidden" name="loan_id" value="<?= (int) $bookLoan['id'] ?>">
+                                <button class="button" name="action" value="returned">Mark as returned</button>
+                                <button class="button ghost" name="action" value="extend">Give them another week</button>
+                            </form>
+                            <a class="button ghost" href="messages?listing=<?= (int) $l['id'] ?>&amp;with=<?= (int) $bookLoan['borrower_id'] ?>">Message <?= e($bookLoan['borrower_name']) ?></a>
+                        </div>
+                    <?php endif; ?>
+                    <?php if ($bookRequests): ?>
+                        <h3 id="book-requests">Asking to borrow it</h3>
+                        <ul class="book-requests">
+                            <?php foreach ($bookRequests as $request): $rid = (int) $request['id']; ?>
+                                <li>
+                                    <p><a href="member?id=<?= (int) $request['borrower_id'] ?>"><strong><?= e($request['display_name']) ?></strong></a>
+                                        <?php if ($request['pronouns'] !== ''): ?><span class="pronouns">(<?= e($request['pronouns']) ?>)</span><?php endif; ?>
+                                        <?= good_swaps_badge((int) $request['borrower_id']) ?>
+                                        would like it for <?= e(book_loan_length_label((int) $request['days'])) ?> <span class="meta">· asked <?= e(nice_date((string) $request['created_at'])) ?></span></p>
+                                    <p class="meta"><?= e(borrower_record_text(borrower_record((int) $request['borrower_id']))) ?></p>
+                                    <?php if ($request['note'] !== ''): ?><blockquote class="book-request-note"><?= nl2br(e($request['note'])) ?></blockquote><?php endif; ?>
+                                    <form method="post" action="book-action" class="book-request-actions">
+                                        <?= csrf_field() ?>
+                                        <input type="hidden" name="loan_id" value="<?= $rid ?>">
+                                        <?php if (!$bookLoan && $l['status'] === 'active' && !$l['paused_at']): ?>
+                                            <button class="button" name="action" value="lend">Lend it to <?= e($request['display_name']) ?></button>
+                                        <?php endif; ?>
+                                        <label class="sr-only" for="decline-reason-<?= $rid ?>">Reason for saying no (optional; they'll see it)</label>
+                                        <input id="decline-reason-<?= $rid ?>" name="reason" maxlength="500" placeholder="Reason (optional; they'll see it)">
+                                        <button class="button ghost" name="action" value="decline">Say no</button>
+                                    </form>
+                                </li>
+                            <?php endforeach; ?>
+                        </ul>
+                    <?php elseif ($l['lendable'] && !$bookLoan && $l['status'] === 'active'): ?>
+                        <p class="meta">Nobody has asked to borrow it yet. Requests show here, and you'll get a notification.</p>
+                    <?php endif; ?>
+                    <?php if (in_array($l['status'], ['active', 'stale'], true)): ?>
+                        <form method="post" action="book-action" class="inline">
+                            <?= csrf_field() ?>
+                            <input type="hidden" name="listing_id" value="<?= (int) $l['id'] ?>">
+                            <?php if ($l['paused_at']): ?>
+                                <button class="button ghost" name="action" value="put_back">Put it back on the shelf</button>
+                            <?php else: ?>
+                                <button class="button small ghost" name="action" value="put_away">Put away for now</button>
+                                <span class="hint">Takes it off the shelf without deleting it.</span>
+                            <?php endif; ?>
+                        </form>
+                    <?php endif; ?>
+                <?php elseif ($myBookLoan && $myBookLoan['status'] === 'on_loan'): ?>
+                    <p class="flash flash-success">You're borrowing this until <?= e(book_due_label((string) $myBookLoan['due_on'])) ?>.
+                        <a href="messages?listing=<?= (int) $l['id'] ?>&amp;with=<?= (int) $l['owner_id'] ?>">Message <?= e($l['display_name']) ?></a> to arrange giving it back, or to ask for longer.</p>
+                <?php elseif ($myBookLoan): ?>
+                    <form method="post" action="book-action" class="book-my-request">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="loan_id" value="<?= (int) $myBookLoan['id'] ?>">
+                        <p>You asked to borrow this for <?= e(book_loan_length_label((int) $myBookLoan['days'])) ?> on <?= e(nice_date((string) $myBookLoan['created_at'])) ?>. Waiting for <?= e($l['display_name']) ?> to say yes or no.</p>
+                        <button class="button small ghost" name="action" value="cancel">Cancel my request</button>
+                    </form>
+                <?php elseif ($l['lendable'] && $l['status'] === 'active'): ?>
+                    <?php $borrowProblem = book_request_problem($l, $user); ?>
+                    <?php if ($borrowProblem === ''): ?>
+                        <form method="post" action="book-action" class="book-borrow-form" id="borrow">
+                            <?= csrf_field() ?>
+                            <input type="hidden" name="listing_id" value="<?= (int) $l['id'] ?>">
+                            <h3>Request to borrow</h3>
+                            <div class="form-row">
+                                <label for="borrow-days">For how long?</label>
+                                <select id="borrow-days" name="days">
+                                    <?php foreach (book_loan_choices((int) $l['loan_max_days']) as $days => $label): ?>
+                                        <option value="<?= $days ?>" <?= $days === (int) $l['loan_max_days'] ? 'selected' : '' ?>><?= e($label) ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </div>
+                            <div class="form-row">
+                                <label for="borrow-note">A note for <?= e($l['display_name']) ?> <span class="hint">optional</span></label>
+                                <textarea id="borrow-note" name="note" rows="2" maxlength="500" placeholder="e.g. I could collect it at Saturday's swap"></textarea>
+                            </div>
+                            <button class="button" name="action" value="request">Request to borrow</button>
+                            <p class="hint">They'll say yes or no. If it's yes, it's due back after the time you chose, and you'll get a reminder.</p>
+                        </form>
+                    <?php elseif ($borrowProblem === 'on_loan'): $onWaitlist = book_on_waitlist((int) $l['id'], (int) $user['id']); ?>
+                        <form method="post" action="book-action" class="inline">
+                            <?= csrf_field() ?>
+                            <input type="hidden" name="listing_id" value="<?= (int) $l['id'] ?>">
+                            <?php if ($onWaitlist): ?>
+                                <p>You're on the waitlist, and we'll tell you when it's back.</p>
+                                <button class="button small ghost" name="action" value="waitlist_leave">Leave the waitlist</button>
+                            <?php else: ?>
+                                <button class="button ghost" name="action" value="waitlist_join">Tell me when it's back</button>
+                                <?php if ($waitingCount = book_waitlist_count((int) $l['id'])): ?><span class="hint"><?= $waitingCount ?> waiting</span><?php endif; ?>
+                            <?php endif; ?>
+                        </form>
+                    <?php elseif (!$user): ?>
+                        <p><a class="button ghost" href="login?next=<?= e(urlencode('listing?id=' . $l['id'])) ?>">Log in to borrow it</a></p>
+                    <?php else: ?>
+                        <p class="meta"><?= e($borrowProblem) ?></p>
+                    <?php endif; ?>
+                <?php endif; ?>
+                <?php if (!$isOwner && $canBuy && $user && !$waiting): ?>
+                    <p><a class="button" href="listing?id=<?= (int) $l['id'] ?>&amp;ask=buy#body">Buy</a> <span class="hint">Message <?= e($l['display_name']) ?> to arrange paying and collecting it.</span></p>
+                <?php endif; ?>
+                <p class="meta"><a href="bookshelf">See the whole Booknook</a></p>
+            </section>
         <?php endif; ?>
 
         <?php if ($donation = listing_donation($l)): $charity = $donation['charity']; ?>
@@ -266,7 +399,7 @@ render_header($l['title']);
                         <?php if ($l['reserved']): ?>
                             <button class="button ghost" name="action" value="unreserve">Mark as available</button>
                         <?php endif; ?>
-                        <?php if (!$soldPartners): ?><button class="button" name="action" value="done">Mark as sold</button><?php endif; ?>
+                        <?php if (!$soldPartners && $l['kind'] !== 'lend'): // a book to borrow isn't sold ?><button class="button" name="action" value="done">Mark as sold</button><?php endif; ?>
                     <?php elseif ($l['status'] === 'done'): ?>
                         <button class="button ghost" name="action" value="reopen">Relist</button>
                     <?php endif; ?>
@@ -307,7 +440,7 @@ render_header($l['title']);
             <form class="contact" method="post" action="messages?listing=<?= (int) $l['id'] ?>&amp;with=<?= (int) $l['owner_id'] ?>">
                 <?= csrf_field() ?>
                 <label for="body">Message <?= e($l['display_name']) ?> to arrange a meet-up</label>
-                <textarea id="body" name="body" rows="4" required maxlength="2000" placeholder="Hi! Is this still available? I could meet at…"></textarea>
+                <textarea id="body" name="body" rows="4" required maxlength="2000" placeholder="Hi! Is this still available? I could meet at…"><?= ($_GET['ask'] ?? '') === 'buy' && $l['kind'] === 'sell' ? e('Hi! I\'d like to buy “' . $l['title'] . '”. Could we meet at ') : '' ?></textarea>
                 <?= render_quick_replies(false, true) ?>
                 <?= render_also_ask_picker(also_ask_candidates((int) $l['owner_id'], (int) $l['id'], $user), (string) $l['display_name'], 'listing') ?>
                 <button type="submit" class="button">Send message</button>

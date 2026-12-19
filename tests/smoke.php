@@ -120,6 +120,16 @@ if (function_exists('imagepng')) {
 $orgAccountId = organisation_account_id(find_organisation($orgId));
 sync_organisation_account($orgId);
 $orgListingId = $newListing($orgAccountId, ['title' => 'Organisation clothes rail', 'kind' => 'sell', 'price_pence' => 500]);
+// Books on the bookshelf (book_lib.php): one to buy or borrow, one to borrow, one out on loan (to the admin) and a request.
+$bookExtra = ['category' => 'books', 'subcategory' => 'memoirs', 'size' => '', 'lendable' => 1, 'loan_max_days' => 21,
+    'details' => json_encode(['author' => 'Smoke Author', 'isbn' => '9780306406157'])];
+$bookId = $newListing($sellerId, ['title' => 'Smoke shelf memoir', 'kind' => 'sell', 'price_pence' => 500] + $bookExtra);
+$lendBookId = $newListing($sellerId, ['title' => 'Smoke zine to borrow', 'kind' => 'lend', 'price_pence' => null, 'subcategory' => 'zines', 'loan_max_days' => 14] + $bookExtra);
+$onLoanBookId = $newListing($sellerId, ['title' => 'Smoke book out on loan', 'kind' => 'lend', 'price_pence' => null] + $bookExtra);
+$db->prepare("INSERT INTO book_loans (listing_id, owner_id, borrower_id, status, days, due_on, decided_at) VALUES (?, ?, ?, 'on_loan', 14, UTC_DATE() + INTERVAL 7 DAY, UTC_TIMESTAMP())")
+    ->execute([$onLoanBookId, $sellerId, $adminId]);
+$db->prepare("INSERT INTO book_loans (listing_id, owner_id, borrower_id, status, days, note) VALUES (?, ?, ?, 'requested', 21, 'Could I borrow it for a few weeks?')")
+    ->execute([$bookId, $sellerId, $adminId]);
 log_organisation($orgId, $sellerId, 'edited', 'Changed: description'); // so its activity page has a row to show
 log_organisation($orgId, $adminId, 'approved', '', true);
 
@@ -258,12 +268,17 @@ $pages = array_merge($pages, [
     'demo?view=listing&id=1', 'demo?view=events', "meetups", "report?type=listing&id={$listingId}",
     "verify?token=" . str_repeat('a', 64), 'magic-link?token=bad', 'reset-password?token=bad',
     'help', 'easy-read', 'accessibility',
-    "organisation?id={$orgId}", "organisation?id={$pendingOrgId}", "organisation?id={$orgId}&preview=1", "organisation-messages?id={$orgId}", "organisation-messages?id={$pendingOrgId}", "organisation-log?id={$orgId}", "listing-form?org={$orgId}", "listing?id={$orgListingId}", "organisation-form?id={$orgId}", "organisation-form?id={$pendingOrgId}", 'organisations?q=swap&kind=group',
+    "organisation?id={$orgId}", "organisation?id={$pendingOrgId}", "organisation?id={$orgId}&preview=1", "organisation-messages?id={$orgId}", "organisation-messages?id={$pendingOrgId}", "organisation-log?id={$orgId}", "listing-form?org={$orgId}", "listing?id={$orgListingId}", "listing-form?org={$orgId}&cat=books/other-books", "bookshelf?owner={$orgAccountId}", "bookshelf?owner={$sellerId}&group=owner", "organisation-form?id={$orgId}", "organisation-form?id={$pendingOrgId}", 'organisations?q=swap&kind=group',
     // Drafts (only their writer sees them), a sold listing, and "new since your last visit".
     "listing-form?id={$draftId}", "listing?id={$draftId}", 'my-listings?filter=drafts', "listing?id={$soldId}", '?new=1',
     // Show sold on a profile, and a member on a break with a return date.
     "member?id={$memberId}&sold=1", "messages?listing={$pausedListingId}&with={$pausedId}",
     "meetup-plan-calendar?id={$soonProposalId}",
+    // The bookshelf: each view and grouping, the filters, books in each state, and listing a book.
+    'bookshelf?view=grid', 'bookshelf?view=list&group=owner', 'bookshelf?group=recent', 'bookshelf?avail=now',
+    'bookshelf?avail=borrow&q=978-0-306-40615-7&genre=memoirs&condition=good&price_min=1&price_max=20', 'bookshelf?avail=buy&q=smoke',
+    "listing?id={$bookId}", "listing?id={$lendBookId}", "listing?id={$onLoanBookId}", "listing?id={$bookId}&ask=buy",
+    "listing-form?id={$bookId}", "listing-form?id={$lendBookId}", 'listing-form?cat=books/other-books&kind=lend', '?cat=books', 'isbn-lookup?isbn=123',
     // Each Account page (see ACCOUNT_SECTIONS in lib/core/layout.php).
     'account?section=sizes', 'account?section=away', 'account?section=muted', 'account?section=notifications', 'account?section=password', 'account?section=security', 'account?section=privacy',
 ]);
@@ -466,7 +481,8 @@ try {
     $realMarkers = ['Smoke test top', 'Waiting for review', 'Looking for a navy top', '@example.test', 'Smoke swap', 'Test Trans Support'];
     $demoPages = ['', '?cat=shoes', '?cat=gear&sub=binders', 'account', 'my-listings', 'messages', 'saved', 'wanted', 'meetups',
         'notifications', 'listing?id=1', 'listing?id=6', 'member?id=1', 'member?id=2', 'messages?listing=6&with=3', 'messages?listing=9&with=2',
-        'messages?listing=3&with=5', 'wanted?id=1', 'listing-form', 'rules', 'terms', 'privacy', 'demo'];
+        'messages?listing=3&with=5', 'wanted?id=1', 'listing-form', 'rules', 'terms', 'privacy', 'demo',
+        'bookshelf', 'bookshelf?view=grid', 'bookshelf?view=list&group=owner', 'loans', 'organisations', 'organisation?id=1', 'organisation-log?id=1'];
     $sawDemoData = false;
     foreach ($demoPages as $page) {
         $logBefore = is_file($errorLog) ? filesize($errorLog) : 0;
@@ -1527,6 +1543,112 @@ try {
     }
 } catch (Throwable $ex) {
     $problems[] = 'organisations: ' . $ex->getMessage();
+}
+
+/* ---------- 6d. The bookshelf: ask to borrow, lend, waitlist, return ---------- */
+try {
+    $csrfFrom = static function (string $url, array $cookies) use ($base): array {
+        [, $page, $cookies] = http('GET', $base . $url, $cookies);
+        preg_match('/name="csrf" value="([^"]+)"/', $page, $m);
+        return [$m[1] ?? '', $cookies, $page];
+    };
+    $bookOwner = login($base, 'seller', $password);
+    $borrower = login($base, 'moderator', $password);
+    $waiter = login($base, 'admin', $password);
+    // The shelf shows the books, with their status, as spines.
+    [, $shelf] = http('GET', $base . 'bookshelf', $borrower);
+    if (!str_contains($shelf, 'Smoke zine to borrow') || !str_contains($shelf, 'class="spine') || !str_contains($shelf, 'On loan')) {
+        $problems[] = '[moderator] the bookshelf should show books as spines, with the one out on loan marked On loan';
+    }
+    [, $borrowShelf] = http('GET', $base . 'bookshelf?avail=buy', $borrower);
+    if (str_contains($borrowShelf, 'Smoke zine to borrow') || str_contains($borrowShelf, 'Smoke book out on loan') || !str_contains($borrowShelf, 'Smoke shelf memoir')) {
+        $problems[] = '[moderator] "to buy" on the bookshelf should leave out books only to borrow and books out on loan';
+    }
+    // Ask to borrow.
+    [$borrowCsrf, $borrower, $bookPage] = $csrfFrom('listing?id=' . $lendBookId, $borrower);
+    if (!str_contains($bookPage, 'id="borrow"')) {
+        $problems[] = '[moderator] a book to borrow should offer "Ask to borrow it"';
+    }
+    http('POST', $base . 'book-action', $borrower, ['csrf' => $borrowCsrf, 'action' => 'request', 'listing_id' => $lendBookId, 'days' => 14, 'note' => 'I\'d love to read it.']);
+    $request = $db->query("SELECT id, status FROM book_loans WHERE listing_id = {$lendBookId} AND borrower_id = {$moderatorId}")->fetch();
+    $ownerTold = (int) $db->query("SELECT COUNT(*) FROM notifications WHERE user_id = {$sellerId} AND type = 'book_loan'")->fetchColumn();
+    if (!$request || $request['status'] !== 'requested' || $ownerTold < 1) {
+        $problems[] = '[moderator] asking to borrow a book should make a request and tell its owner';
+    }
+    http('POST', $base . 'book-action', $borrower, ['csrf' => $borrowCsrf, 'action' => 'request', 'listing_id' => $lendBookId, 'days' => 56]);
+    if ((int) $db->query("SELECT COUNT(*) FROM book_loans WHERE listing_id = {$lendBookId} AND borrower_id = {$moderatorId}")->fetchColumn() !== 1) {
+        $problems[] = '[moderator] asking twice (or for longer than the owner allows) shouldn\'t make a second request';
+    }
+    // Someone else can't answer it; the owner lends it.
+    $requestId = (int) ($request['id'] ?? 0);
+    [$waiterCsrf, $waiter] = $csrfFrom('loans', $waiter);
+    http('POST', $base . 'book-action', $waiter, ['csrf' => $waiterCsrf, 'action' => 'lend', 'loan_id' => $requestId]);
+    if ((string) $db->query("SELECT status FROM book_loans WHERE id = {$requestId}")->fetchColumn() !== 'requested') {
+        $problems[] = '[admin] only a book\'s owner should be able to lend it';
+    }
+    [$ownerCsrf, $bookOwner, $ownerPage] = $csrfFrom('listing?id=' . $lendBookId, $bookOwner);
+    if (!str_contains($ownerPage, 'id="book-requests"') || !str_contains($ownerPage, 'borrow')) {
+        $problems[] = '[seller] a book\'s owner should see who has asked to borrow it, with their borrowing record';
+    }
+    http('POST', $base . 'book-action', $bookOwner, ['csrf' => $ownerCsrf, 'action' => 'lend', 'loan_id' => $requestId]);
+    $lent = $db->query("SELECT status, due_on FROM book_loans WHERE id = {$requestId}")->fetch();
+    if (!$lent || $lent['status'] !== 'on_loan' || $lent['due_on'] !== gmdate('Y-m-d', time() + 14 * 86400)) {
+        $problems[] = '[seller] lending a book should put it on loan, due back after the length asked for';
+    }
+    // While it's out: the borrower's page says when it's due, others can join the waitlist, and it can't be removed.
+    [, $borrowerLoans] = http('GET', $base . 'loans', $borrower);
+    if (!str_contains($borrowerLoans, 'Smoke zine to borrow')) {
+        $problems[] = '[moderator] a book you\'re borrowing should be on Borrowing and lending';
+    }
+    [$waiterCsrf, $waiter, $waiterPage] = $csrfFrom('listing?id=' . $lendBookId, $waiter);
+    if (str_contains($waiterPage, 'id="borrow"') || !str_contains($waiterPage, 'waitlist_join')) {
+        $problems[] = '[admin] a book out on loan should offer the waitlist, not "Ask to borrow it"';
+    }
+    http('POST', $base . 'book-action', $waiter, ['csrf' => $waiterCsrf, 'action' => 'waitlist_join', 'listing_id' => $lendBookId]);
+    if ((int) $db->query("SELECT COUNT(*) FROM book_waitlist WHERE listing_id = {$lendBookId} AND user_id = {$adminId}")->fetchColumn() !== 1) {
+        $problems[] = '[admin] joining a book\'s waitlist should be kept';
+    }
+    http('POST', $base . 'listing-action', $bookOwner, ['csrf' => $ownerCsrf, 'action' => 'delete', 'id' => $lendBookId]);
+    if ((string) $db->query("SELECT status FROM listings WHERE id = {$lendBookId}")->fetchColumn() !== 'active') {
+        $problems[] = '[seller] a book out on loan shouldn\'t be removable until it\'s back';
+    }
+    // The memoir is for sale and lendable: lent out, nobody can buy it (or make an offer) until it's back.
+    $memoir = $db->query("SELECT * FROM listings WHERE id = {$bookId}")->fetch();
+    $db->exec("UPDATE book_loans SET status = 'on_loan', due_on = UTC_DATE() + INTERVAL 21 DAY, decided_at = UTC_TIMESTAMP() WHERE listing_id = {$bookId} AND borrower_id = {$adminId}");
+    if (offer_unavailable_reason($memoir, $moderatorId) === '' || !str_contains(offer_unavailable_reason($memoir, $moderatorId), 'loan')) {
+        $problems[] = '[moderator] a book for sale that\'s out on loan shouldn\'t take offers';
+    }
+    [, $memoirPage] = http('GET', $base . 'listing?id=' . $bookId, $borrower);
+    if (str_contains($memoirPage, '&amp;ask=buy') || str_contains($memoirPage, '&ask=buy')) {
+        $problems[] = '[moderator] a book out on loan shouldn\'t show "Buy it"';
+    }
+    $db->exec("UPDATE book_loans SET status = 'returned', returned_at = UTC_TIMESTAMP() WHERE listing_id = {$bookId} AND borrower_id = {$adminId}");
+    // Due soon: one reminder, however often cron runs.
+    $db->exec("UPDATE book_loans SET due_on = UTC_DATE() + INTERVAL 1 DAY WHERE id = {$requestId}");
+    book_reminder_scan();
+    book_reminder_scan();
+    if ((int) $db->query("SELECT COUNT(*) FROM notifications WHERE user_id = {$moderatorId} AND type = 'book_due'")->fetchColumn() !== 1) {
+        $problems[] = '[moderator] a borrowed book due back soon should be reminded about once';
+    }
+    // Returned: back on the shelf, and the waitlist is told.
+    [$ownerCsrf, $bookOwner] = $csrfFrom('loans', $bookOwner);
+    http('POST', $base . 'book-action', $bookOwner, ['csrf' => $ownerCsrf, 'action' => 'returned', 'loan_id' => $requestId, 'return' => 'loans']);
+    $returned = (string) $db->query("SELECT status FROM book_loans WHERE id = {$requestId}")->fetchColumn();
+    $waitTold = (int) $db->query("SELECT COUNT(*) FROM notifications WHERE user_id = {$adminId} AND type = 'book_waitlist'")->fetchColumn();
+    [, $backPage] = http('GET', $base . 'listing?id=' . $lendBookId, $waiter);
+    if ($returned !== 'returned' || $waitTold < 1 || !str_contains($backPage, 'id="borrow"')) {
+        $problems[] = '[seller] marking a book returned should put it back on the shelf and tell its waitlist';
+    }
+    // Put away for now: off the shelf without deleting it, and back again.
+    http('POST', $base . 'book-action', $bookOwner, ['csrf' => $ownerCsrf, 'action' => 'put_away', 'listing_id' => $lendBookId]);
+    [, $awayShelf] = http('GET', $base . 'bookshelf', $borrower);
+    http('POST', $base . 'book-action', $bookOwner, ['csrf' => $ownerCsrf, 'action' => 'put_back', 'listing_id' => $lendBookId]);
+    [, $backShelf] = http('GET', $base . 'bookshelf', $borrower);
+    if (str_contains($awayShelf, 'Smoke zine to borrow') || !str_contains($backShelf, 'Smoke zine to borrow')) {
+        $problems[] = '[seller] putting a book away should take it off the shelf until it\'s put back';
+    }
+} catch (Throwable $ex) {
+    $problems[] = 'bookshelf: ' . $ex->getMessage();
 }
 
 /* ---------- 7. Report ---------- */

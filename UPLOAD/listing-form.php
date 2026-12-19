@@ -80,6 +80,7 @@ if ($existing) {
         'show_area' => (int) $copyFrom['show_area'], 'area_precision' => $copyFrom['area_precision'] ?? 'town',
         'details' => listing_detail_values($copyFrom),
         'charity_id' => $copyFrom['charity_id'], 'charity_percent' => $copyFrom['charity_percent'],
+        'lendable' => (int) $copyFrom['lendable'], 'loan_max_days' => $copyFrom['loan_max_days'],
     ];
     $copyPct = $copyFrom['charity_id'] ? (int) $copyFrom['charity_percent'] : 0;
     $v['charity_choice'] = $copyFrom['kind'] !== 'sell' ? '' : ($copyPct === 0 ? '0' : (in_array($copyPct, DONATION_PRESETS, true) ? (string) $copyPct : 'other'));
@@ -97,7 +98,12 @@ if ($existing) {
         'show_area' => 0,
         'area_precision' => $lastListing['area_precision'] ?? 'town',
         'details' => [], 'charity_id' => null, 'charity_percent' => null,
+        'lendable' => 0, 'loan_max_days' => BOOK_LOAN_DEFAULT_DAYS,
     ];
+    // "Lend a book" from the Booknook: To borrow, ready chosen.
+    if (($_GET['kind'] ?? '') === 'lend' && str_starts_with((string) $v['category'], BOOK_CATEGORY . '/') && bookshelf_enabled()) {
+        $v['kind'] = 'lend';
+    }
 }
 
 // Events and places this item can be brought to.
@@ -205,6 +211,28 @@ if (is_post()) {
             $newPhotos = [];
             $errors['photo'] = $ex->getMessage();
         }
+    }
+
+    // A book's cover from Open Library (chosen after "Look up" by ISBN): fetched now, as the last photo.
+    $coverUrl = input($_POST, 'isbn_cover', 200);
+    if (!$errors && !$asDraft && $coverUrl !== '' && !empty($_POST['use_isbn_cover']) && $data['category'] === BOOK_CATEGORY
+        && count($kept) + count($newPhotos) < $maxPhotos && feature_on('isbn_lookup')) {
+        $coverPhoto = store_book_cover($coverUrl);
+        if ($coverPhoto !== null) {
+            $newPhotos[] = $coverPhoto;
+            $newAlts[count($newPhotos) - 1] = mb_substr('Cover of ' . $data['title'], 0, PHOTO_ALT_MAX);
+        } else {
+            flash('info', 'We couldn\'t fetch the cover from Open Library, so add a photo of the book if you\'d like one.');
+        }
+    }
+    // A book with an ISBN and no photos gets its cover anyway, so it doesn't sit on the shelf bare. Not when
+    // they looked it up and chose to leave the cover off (isbn_cover is set then).
+    $bookIsbn = isbn_normalise((string) ($detailValues['isbn'] ?? ''));
+    if (!$errors && !$asDraft && $coverUrl === '' && $data['category'] === BOOK_CATEGORY && !$kept && !$newPhotos
+        && isbn_valid($bookIsbn) && feature_on('isbn_lookup') && ($autoCover = book_cover_url($bookIsbn)) !== ''
+        && ($coverPhoto = store_book_cover($autoCover)) !== null) {
+        $newPhotos[] = $coverPhoto;
+        $newAlts[0] = mb_substr('Cover of ' . $data['title'], 0, PHOTO_ALT_MAX);
     }
 
     if (!$errors) {
@@ -355,15 +383,59 @@ $detailFieldCatalog = listing_detail_field_catalog();
 $selectedDetailFields = listing_detail_fields($selectedDetailCategory, $selectedDetailSubcategory);
 
 $isDraft = $existing && $existing['status'] === 'draft';
+
+// Books (not films and games) get a form of their own: the ISBN first, then this copy, then sell or lend.
+// "Use the full form" (?full=1) opts out, to move a listing to another category.
+$bookForm = $selectedDetailCategory === BOOK_CATEGORY && $selectedDetailSubcategory !== 'films'
+    && isset($cats[BOOK_CATEGORY]['subs'][$selectedDetailSubcategory]) && ($_GET['full'] ?? '') !== '1';
+$fullFormUrl = 'listing-form?' . http_build_query(['full' => 1] + $_GET);
+
+// One of a category's extra details (lib/listings/categories.php); app.js shows those for the chosen category.
+$detailField = static function (string $detailCategory, string $key, array $field, bool $visible) use ($v, $errors): void {
+    $subcategories = $field['subcategories'] ?? [];
+    $fieldId = 'detail-' . $detailCategory . '-' . $key;
+    $maxLength = (int) ($field['max'] ?? 160);
+    $value = $v['details'][$key] ?? '';
+    ?>
+    <div class="detail-field form-row" data-category="<?= e($detailCategory) ?>"
+         data-subcategories="<?= e(implode(',', $subcategories)) ?>" <?= $visible ? '' : 'hidden' ?>>
+        <label for="<?= e($fieldId) ?>"><?= e($field['label']) ?> <span class="hint">optional</span></label>
+        <?php if (($field['type'] ?? 'text') === 'textarea'): ?>
+            <textarea id="<?= e($fieldId) ?>" name="details[<?= e($key) ?>]" rows="3" maxlength="<?= $maxLength ?>"
+                      placeholder="<?= e($field['placeholder'] ?? '') ?>"><?= e($value) ?></textarea>
+        <?php else: ?>
+            <input id="<?= e($fieldId) ?>" name="details[<?= e($key) ?>]" maxlength="<?= $maxLength ?>"
+                   value="<?= e($value) ?>" placeholder="<?= e($field['placeholder'] ?? '') ?>"<?= $key === 'isbn' ? ' inputmode="numeric" autocomplete="off"' : '' ?>>
+        <?php endif; ?>
+        <?= field_error($errors, 'details_' . $key) ?>
+        <?php if ($key === 'isbn' && feature_on('isbn_lookup')): // filled in by app.js from isbn-lookup.php ?>
+            <div class="isbn-lookup" hidden>
+                <button type="button" class="button small ghost" id="isbn-lookup-button" data-lookup="isbn-lookup">Look up this ISBN</button>
+                <span class="hint">Fills in the title and author from Open Library, if they're empty. Only the ISBN is sent.</span>
+                <p class="isbn-lookup-status" role="status"></p>
+                <div class="isbn-cover" hidden>
+                    <img alt="" width="80">
+                    <input type="hidden" name="isbn_cover" value="">
+                    <label class="check"><input type="checkbox" name="use_isbn_cover" value="1" checked> Add this cover as a photo</label>
+                </div>
+            </div>
+        <?php endif; ?>
+    </div>
+    <?php
+};
 // "View drafts": the member's saved drafts, newest first, to go back to any of them.
 $draftStmt = db()->prepare("SELECT id, title, updated_at FROM listings WHERE user_id = ? AND status = 'draft' ORDER BY updated_at DESC, id DESC");
 $draftStmt->execute([(int) $owner['id']]);
 $myDrafts = $draftStmt->fetchAll();
-render_header($isDraft ? 'Draft listing' : ($existing ? 'Edit listing' : 'New listing'));
+render_header($bookForm
+    ? ($isDraft ? 'Book draft' : ($existing ? 'Edit book' : 'Add a book'))
+    : ($isDraft ? 'Draft listing' : ($existing ? 'Edit listing' : 'New listing')));
 ?>
-<section class="form-page listing-form-page">
+<section class="form-page listing-form-page<?= $bookForm ? ' book-form' : '' ?>">
     <div class="listing-form-head">
-        <h1><?= $isDraft ? 'Finish your draft' : ($existing ? 'Edit listing' : 'List something') ?></h1>
+        <h1><?= $bookForm
+            ? ($isDraft ? 'Finish your book' : ($existing ? 'Edit your book' : 'Add a book'))
+            : ($isDraft ? 'Finish your draft' : ($existing ? 'Edit listing' : 'List something')) ?></h1>
         <details class="drafts-menu">
             <summary class="button small ghost">View drafts<?php if ($myDrafts): ?> <span class="badge"><?= count($myDrafts) ?></span><?php endif; ?></summary>
             <div class="drafts-menu-panel">
@@ -385,6 +457,15 @@ render_header($isDraft ? 'Draft listing' : ($existing ? 'Edit listing' : 'New li
             </div>
         </details>
     </div>
+    <?php if ($bookForm): ?>
+        <p class="lede book-form-lede"><?= feature_on('isbn_lookup')
+            ? 'Start with the ISBN and we\'ll fill in the title, author and cover. Then say what your copy is like, and whether to sell it, lend it, or both.'
+            : 'Say which book it is and what your copy is like, then whether to sell it, lend it, or both.' ?></p>
+        <p class="book-form-links">
+            <?php if (bookshelf_enabled()): ?><a href="bookshelf">&larr; Back to the Booknook</a> · <?php endif; ?>
+            <a href="<?= e($fullFormUrl) ?>">Not a book? Use the full form</a>
+        </p>
+    <?php endif; ?>
     <?php if ($listingOrg): ?>
         <p class="flash flash-info">Listed for <a href="organisation?id=<?= (int) $listingOrg['id'] ?>"><strong><?= e($listingOrg['name']) ?></strong></a>: it shows the organisation as the lister, and messages about it go to the organisation's shared inbox, where anyone who helps run it can answer.</p>
     <?php endif; ?>
@@ -430,10 +511,75 @@ render_header($isDraft ? 'Draft listing' : ($existing ? 'Edit listing' : 'New li
                 <a href="wanted?id=<?= (int) $forWanted['id'] ?>"><?= e($forWanted['title']) ?></a>. It'll be offered to them when you publish.</p>
         <?php endif; ?>
 
+        <?php if ($bookForm): $bookFields = $detailFieldCatalog[BOOK_CATEGORY] ?? []; ?>
+            <section class="form-group" aria-labelledby="form-book">
+                <h2 class="form-group-title" id="form-book">The book</h2>
+                <div class="form-card">
+                    <?php if (isset($bookFields['isbn'])) $detailField(BOOK_CATEGORY, 'isbn', $bookFields['isbn'], true); ?>
+                    <div class="form-row">
+                        <label for="title">Title</label>
+                        <input id="title" name="title" maxlength="120" value="<?= e($v['title']) ?>" required placeholder="As it's printed on the cover">
+                        <?= field_error($errors, 'title') ?>
+                    </div>
+                    <?php if (isset($bookFields['author'])) $detailField(BOOK_CATEGORY, 'author', ['label' => 'Author'] + $bookFields['author'], true); ?>
+                    <div class="form-row">
+                        <label for="category">Shelf</label>
+                        <select id="category" name="category" required>
+                            <?php foreach (book_genre_groups($cats[BOOK_CATEGORY]['subs'], false) as $groupName => $groupSubs): ?>
+                                <optgroup label="<?= e($groupName) ?>">
+                                    <?php foreach ($groupSubs as $sslug => $s): $val = BOOK_CATEGORY . '/' . $sslug; ?>
+                                        <option value="<?= e($val) ?>" <?= $v['category'] === $val ? 'selected' : '' ?>><?= e($s['name']) ?></option>
+                                    <?php endforeach; ?>
+                                </optgroup>
+                            <?php endforeach; ?>
+                        </select>
+                        <?= field_error($errors, 'category') ?>
+                        <?php // Kept for app.js, which shows the house-rule hints for the chosen category. ?>
+                        <p class="rule-hint" id="hint-new-only" hidden>House rule: this category is for new, unworn or sealed items only.</p>
+                        <p class="rule-hint" id="hint-washed" hidden></p>
+                        <p class="rule-hint" id="hint-service" hidden></p>
+                    </div>
+                </div>
+            </section>
+
+            <section class="form-group" aria-labelledby="form-copy">
+                <h2 class="form-group-title" id="form-copy">Your copy</h2>
+                <div class="form-card">
+                    <div class="form-row" id="condition-field">
+                        <label for="item_condition">Condition</label>
+                        <select id="item_condition" name="item_condition">
+                            <option value="">Choose…</option>
+                            <?php foreach (CONDITIONS as $c => $label): ?>
+                                <option value="<?= e($c) ?>" <?= $v['item_condition'] === $c ? 'selected' : '' ?>><?= e($label) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                        <?= field_error($errors, 'item_condition') ?>
+                    </div>
+                    <div id="category-details">
+                        <?php // Book wording here; the full form's books category also covers films and games.
+                        $bookPlaceholders = ['format' => 'e.g. paperback, hardback, graphic novel, zine', 'edition' => 'e.g. first edition, 2022 reprint'];
+                        foreach ($bookFields as $key => $field): if ($key === 'isbn' || $key === 'author') continue;
+                            if (isset($bookPlaceholders[$key])) $field['placeholder'] = $bookPlaceholders[$key];
+                            $detailField(BOOK_CATEGORY, $key, $field, !($field['subcategories'] ?? []) || in_array($selectedDetailSubcategory, $field['subcategories'], true));
+                        endforeach; ?>
+                    </div>
+                    <div class="form-row">
+                        <label for="description">About your copy</label>
+                        <textarea id="description" name="description" rows="5" maxlength="5000" required
+                                  placeholder="Any notes in the margins, a cracked spine, a signed page? Say what it's like, and why someone might love it."><?= e($v['description']) ?></textarea>
+                        <?= field_error($errors, 'description') ?>
+                    </div>
+                </div>
+            </section>
+        <?php endif; ?>
+
         <?php $maxPhotos = site_limit('max_photos'); $currentPhotos = $existing ? listing_photos((int) $existing['id']) : []; ?>
         <section class="form-group" aria-labelledby="form-photos">
             <h2 class="form-group-title" id="form-photos">Photos</h2>
             <div class="form-card">
+                <?php if ($bookForm): ?>
+                    <p class="form-card-intro">A photo of the front cover and the spine helps it stand out on the shelf<?= feature_on('isbn_lookup') ? '. If you look up the ISBN, we can add the publisher\'s cover for you' : '' ?>.</p>
+                <?php endif; ?>
                 <p class="hint form-card-intro" id="photos-limits">Optional, up to <?= $maxPhotos ?> JPEG/PNG/WebP/GIF, <?= round(config('max_upload_bytes') / 1048576) ?> MB each. JPEG/PNG/WebP stills are resized to 1600px and compressed; GIFs and animations are preserved<?= $existing ? '' : '. The first is the cover photo' ?>.</p>
                 <?php if ($currentPhotos): ?>
                     <p class="hint" id="photos-heading">The first photo is the cover. Use the arrows to change the order.</p>
@@ -484,6 +630,7 @@ render_header($isDraft ? 'Draft listing' : ($existing ? 'Edit listing' : 'New li
             </div>
         </section>
 
+        <?php if (!$bookForm): ?>
         <section class="form-group" aria-labelledby="form-about">
             <h2 class="form-group-title" id="form-about">About your item</h2>
             <div class="form-card">
@@ -547,38 +694,29 @@ render_header($isDraft ? 'Draft listing' : ($existing ? 'Edit listing' : 'New li
                     <?php foreach ($detailFieldCatalog as $detailCategory => $fields): ?>
                         <?php foreach ($fields as $key => $field):
                             $subcategories = $field['subcategories'] ?? [];
-                            $visible = $detailCategory === $selectedDetailCategory
-                                && (!$subcategories || in_array($selectedDetailSubcategory, $subcategories, true));
-                            $fieldId = 'detail-' . $detailCategory . '-' . $key;
-                            $maxLength = (int) ($field['max'] ?? 160);
-                            $value = $v['details'][$key] ?? '';
-                            ?>
-                            <div class="detail-field form-row" data-category="<?= e($detailCategory) ?>"
-                                 data-subcategories="<?= e(implode(',', $subcategories)) ?>" <?= $visible ? '' : 'hidden' ?>>
-                                <label for="<?= e($fieldId) ?>"><?= e($field['label']) ?> <span class="hint">optional</span></label>
-                                <?php if (($field['type'] ?? 'text') === 'textarea'): ?>
-                                    <textarea id="<?= e($fieldId) ?>" name="details[<?= e($key) ?>]" rows="3" maxlength="<?= $maxLength ?>"
-                                              placeholder="<?= e($field['placeholder'] ?? '') ?>"><?= e($value) ?></textarea>
-                                <?php else: ?>
-                                    <input id="<?= e($fieldId) ?>" name="details[<?= e($key) ?>]" maxlength="<?= $maxLength ?>"
-                                           value="<?= e($value) ?>" placeholder="<?= e($field['placeholder'] ?? '') ?>">
-                                <?php endif; ?>
-                                <?= field_error($errors, 'details_' . $key) ?>
-                            </div>
-                        <?php endforeach; ?>
+                            $detailField($detailCategory, $key, $field, $detailCategory === $selectedDetailCategory
+                                && (!$subcategories || in_array($selectedDetailSubcategory, $subcategories, true)));
+                        endforeach; ?>
                     <?php endforeach; ?>
                 </fieldset>
             </div>
         </section>
+        <?php endif; ?>
 
         <section class="form-group" aria-labelledby="form-pricing">
-            <h2 class="form-group-title" id="form-pricing">Type and price</h2>
+            <h2 class="form-group-title" id="form-pricing"><?= $bookForm ? 'Sell, lend or swap' : 'Type and price' ?></h2>
             <div class="form-card">
                 <fieldset id="kind-field">
-                    <legend>Type of listing <?= help_tip('Type of listing', 'For sale has a price. To swap says what you\'d like in return. Free is free to a good home. Time-swaps are for skills and help.', 'listing-an-item') ?></legend>
+                    <?php if ($bookForm): ?>
+                        <legend>What would you like to do with it? <?= help_tip('Selling and lending books', 'Sell it for a price, lend it for a while and get it back, swap it for something, or give it away. A book for sale can be lent too, until someone buys it.', 'booknook') ?></legend>
+                    <?php else: ?>
+                        <legend>Type of listing <?= help_tip('Type of listing', 'For sale has a price. To swap says what you\'d like in return. Free is free to a good home. Time-swaps are for skills and help.', 'listing-an-item') ?></legend>
+                    <?php endif; ?>
                     <div class="radio-row">
-                        <?php foreach (LISTING_KINDS as $k => $label): if ($k === 'time') continue; ?>
-                            <label class="radio"><input type="radio" name="kind" value="<?= e($k) ?>" <?= $v['kind'] === $k ? 'checked' : '' ?>> <?= e($label) ?></label>
+                        <?php $kindLabels = $bookForm ? ['sell' => 'Sell it', 'lend' => 'Lend it', 'swap' => 'Swap it', 'free' => 'Give it away'] : LISTING_KINDS; ?>
+                        <?php foreach ($kindLabels as $k => $label): if ($k === 'time') continue; ?>
+                            <?php // "To borrow" is for books only: app.js shows it when a book category is chosen. ?>
+                            <label class="radio"<?= $k === 'lend' ? ' id="kind-lend-option"' . (str_starts_with((string) $v['category'], BOOK_CATEGORY . '/') && bookshelf_enabled() ? '' : ' hidden') : '' ?>><input type="radio" name="kind" value="<?= e($k) ?>" <?= $v['kind'] === $k ? 'checked' : '' ?>> <?= e($label) ?></label>
                         <?php endforeach; ?>
                     </div>
                     <?= field_error($errors, 'kind') ?>
@@ -586,7 +724,7 @@ render_header($isDraft ? 'Draft listing' : ($existing ? 'Edit listing' : 'New li
                 <div id="price-field">
                     <div class="form-row">
                         <label for="price">Price (<?= e(config('currency')) ?>)</label>
-                        <input id="price" name="price" inputmode="decimal" value="<?= e($v['price']) ?>" placeholder="e.g. 8">
+                        <input id="price" name="price" inputmode="decimal" value="<?= e($v['price']) ?>" placeholder="<?= $bookForm ? 'e.g. 4' : 'e.g. 8' ?>">
                         <?= field_error($errors, 'price') ?>
                     </div>
 
@@ -652,9 +790,24 @@ render_header($isDraft ? 'Draft listing' : ($existing ? 'Edit listing' : 'New li
                         <span>I understand lifts must be free (no money, petrol money or anything else in return), and I've checked my car insurance covers me giving lifts to people I meet through this site</span></label>
                     <?= field_error($errors, 'lift_terms') ?>
                 </div>
+                <?php if (bookshelf_enabled()): $isBookForm = str_starts_with((string) $v['category'], BOOK_CATEGORY . '/'); ?>
+                    <div id="lend-field" class="lend-field"<?= $isBookForm && in_array($v['kind'], ['sell', 'lend'], true) ? '' : ' hidden' ?>>
+                        <label class="check" id="lendable-option"<?= $v['kind'] === 'sell' ? '' : ' hidden' ?>><input type="checkbox" name="lendable" value="1" <?= !empty($v['lendable']) && $v['kind'] === 'sell' ? 'checked' : '' ?>>
+                            <span>It can be borrowed too, until someone buys it</span></label>
+                        <div class="form-row" id="loan-length-field">
+                            <label for="loan_max_days">Lend it for up to <?= help_tip('Lending books', 'People ask to borrow it from the Booknook. You say yes or no to each request, and mark it returned when you have it back. While it\'s out on loan, nobody can buy it.', 'booknook') ?></label>
+                            <select id="loan_max_days" name="loan_max_days">
+                                <?php foreach (BOOK_LOAN_LENGTHS as $days => $label): ?>
+                                    <option value="<?= $days ?>" <?= (int) ($v['loan_max_days'] ?? BOOK_LOAN_DEFAULT_DAYS) === $days ? 'selected' : '' ?>><?= e($label) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                            <?= field_error($errors, 'loan_max_days') ?>
+                        </div>
+                    </div>
+                <?php endif; ?>
                 <div class="form-row" id="swap-field">
                     <label for="swap_for"><span id="swap-label">What would you like in return?</span> <span class="hint">optional</span></label>
-                    <input id="swap_for" name="swap_for" maxlength="300" value="<?= e($v['swap_for']) ?>" placeholder="e.g. size 12 jeans, or anything in Home and living">
+                    <input id="swap_for" name="swap_for" maxlength="300" value="<?= e($v['swap_for']) ?>" placeholder="<?= $bookForm ? 'e.g. another book by the same author, or any zine' : 'e.g. size 12 jeans, or anything in Home and living' ?>">
                 </div>
             </div>
         </section>
@@ -705,7 +858,7 @@ render_header($isDraft ? 'Draft listing' : ($existing ? 'Edit listing' : 'New li
 
         <?php /* Filled in by app.js as the form changes; just advice, never required. */ ?>
         <section class="listing-tips" id="listing-tips" aria-labelledby="listing-tips-heading" hidden
-                 data-brand-keys="<?= e(implode(',', BRAND_DETAIL_KEYS)) ?>" data-colour-keys="<?= e(implode(',', COLOUR_DETAIL_KEYS)) ?>">
+                 data-brand-keys="<?= e(implode(',', BRAND_DETAIL_KEYS)) ?>" data-book-category="<?= e(BOOK_CATEGORY) ?>" data-colour-keys="<?= e(implode(',', COLOUR_DETAIL_KEYS)) ?>">
             <h2 id="listing-tips-heading">Help people find it</h2>
             <ul id="listing-tips-list"></ul>
         </section>

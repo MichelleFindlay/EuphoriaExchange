@@ -314,6 +314,7 @@ $facetList = function (string $param, string $current, string $anyLabel, string 
 
     <div class="browse-head">
         <h1><?= e($heading) ?> <span class="count"><?= $total ?> <?= $total === 1 ? 'listing' : 'listings' ?></span></h1>
+        <?php if ($cat === BOOK_CATEGORY && bookshelf_enabled()): ?><p class="browse-bookshelf-link"><a href="bookshelf">See books in the Booknook</a>, where you can borrow them too.</p><?php endif; ?>
         <div class="browse-head-tools">
             <?php if ($canSaveSearch): ?>
                 <form method="post" action="saved-action" class="save-search-form">

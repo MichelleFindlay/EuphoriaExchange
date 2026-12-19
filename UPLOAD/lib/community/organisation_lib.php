@@ -189,6 +189,16 @@ function member_organisations(int $userId): array
     return $stmt->fetchAll();
 }
 
+/**
+ * The approved organisations a member can list things for (they help run them), for "Add a book
+ * for…" choices. listing-form.php checks again when it's used.
+ */
+function member_listing_organisations(int $userId): array
+{
+    return array_values(array_filter(member_organisations($userId), static fn (array $o): bool =>
+        $o['status'] === 'approved' && $o['account_id'] !== null && organisation_can($o, 'edit')));
+}
+
 /** The approved organisations shown on a member's profile (the ones its owners show them on). */
 function member_shown_organisations(int $userId): array
 {

@@ -32,6 +32,8 @@ const FEATURE_SWITCHES = [
     'reply_time'       => ['“Usually replies within…” on profiles', 'Worked out from message times (only for members who show their last seen time).'],
     'gifs'             => ['GIFs in messages', 'A GIF button in conversations, from GIPHY (free; add your API key below). GIFs are stored like message photos.'],
     'discord_dm'       => ['Discord direct messages for verified members', 'Members linked with Discord (and with the role) also get their notifications as a DM from your bot. Needs Discord verification with a bot token; members can switch it off.'],
+    'bookshelf'        => ['The Booknook, and lending books', 'A Booknook page showing books on shelves, and books that can be borrowed as well as (or instead of) sold, with requests, due dates and reminders. Switching it off hides the page and lending; loans already running carry on.'],
+    'isbn_lookup'      => ['Look up books by ISBN', 'When listing a book, fills in its title, author and cover from Open Library (openlibrary.org). Only the ISBN is sent, from the server.'],
     'offline_messages' => ['Keep recent conversations readable offline', 'Saves a copy of recently opened conversations on members’ own devices. Switch off if members share devices.'],
 ];
 

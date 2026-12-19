@@ -28,6 +28,7 @@ require __DIR__ . '/../UPLOAD/lib/listings/saved_search_lib.php';
 require __DIR__ . '/../UPLOAD/lib/listings/size_lib.php';
 require __DIR__ . '/../UPLOAD/lib/listings/discovery_lib.php';
 require __DIR__ . '/../UPLOAD/lib/listings/offer_lib.php';
+require __DIR__ . '/../UPLOAD/lib/listings/book_lib.php';
 require __DIR__ . '/../UPLOAD/lib/notify/push_lib.php';
 require __DIR__ . '/../UPLOAD/lib/notify/notification_lib.php';
 require __DIR__ . '/../UPLOAD/lib/core/image_meta_lib.php';
@@ -1184,5 +1185,28 @@ $assert(isset(ORGANISATION_LOG_ACTIONS['picture'], ORGANISATION_LOG_ACTIONS['cov
     'every organisation activity has a name to show');
 $assert(is_organisation_account(['is_system' => 2]) && !is_organisation_account(['is_system' => 1]) && !is_organisation_account(['is_system' => 0])
     && !is_organisation_account(null), 'an organisation\'s account is told apart from the site\'s own account and members');
+
+// The bookshelf (books to buy or borrow).
+$assert(isbn_normalise('978-0-306 40615-7') === '9780306406157' && isbn_normalise('0-8044-2957-x') === '080442957X', 'ISBNs are read with or without dashes and spaces');
+$assert(isbn_valid('9780306406157') && isbn_valid('0306406152') && isbn_valid('080442957X'), 'real ISBN-13s and ISBN-10s (with a final X) pass their check digit');
+$assert(!isbn_valid('9780306406158') && !isbn_valid('0306406153') && !isbn_valid('12345') && !isbn_valid('9990306406157'), 'ISBNs with the wrong check digit or length are refused');
+$assert(book_status(['status' => 'active', 'kind' => 'sell', 'lendable' => 0]) === 'sale' && book_status(['status' => 'active', 'kind' => 'sell', 'lendable' => 1]) === 'both'
+    && book_status(['status' => 'active', 'kind' => 'lend', 'lendable' => 1]) === 'borrow', 'a book is for sale, to borrow, or both');
+$assert(book_status(['status' => 'active', 'kind' => 'sell', 'lendable' => 1], '2027-01-10') === 'on_loan' && book_status(['status' => 'done', 'kind' => 'sell'], '2027-01-10') === 'sold'
+    && book_status(['status' => 'active', 'kind' => 'lend', 'paused_at' => '2026-12-01 10:00:00']) === 'away', 'a sold book shows Sold even if a loan was open; one out shows On loan; one put away shows Not available');
+foreach (['sale', 'borrow', 'both', 'on_loan', 'sold', 'away'] as $bookStatus) {
+    $assert(isset(BOOK_STATUSES[$bookStatus]), "book status {$bookStatus} has a badge");
+}
+$assert(array_keys(book_loan_choices(21)) === [7, 14, 21] && book_loan_choices(3) === [], 'a borrower can ask for a loan up to the owner\'s longest');
+$assert(isset(BOOK_LOAN_LENGTHS[BOOK_LOAN_DEFAULT_DAYS]), 'the usual loan length is one of the choices');
+$assert(borrower_record_text(['returned' => 0, 'late' => 0, 'on_loan' => 0, 'overdue' => 0]) === 'Hasn\'t borrowed a book here before.', 'a first-time borrower is said to be new');
+$assert(borrower_record_text(['returned' => 3, 'late' => 1, 'on_loan' => 1, 'overdue' => 1]) === 'Has borrowed 3 books; 1 came back late. Borrowing 1 now (1 overdue).', 'an owner sees late and overdue books in the borrowing record');
+$assert(book_offer_text(['kind' => 'lend', 'lendable' => 1, 'loan_max_days' => 14, 'price_pence' => null]) === 'Borrow for up to 2 weeks', 'a book to borrow says for how long');
+$assert(book_offer_text(['kind' => 'lend', 'lendable' => 0, 'loan_max_days' => null, 'price_pence' => null]) === 'To borrow', 'a book to borrow with no length still says so');
+$assert(subcategory_rules('books', 'memoirs')['lendable'] === true && subcategory_rules('clothing', 'tops')['lendable'] === false, 'only books can be lent');
+$assert(isset(LISTING_KINDS['lend'], FEATURE_SWITCHES['bookshelf'], FEATURE_SWITCHES['isbn_lookup']), 'books to borrow, the bookshelf and the ISBN lookup are listed');
+$assert(listing_card_price(['kind' => 'lend', 'price_pence' => null]) === 'To borrow', 'a card for a book to borrow says so');
+$assert(book_spine_classes(['id' => 5, 'title' => 'Gender Outlaw']) === book_spine_classes(['id' => 5, 'title' => 'Gender Outlaw'])
+    && preg_match('/^spine-c[0-7] spine-h[0-4] spine-w[0-3]$/', book_spine_classes(['id' => 9, 'title' => str_repeat('Long title ', 20)])) === 1, 'a book\'s spine looks the same every time and stays within the styles');
 
 fwrite(STDOUT, "Passed {$checks} regression checks.\n");

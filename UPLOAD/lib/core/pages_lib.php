@@ -139,6 +139,7 @@ function default_policy_text(string $page): string
 - The sizes you save privately to filter listings, and the specific swap-event dates you RSVP to.
 - Messages you send to other members through the site, including any photos you add to them (only you, the member you're talking to and, if a message is reported, admins and moderators can see these), reactions you add, and the away message you show while taking a break. A message you delete is hidden from the other member but kept, so moderators can still see it if the conversation is reported; it goes when your account does.
 - Organisation profiles you ask for or help run: the profile and its picture, your role, whether you're shown on it, and the note you send the team when asking for one (only the team sees that note). Messages about an organisation's listings can be read by everyone who runs it, and they can see which of them wrote each reply. An organisation's owners (and the site's admins) can see its activity: who changed its profile, who runs it and its listings, and when. It names members as they were called at the time, and is deleted with the organisation; if you delete your account, entries about you leaving don't name you.
+- Books you lend or borrow: your requests and their notes, the owner's answer, and when a book was lent, due back and returned. A book's owner (and, for an organisation's book, the people running it) sees how many books you've borrowed here and whether they came back on time. Looking up a book by its ISBN sends only the ISBN to Open Library (openlibrary.org), from the site.
 - Wanted posts you make, and whether you said a meet-up went well. Only a count of good swaps is shown on profiles, never who said so.
 - Whether you've turned on discreet mode for emails and alerts.
 - If you enable browser or mobile push notifications: a device subscription endpoint and encryption keys used to deliver notifications to that device.
@@ -377,6 +378,18 @@ On Account → Sizes, *Tell me when something in my sizes is listed* sets up an 
 ## Wanted posts
 
 If the site has wanted posts switched on, you can post what you're looking for, such as an item in your size or a lift to an appointment. Others can offer one of their listings, and you'll be told when something new matching your post is listed.
+
+## Booknook
+
+The **Booknook** (in the main links, the footer, and on the Books category) shows members' books as spines on shelves, grouped by genre, by who's offering them, or by when they were added. Point at a book, or tab to it, to see its cover, author and status; on a phone, tap once to see it and again to open it. *Grid* and *List* show the same books another way, and you can search by title, author or ISBN and filter by what's available to buy or borrow, genre, condition and price.
+
+Each book has a badge: **For sale**, **To borrow**, **Buy or borrow**, **On loan** (with the date it's due back) or **Sold** (sold books stay on the shelf for a week).
+
+**Listing a book.** List it in the Books category. Type its ISBN and press *Look up this ISBN* to fill in the title and author, and add its cover, from Open Library: only the ISBN is sent, from the site, not from your device. Choose *To borrow* to lend it, or *For sale* and tick *It can be borrowed too, until someone buys it*, and choose how long people can borrow it for. *Put away for now* on its page takes it off the shelf without deleting it.
+
+**Borrowing a book.** On its page, choose how long you'd like it for, add a note if you like, and press *Request to borrow*. Its owner says yes or no (they can see how many books you've borrowed here before, and whether they came back on time), and you'll get a notification either way. If it's yes, message them to arrange collecting it. You'll get a reminder two days before it's due back, and another if it's late. If a book is out on loan, press *Tell me when it's back* to join its waitlist. Books on loan can't be bought until they're back. Nothing is paid through the site and there are no deposits: arrange collecting and giving back in your messages, and meet somewhere public.
+
+**Lending a book.** Requests show on the book's page and in *Borrowing and lending* (in the account menu). Press *Lend it* to say yes: anyone else who asked is told it's been lent, and put on its waitlist. When you have it back, press *Mark as returned*, and anyone waiting is told. *Give them another week* moves the due date on. If you sell a book that's out on loan (to the borrower, say), the loan ends.
 
 ## Organisations
 

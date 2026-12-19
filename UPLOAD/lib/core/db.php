@@ -40,7 +40,7 @@ function db(): PDO
 }
 
 /** Bump this whenever schema.sql changes, so existing sites upgrade themselves. */
-const SCHEMA_VERSION = 61; // 42: typing_states; 43: message_reactions (both created from schema.sql); 44: hidden_badges; 45: admin options; 46: Discord DMs; 47: any emoji as a reaction; 48: photo fingerprints, starred messages, meet-up place cards, price history; 49: offer cards in conversations; 50: snoozed conversations, member_quick_replies (from schema.sql); 51: private conversation notes, evening-before meet-up reminders, away auto-reply; 52: reservations that end; 53: offer reminders; 54: room for any badge given by hand; 55: the site's own account; 56: meet-up suggestions as cards in the conversation; 57: Discord notification choices; 58: organisations, organisation_members (from schema.sql); 59: organisation pictures, accounts and shared inboxes; 60: organisation cover images; 61: organisation_log (from schema.sql)
+const SCHEMA_VERSION = 62; // 42: typing_states; 43: message_reactions (both created from schema.sql); 44: hidden_badges; 45: admin options; 46: Discord DMs; 47: any emoji as a reaction; 48: photo fingerprints, starred messages, meet-up place cards, price history; 49: offer cards in conversations; 50: snoozed conversations, member_quick_replies (from schema.sql); 51: private conversation notes, evening-before meet-up reminders, away auto-reply; 52: reservations that end; 53: offer reminders; 54: room for any badge given by hand; 55: the site's own account; 56: meet-up suggestions as cards in the conversation; 57: Discord notification choices; 58: organisations, organisation_members (from schema.sql); 59: organisation pictures, accounts and shared inboxes; 60: organisation cover images; 61: organisation_log (from schema.sql); 62: the bookshelf: books to borrow, book_loans and book_waitlist (from schema.sql)
 
 /**
  * Creates the tables from schema.sql the first time the site runs, and
@@ -552,6 +552,18 @@ function run_schema_upgrade(PDO $pdo): void
     }
     if ($pdo->query("SHOW COLUMNS FROM messages LIKE 'sent_by'")->fetchColumn() === false) {
         $pdo->exec('ALTER TABLE messages ADD COLUMN sent_by INT UNSIGNED NULL AFTER hidden_by');
+    }
+
+    // Upgrade: the bookshelf. Books to borrow ('lend', or 'sell' and lendable), the longest loan
+    // offered, and books put away for now (book_loans and book_waitlist come from schema.sql).
+    $kindColumn = $pdo->query("SHOW COLUMNS FROM listings LIKE 'kind'")->fetch();
+    if ($kindColumn && !str_contains((string) $kindColumn['Type'], "'lend'")) {
+        $pdo->exec("ALTER TABLE listings MODIFY kind ENUM('sell','swap','free','time','lend') NOT NULL");
+    }
+    if ($pdo->query("SHOW COLUMNS FROM listings LIKE 'lendable'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE listings ADD COLUMN lendable TINYINT(1) NOT NULL DEFAULT 0 AFTER removed_from,
+            ADD COLUMN loan_max_days SMALLINT UNSIGNED NULL AFTER lendable,
+            ADD COLUMN paused_at DATETIME NULL AFTER loan_max_days');
     }
 
     // Upgrade: a full-text index for search. If the database can't make one, search keeps

@@ -354,6 +354,8 @@ function render_header(string $title): void
                 <?= $nav('./', 'Browse') ?>
                 <?php if (wanted_enabled()): ?><?= $nav('wanted', 'Wanted') ?><?php endif; ?>
                 <?php if (can_view_meetups()): ?><?= $nav('meetups', 'Events & Places') ?><?php endif; ?>
+                <?php // Not in the phone tab bar (it's full): members get a book icon in the top bar there, and the footer and Books category link to it. ?>
+                <?php if (bookshelf_enabled() && ($user || !members_only())): ?><a class="nav-wide-only" href="bookshelf"<?= $page === 'bookshelf' ? ' aria-current="page"' : '' ?>>Booknook</a><?php endif; ?>
                 <?php if ($user && !is_approved($user)): ?>
                     <?= $nav('account-status', 'My account') ?>
                 <?php elseif ($user): ?>
@@ -378,6 +380,15 @@ function render_header(string $title): void
                             </button>
                         </form>
                     <?php else: ?>
+                        <?php // Phones only: the Booknook's text link is hidden there, as the tab bar along the bottom is full. ?>
+                        <?php if (bookshelf_enabled()): ?>
+                            <a class="icon-nav nav-phone-only" href="bookshelf" aria-label="Booknook" title="Booknook" <?= in_array($page, ['bookshelf', 'loans'], true) ? 'aria-current="page"' : '' ?>>
+                                <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
+                                    <path d="M4 4h6a2 2 0 0 1 2 2v14a2 2 0 0 0-2-2H4zM20 4h-6a2 2 0 0 0-2 2v14a2 2 0 0 1 2-2h6z"></path>
+                                </svg>
+                                <span class="sr-only">Booknook</span>
+                            </a>
+                        <?php endif; ?>
                         <a class="icon-nav" href="messages" aria-label="Messages" title="Messages" <?= $page === 'messages' ? 'aria-current="page"' : '' ?>>
                             <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
                                 <path d="M3 5h18v14H3zM3 12h5l2 3h4l2-3h5"></path>
@@ -409,6 +420,7 @@ function render_header(string $title): void
                                         <li><a href="<?= e(account_url($sectionKey)) ?>"<?= $page === 'account' && ($_GET['section'] ?? 'profile') === $sectionKey ? ' aria-current="page"' : '' ?>><?= e($sectionLabel) ?></a></li>
                                     <?php endforeach; ?>
                                     <li><a href="organisations"<?= in_array($page, ['organisations', 'organisation', 'organisation-form'], true) ? ' aria-current="page"' : '' ?>>Organisations</a></li>
+                                    <?php if (bookshelf_enabled()): ?><li><a href="loans"<?= $page === 'loans' ? ' aria-current="page"' : '' ?>>Borrowing and lending</a></li><?php endif; ?>
                                 </ul>
                                 <form method="post" action="logout" class="account-panel-logout">
                                     <?= csrf_field() ?>
@@ -510,7 +522,7 @@ function render_footer(): void
     <div class="wrap">
         <div class="footer-inner">
             <p>Buy, sell and swap in person. Be kind, be honest, stay safe, and give back.<br>
-                <a href="help">Help</a><?php if ($user || !members_only()): ?> · <a href="organisations">Organisations</a><?php endif; ?> · <a href="accessibility">Accessibility</a> · <a href="rules">House rules and safety tips</a> · <a href="terms">Terms and conditions</a> · <a href="privacy">Privacy policy</a><?php if (!$user && setting('demo_enabled') === '1'): ?> · <a href="demo">Demo</a><?php endif; ?></p>
+                <a href="help">Help</a><?php if ($user || !members_only()): ?> · <a href="organisations">Organisations</a><?php if (bookshelf_enabled()): ?> · <a href="bookshelf">Booknook</a><?php endif; ?><?php endif; ?> · <a href="accessibility">Accessibility</a> · <a href="rules">House rules and safety tips</a> · <a href="terms">Terms and conditions</a> · <a href="privacy">Privacy policy</a><?php if (!$user && setting('demo_enabled') === '1'): ?> · <a href="demo">Demo</a><?php endif; ?></p>
             <div class="footer-actions">
                 <?php if ($user && can_moderate($user)): $isModerator = is_moderator($user) && !is_admin($user); $pendingReview = pending_count() + ($isModerator ? 0 : pending_member_count()) + (moderator_can($user, 'organisations') ? pending_organisation_count() : 0); ?>
                     <a class="button small" href="admin"<?= basename($_SERVER['SCRIPT_NAME'] ?? '', '.php') === 'admin' ? ' aria-current="page"' : '' ?>><?= $isModerator ? 'Moderation' : 'Admin' ?><?= $pendingReview ? ' <span class="badge" title="Items waiting for review">' . $pendingReview . '</span>' : '' ?></a>
@@ -1021,8 +1033,9 @@ function listing_card_price(array $l): string
         'free' => 'Free',
         'swap' => 'Swap',
         'time' => 'Time-swap',
+        'lend' => 'To borrow',
         default => '',
-    };
+    } . (($l['kind'] === 'sell' && !empty($l['lendable'])) ? ' · or borrow' : '');
 }
 
 /**
@@ -1094,6 +1107,7 @@ function listing_price_label(array $l): string
         'free' => 'Free',
         'swap' => $l['swap_for'] !== '' ? 'Swap for: ' . e($l['swap_for']) : 'Open to swaps',
         'time' => $l['swap_for'] !== '' ? 'In return: ' . e($l['swap_for']) : 'Time-swap',
+        'lend' => 'To borrow' . (!empty($l['loan_max_days']) ? ' (up to ' . e(book_loan_length_label((int) $l['loan_max_days'])) . ')' : ''),
         default => '',
-    };
+    } . (($l['kind'] === 'sell' && !empty($l['lendable'])) ? ' · or borrow it' : '');
 }

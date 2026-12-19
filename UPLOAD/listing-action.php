@@ -37,10 +37,17 @@ if (str_starts_with($action, 'bulk_')) {
     $plural = static fn (int $n, string $what): string => $n . ' ' . $what . ($n === 1 ? '' : 's');
     switch ($action) {
         case 'bulk_done':
+            // Which of them are live now (their own): those are the ones about to be marked sold.
+            $liveStmt = db()->prepare("SELECT id FROM listings WHERE id IN ($placeholders) AND user_id = ? AND status = 'active'");
+            $liveStmt->execute($owned);
+            $selling = array_map('intval', $liveStmt->fetchAll(PDO::FETCH_COLUMN));
             $stmt = db()->prepare("UPDATE listings SET status = 'done', reserved = 0, updated_at = CURRENT_TIMESTAMP
                 WHERE id IN ($placeholders) AND user_id = ? AND status = 'active'");
             $stmt->execute($owned);
             $n = $stmt->rowCount();
+            foreach ($selling as $soldId) {
+                book_end_loans($soldId, 'sold'); // a book: any loan is over, and its waitlist is told
+            }
             flash($n ? 'success' : 'error', $n ? 'Marked ' . $plural($n, 'listing') . ' as sold.' : 'None of those listings were live, so nothing was marked as sold.');
             break;
         case 'bulk_renew':
@@ -59,10 +66,15 @@ if (str_starts_with($action, 'bulk_')) {
             break;
         case 'bulk_delete':
             // Undoable for a few minutes (the "Undo" bar on the next page), then cleaned up for good.
-            $stmt = db()->prepare("SELECT id FROM listings WHERE id IN ($placeholders) AND user_id = ? AND status <> 'removed'");
+            // Books out on loan are left (they stay until they're back).
+            $stmt = db()->prepare("SELECT id FROM listings WHERE id IN ($placeholders) AND user_id = ? AND status <> 'removed'
+                AND NOT EXISTS (SELECT 1 FROM book_loans ol WHERE ol.listing_id = listings.id AND ol.status = 'on_loan')");
             $stmt->execute($owned);
             $removedIds = array_values(array_filter(array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN)), 'remove_listing_with_undo'));
             if ($removedIds) {
+                foreach ($removedIds as $removedId) {
+                    book_end_loans($removedId, 'removed');
+                }
                 offer_undo_removal($removedIds);
             } else {
                 flash('error', 'Those listings could not be found.');
@@ -159,6 +171,7 @@ switch ($action) {
             redirect($returnTo);
         }
         $logOrg('marked as sold' . ($buyerId ? ' to ' . $partners[$buyerId] : ''));
+        book_end_loans($id, 'sold'); // a book: any loan is over, and its waitlist is told
         $told = announce_listing_sold($listing, $seller, $buyerId, !empty($_POST['tell_others']));
         flash('success', 'Marked as sold' . ($buyerId ? ' to ' . $partners[$buyerId] : '') . '.'
             . ($told ? ' We\'ve let ' . $told . ($told === 1 ? ' other person' : ' other people') . ' who asked know it\'s gone.' : ''));
@@ -196,8 +209,14 @@ switch ($action) {
             : 'Availability confirmed. Your listing remains visible.');
         redirect($returnTo);
     case 'delete':
+        // A book out on loan stays until it's back (or sold), so the loan isn't lost.
+        if (book_current_loan($id)) {
+            flash('error', 'This book is out on loan. Mark it returned (or sold) before removing it.');
+            redirect($returnTo);
+        }
         // Undoable for a few minutes (the "Undo" bar on the next page), then cleaned up for good.
         if (remove_listing_with_undo($id)) {
+            book_end_loans($id, 'removed');
             offer_undo_removal([$id]);
             $logOrg('deleted');
         }
