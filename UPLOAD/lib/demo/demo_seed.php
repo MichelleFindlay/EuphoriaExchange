@@ -170,8 +170,8 @@ function demo_seed(PDO $pdo): void
     $L += $B;
 
     /* ---------- An organisation with its own lending library (organisation_lib.php) ---------- */
-    // A reading circle run by Sam, with Alex helping (so visitors see "+ Add a book" ask whose book it is,
-    // and the circle's requests in Borrowing and lending). Its books belong to its own account, made
+    // A reading circle run by Sam and Alex, both owners (so visitors, who are Alex, see "+ Add a book" ask
+    // whose book it is, the circle's requests in Borrowing and lending, and its activity page). Its books belong to its own account, made
     // as organisation_account_id() makes one.
     $circle = $ins('organisations', ['name' => 'Rainbow Reading Circle', 'kind' => 'group', 'area' => 'Stroud',
         'description' => "A friendly book group for trans and queer readers. We meet on the last Thursday of the month, and lend our shared shelf of books to anyone in the community.\n\nBorrow as many as you like, and bring them back to any meeting.",
@@ -183,7 +183,7 @@ function demo_seed(PDO $pdo): void
         'email_notify_listing_availability' => 0, 'email_notify_wanted' => 0, 'discord_dm' => 0, 'created_at' => $ago(24 * 90)]);
     $pdo->prepare('UPDATE organisations SET account_id = ? WHERE id = ?')->execute([$circleAccount, $circle]);
     $ins('organisation_members', ['organisation_id' => $circle, 'user_id' => $sam, 'role' => 'owner', 'created_at' => $ago(24 * 95), 'accepted_at' => $ago(24 * 95)]);
-    $ins('organisation_members', ['organisation_id' => $circle, 'user_id' => $alex, 'role' => 'manager', 'invited_by' => $sam,
+    $ins('organisation_members', ['organisation_id' => $circle, 'user_id' => $alex, 'role' => 'owner', 'invited_by' => $sam,
         'created_at' => $ago(24 * 60), 'accepted_at' => $ago(24 * 59)]);
     $C = [];
     foreach ([
@@ -209,7 +209,7 @@ function demo_seed(PDO $pdo): void
     // Its activity page (organisation-log.php), as the real actions write it.
     foreach ([
         [$sam, 'asked', '', 24 * 95, false], [null, 'approved', '', 24 * 90, true], [$sam, 'invited', 'Alex (manager)', 24 * 60, false],
-        [$alex, 'joined', '', 24 * 59, false],
+        [$alex, 'joined', '', 24 * 59, false], [$sam, 'role_changed', 'Alex is now an owner', 24 * 30, false],
         [$sam, 'listing_added', 'Detransition, Baby (#' . $C['detransition'] . ')', 400, false],
         [$alex, 'listing_added', 'Stone Fruit (#' . $C['stonefruit'] . ')', 120, false],
         [$sam, 'listing_changed', 'Detransition, Baby (#' . $C['detransition'] . '): lent until ' . book_due_label($day(12)), 24 * 15, false],
