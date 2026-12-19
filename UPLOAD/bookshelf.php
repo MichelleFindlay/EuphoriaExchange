@@ -13,7 +13,7 @@ require_member_if_locked();
 if (!bookshelf_enabled()) {
     http_response_code(404);
     render_header('Not found');
-    echo '<div class="empty"><h1>Page not found</h1><p><a href="./">Back to browsing</a></p></div>';
+    echo '<div class="empty">' . site_cat('page', '{Cat} may have knocked it off the table.', ['peek']) . '<h1>Page not found</h1><p><a href="./">Back to browsing</a></p></div>';
     render_footer();
     exit;
 }
@@ -233,7 +233,7 @@ render_header('Booknook');
         <?php if ($books): ?><?= bookshelf_decor('bookend') ?><?php endif; ?>
         <?php // The rest of the last shelf: things drop out (by container query) as it fills up. ?>
         <li class="shelf-space<?= $books ? '' : ' is-empty' ?>">
-            <?= bookshelf_cat() ?>
+            <?= cat_shown_to($viewer, 'booknook') ? bookshelf_cat(bookshelf_cat_skin($viewer), (string) ($viewer['cat_name'] ?? '')) : '' ?>
             <span class="ghost-spines" aria-hidden="true"><span></span><span></span><span></span></span>
             <?php if ($member): ?>
                 <a class="shelf-space-sign" href="<?= e($addLink) ?>"><?= $books ? '+ Add a book' : 'Be the first book on the shelf' ?></a>

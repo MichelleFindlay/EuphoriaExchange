@@ -3585,6 +3585,12 @@ a.shelf-space-sign:focus-visible { outline: 3px solid var(--accent); outline-off
 .shelf-cat.is-purring .cat-purr { display: inline; }
 .shelf-cat.is-chomping .cat-mouth-shut { display: none; }
 .shelf-cat.is-chomping .cat-mouth-open, .shelf-cat.is-chomping .cat-chomp-word { display: inline; }
+.cat-name { display: none; font: italic 700 15px Georgia, serif; fill: #f3dc9c; paint-order: stroke; stroke: rgba(20, 12, 8, .65); stroke-width: 3px; }
+.shelf-cat.is-peeking .cat-name, .shelf-cat.is-awake .cat-name { display: inline; }
+.cat-lick { display: none; transform-box: view-box; transform-origin: 50px 95px; }
+.shelf-cat.is-licking:not(.is-chomping) .cat-lick { display: inline; animation: cat-lick .32s ease-in-out infinite alternate; }
+.shelf-cat.is-licking:not(.is-chomping) .cat-mouth-shut { display: none; }
+@keyframes cat-lick { from { transform: scaleY(.35); } to { transform: scaleY(1.1); } }
 .cat-purr, .cat-chomp-word { font: 700 14px Georgia, serif; fill: #f3dc9c; transform-box: fill-box; }
 .cat-chomp-word { font-size: 17px; fill: #ffd0dc; }
 /* Everything turns about a fixed point in the drawing (view-box), so the parts stay joined: each ear
@@ -3601,6 +3607,9 @@ a.shelf-space-sign:focus-visible { outline: 3px solid var(--accent); outline-off
 .shelf-cat.is-awake .cat-ear-right { transform: rotate(6deg); }
 .shelf-cat.is-awake .cat-head { transform: rotate(-4deg) translateY(-2px); }
 .shelf-cat.is-awake .cat-tail { animation: cat-tail-swish .9s ease-in-out infinite alternate; }
+.shelf-cat [data-cat-tail] { cursor: pointer; }
+.shelf-cat.is-flicking .cat-tail { animation: cat-tail-flick .3s ease-in-out infinite alternate; }
+@keyframes cat-tail-flick { from { transform: rotate(-11deg); } to { transform: rotate(7deg); } }
 .shelf-cat.is-purring .cat-all { animation: cat-purr-rumble .09s linear infinite; }
 .shelf-cat.is-purring .cat-purr { animation: cat-purr-float 1.6s ease-out infinite; }
 .shelf-cat.is-chomping .cat-mouth-open { transform-origin: 50% 0; animation: cat-chomp .26s ease-in-out infinite alternate; }
@@ -3610,6 +3619,193 @@ a.shelf-space-sign:focus-visible { outline: 3px solid var(--accent); outline-off
 @keyframes cat-purr-rumble { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(.5px, -.4px); } }
 @keyframes cat-purr-float { 0% { opacity: 0; transform: translateY(4px); } 25% { opacity: 1; } 100% { opacity: 0; transform: translateY(-8px); } }
 @keyframes cat-chomp { from { transform: scaleY(.25); } to { transform: scaleY(1); } }
+/* The cat's breeds (BOOKSHELF_CAT_SKINS in book_lib.php). Every part of the drawing takes its colour
+   from these variables, so a breed is just a set of them; the grey tabby is the default. Markings
+   only some breeds have (patches, points, a blaze, ear tufts) are hidden unless the breed shows them. */
+.shelf-cat, .cat-face {
+    --cat-fur-1: #776e89; --cat-fur-2: #5a5169; --cat-fur-3: #3f384b; --cat-haunch: #5f566f;
+    --cat-stripe: #3a3346; --cat-stripe-op: .7; --cat-sheen: #8c84a0;
+    --cat-chest: #a59dba; --cat-chest-2: #8c84a0; --cat-chin: #9b93ae; --cat-toe: #6f6782;
+    --cat-ear: #564e65; --cat-ear-inner: #d98aa0; --cat-tuft: #e8e2f0;
+    --cat-tail: var(--cat-fur-2); --cat-tail-tip: #3a3346; --cat-paw: var(--cat-chest);
+    --cat-iris-1: #fbe98a; --cat-iris-2: #e0b23e; --cat-iris-3: #b07d22;
+    --cat-nose: #e58fa6; --cat-line: #231d2c; --cat-mouth: var(--cat-line); --cat-whisker: #e4def0;
+    --cat-points: transparent; --cat-patch-a: transparent; --cat-patch-b: transparent; --cat-lynx: transparent;
+}
+.cs-1 { stop-color: var(--cat-fur-1); }
+.cs-2 { stop-color: var(--cat-fur-2); }
+.cs-3 { stop-color: var(--cat-fur-3); }
+.ci-1 { stop-color: var(--cat-iris-1); }
+.ci-2 { stop-color: var(--cat-iris-2); }
+.ci-3 { stop-color: var(--cat-iris-3); }
+.cf-stripe { stroke: var(--cat-stripe); opacity: var(--cat-stripe-op); }
+.cf-haunch { fill: var(--cat-haunch); }
+.cf-sheen { stroke: var(--cat-sheen); opacity: .7; }
+.cf-tail { stroke: var(--cat-tail); }
+.cf-tail-tip { fill: var(--cat-tail-tip); }
+.cf-chest { fill: var(--cat-chest-2); }
+.cf-muzzle, .cat-blaze.cf-chest { fill: var(--cat-chest); }
+.cf-chin { fill: var(--cat-chin); }
+.cf-paw { fill: var(--cat-paw); }
+.cf-toe { stroke: var(--cat-toe); }
+.cf-ear { fill: var(--cat-ear); }
+.cf-ear-inner { fill: var(--cat-ear-inner); }
+.cf-tuft { stroke: var(--cat-tuft); opacity: .8; }
+.cf-points { fill: var(--cat-points); }
+.cf-patch-a { fill: var(--cat-patch-a); }
+.cf-patch-b { fill: var(--cat-patch-b); }
+.cf-lynx { stroke: var(--cat-lynx); }
+.cf-nose { fill: var(--cat-nose); }
+.cf-line { stroke: var(--cat-line); }
+.cf-mouth { stroke: var(--cat-mouth); }
+.cf-whisker { stroke: var(--cat-whisker); opacity: .85; }
+.cat-patches, .cat-mask, .cat-blaze, .cat-lynx { display: none; }
+.cat-skin-calico .cat-patches, .cat-skin-tortie .cat-patches, .cat-skin-siamese .cat-mask,
+.cat-skin-tuxedo .cat-blaze, .cat-skin-maine .cat-lynx { display: inline; }
+
+.cat-skin-ginger {
+    --cat-fur-1: #f0b56c; --cat-fur-2: #d4823a; --cat-fur-3: #a35a22; --cat-haunch: #d98a42;
+    --cat-stripe: #8e4716; --cat-stripe-op: .6; --cat-sheen: #f8cf96;
+    --cat-chest: #f8e2c6; --cat-chest-2: #ecc9a0; --cat-chin: #ecc9a0; --cat-toe: #c99a78;
+    --cat-ear: #c26e2c; --cat-ear-inner: #f2a0a8; --cat-tuft: #fff3e2; --cat-tail-tip: #8e4716;
+    --cat-iris-1: #e2f59a; --cat-iris-2: #a3c843; --cat-iris-3: #628c20;
+    --cat-nose: #e8888a; --cat-line: #3b2412; --cat-whisker: #fff7ea;
+}
+.cat-skin-maine {
+    --cat-fur-1: #b48f6b; --cat-fur-2: #85623f; --cat-fur-3: #583c26; --cat-haunch: #8a6844;
+    --cat-stripe: #2f1f14; --cat-stripe-op: .75; --cat-sheen: #cfae8c;
+    --cat-chest: #eee2cf; --cat-chest-2: #d8c6ab; --cat-chin: #d8c6ab; --cat-toe: #a8927a;
+    --cat-ear: #6a4c34; --cat-ear-inner: #d99a9a; --cat-tuft: #f4ece0; --cat-tail-tip: #2f1f14; --cat-lynx: #2f1f14;
+    --cat-iris-1: #eef39a; --cat-iris-2: #c0bd3c; --cat-iris-3: #7d7a1e;
+    --cat-nose: #b8706a; --cat-line: #221610; --cat-whisker: #fbf6ee;
+}
+.cat-skin-black {
+    --cat-fur-1: #4a4452; --cat-fur-2: #29242f; --cat-fur-3: #15121a; --cat-haunch: #2c2733;
+    --cat-stripe-op: 0; --cat-sheen: #5e5869;
+    --cat-chest: #2e2934; --cat-chest-2: #25212b; --cat-chin: #25212b; --cat-toe: #4a4452;
+    --cat-ear: #221e28; --cat-ear-inner: #6e4a5a; --cat-tuft: #6a6474; --cat-tail-tip: #1c1922;
+    --cat-iris-1: #ffd98a; --cat-iris-2: #e8992c; --cat-iris-3: #a85a12;
+    --cat-nose: #4a3840; --cat-line: #9890a4; --cat-mouth: #8c8496; --cat-whisker: #c9c2d4;
+}
+.cat-skin-tuxedo {
+    --cat-fur-1: #4a4452; --cat-fur-2: #29242f; --cat-fur-3: #15121a; --cat-haunch: #2c2733;
+    --cat-stripe-op: 0; --cat-sheen: #5e5869;
+    --cat-chest: #f6f3f8; --cat-chest-2: #e2dde6; --cat-chin: #e2dde6; --cat-toe: #b9b2c2;
+    --cat-ear: #221e28; --cat-ear-inner: #c98a9c; --cat-tuft: #8a8494; --cat-tail-tip: #1c1922;
+    --cat-iris-1: #eaf6a0; --cat-iris-2: #b4d04a; --cat-iris-3: #6e9022;
+    --cat-nose: #f0a0b2; --cat-line: #9890a4; --cat-mouth: #5a5066; --cat-whisker: #ffffff;
+}
+.cat-skin-siamese {
+    --cat-fur-1: #f8eedd; --cat-fur-2: #e9d8bc; --cat-fur-3: #c9ae88; --cat-haunch: #e6d2b2;
+    --cat-stripe-op: 0; --cat-sheen: #fff8ea;
+    --cat-chest: #5e4234; --cat-chest-2: #f3e7d3; --cat-toe: #3e2a20;
+    --cat-ear: #4a3328; --cat-ear-inner: #8a5a4a; --cat-tuft: #b08a74;
+    --cat-tail: #5a3e30; --cat-tail-tip: #3e2a20; --cat-paw: #5e4234; --cat-points: #5e4234; --cat-chin: #4e362a;
+    --cat-iris-1: #d8f0ff; --cat-iris-2: #6fb0e8; --cat-iris-3: #2f6fb8;
+    --cat-nose: #3e2a20; --cat-line: #1c120d; --cat-mouth: #1c120d; --cat-whisker: #fffaf0;
+}
+.cat-skin-calico {
+    --cat-fur-1: #ffffff; --cat-fur-2: #f1ece6; --cat-fur-3: #d4ccc4; --cat-haunch: #f3eee8;
+    --cat-stripe-op: 0; --cat-sheen: #ffffff;
+    --cat-chest: #ffffff; --cat-chest-2: #f1ece6; --cat-chin: #f1ece6; --cat-toe: #c9bdb4;
+    --cat-ear: #e39a4c; --cat-ear-inner: #f2a6b0; --cat-tuft: #fff6ec; --cat-tail: #e39a4c; --cat-tail-tip: #2e2a30;
+    --cat-patch-a: #e39a4c; --cat-patch-b: #2e2a30;
+    --cat-iris-1: #f0f6a0; --cat-iris-2: #c2c63e; --cat-iris-3: #7e8a1e;
+    --cat-nose: #f19aaa; --cat-line: #3a3036; --cat-whisker: #a39a9a;
+}
+.cat-skin-tortie {
+    --cat-fur-1: #57443b; --cat-fur-2: #362820; --cat-fur-3: #1f1612; --cat-haunch: #3a2b23;
+    --cat-stripe-op: 0; --cat-sheen: #6e564a;
+    --cat-chest: #3e2f27; --cat-chest-2: #33261f; --cat-chin: #33261f; --cat-toe: #5e4a3e;
+    --cat-ear: #33261f; --cat-ear-inner: #7a4a44; --cat-tuft: #a08270; --cat-tail-tip: #1f1612;
+    --cat-patch-a: #c8742f; --cat-patch-b: #8f4c22;
+    --cat-iris-1: #ffd98a; --cat-iris-2: #e39a2c; --cat-iris-3: #a35a12;
+    --cat-nose: #5a3e36; --cat-line: #b09480; --cat-mouth: #a88a74; --cat-whisker: #eee2d2;
+}
+.cat-skin-british {
+    --cat-fur-1: #aab3c3; --cat-fur-2: #868fa3; --cat-fur-3: #626b7e; --cat-haunch: #8a93a7;
+    --cat-stripe-op: 0; --cat-sheen: #c2c9d6;
+    --cat-chest: #a2aabb; --cat-chest-2: #8e97a9; --cat-chin: #8e97a9; --cat-toe: #6e778a;
+    --cat-ear: #7a8498; --cat-ear-inner: #c9a0ae; --cat-tuft: #dfe4ec; --cat-tail-tip: #6e778a;
+    --cat-iris-1: #ffdc8e; --cat-iris-2: #f0a23a; --cat-iris-3: #b56a14;
+    --cat-nose: #6d7488; --cat-line: #2a2e38; --cat-whisker: #eef1f6;
+}
+.cat-skin-white {
+    --cat-fur-1: #ffffff; --cat-fur-2: #f2eff5; --cat-fur-3: #d6d0dc; --cat-haunch: #f4f1f6;
+    --cat-stripe-op: 0; --cat-sheen: #ffffff;
+    --cat-chest: #ffffff; --cat-chest-2: #eee9f1; --cat-chin: #eee9f1; --cat-toe: #d0c6d0;
+    --cat-ear: #f3eff6; --cat-ear-inner: #f7b3c0; --cat-tuft: #ffffff; --cat-tail-tip: #e6e1ea;
+    --cat-iris-1: #d8f0ff; --cat-iris-2: #6fb0e8; --cat-iris-3: #2f6fb8;
+    --cat-nose: #f5a3b5; --cat-line: #5a5066; --cat-whisker: #b6aec0;
+}
+
+/* Props, moods and outfits (bookshelf_cat()): hidden unless the cat's classes ask for them. */
+.cat-prop, .cat-season { display: none; }
+.prop-box .cat-prop-box, .prop-keyboard .cat-prop-keyboard, .prop-card .cat-prop-card, .prop-page .cat-prop-page,
+.season-santa .cat-season-santa, .season-witch .cat-season-witch, .season-flag .cat-season-flag, .season-ribbon .cat-season-ribbon { display: inline; }
+.cat-flag-ring { display: none; }
+.flag-intersex .cat-flag-ring { display: inline; }
+.shelf-cat.mood-peek .cat-eyes-shut, .shelf-cat.mood-stare .cat-eyes-shut, .shelf-cat.mood-peek .cat-zs, .shelf-cat.mood-stare .cat-zs { display: none; }
+.shelf-cat.mood-peek:not(.is-awake) .cat-eyes-half { display: inline; }
+.shelf-cat.mood-stare .cat-eyes-open { display: inline; }
+.shelf-cat.mood-stare:not(.is-awake) .cat-ear-left { transform: rotate(14deg); }  /* ears back: not impressed */
+.shelf-cat.mood-stare:not(.is-awake) .cat-ear-right { transform: rotate(-14deg); }
+.shelf-cat.mood-stare .cat-name, .shelf-cat.mood-peek .cat-name { display: inline; }
+/* Rubbing an ear (app.js): it leans its head into your hand, flattens that ear and shuts its eyes. */
+.shelf-cat [data-cat-ear] { cursor: grab; }
+.shelf-cat.is-ear-rub:not(.is-awake) .cat-eyes-half, .shelf-cat.is-ear-rub:not(.is-awake) .cat-eyes-open { display: none; }
+.shelf-cat.is-ear-rub:not(.is-awake) .cat-eyes-shut { display: inline; }
+.shelf-cat.rub-left:not(.is-awake) .cat-head { transform: rotate(-9deg); }
+.shelf-cat.rub-right:not(.is-awake) .cat-head { transform: rotate(7deg); }
+.shelf-cat.rub-left:not(.is-awake) .cat-ear-left { transform: rotate(-16deg); animation: none; }
+.shelf-cat.rub-right:not(.is-awake) .cat-ear-right { transform: rotate(16deg); animation: none; }
+.shelf-cat.is-ear-rub:not(.is-awake) .cat-ear { animation: none; }
+.prop-box .cat-tail, .prop-box .cat-breathe { animation-duration: 5s; }
+.cat-page-falling { transform-box: fill-box; transform-origin: 50% 50%; animation: cat-page-fall 3.2s ease-in-out infinite alternate; }
+@keyframes cat-page-fall { from { transform: translate(0, 0) rotate(-8deg); } to { transform: translate(6px, 10px) rotate(14deg); } }
+
+/* The cat on the site's other pages (site_cat()): small, centred, with a caption. */
+.site-cat { margin: 4px auto 10px; max-width: 13rem; text-align: center; }
+.site-cat[hidden] { display: none; }
+.site-cat .shelf-cat { width: 100%; filter: drop-shadow(1px 2px 2px rgba(0, 0, 0, .25)); }
+.site-cat figcaption { margin-top: 2px; color: var(--muted); font-size: .9rem; font-style: italic; }
+.site-cat .cat-z, .site-cat .cat-purr, .site-cat .cat-chomp-word { fill: var(--accent); }
+.site-cat .cat-name { fill: var(--accent); stroke: none; }
+.offline-page .site-cat { margin-top: 24px; }
+@media print { .site-cat { display: none; } }
+@media (prefers-reduced-motion: reduce) { .cat-page-falling { animation: none; } }
+
+/* Previews of the cat's outfits (admin → Settings → Features). */
+label.check.cat-season-option { align-items: center; gap: 12px; }
+.cat-outfit-preview.shelf-cat { flex: none; width: 7.5rem; overflow: hidden; padding: 4px 6px 2px; border-radius: 12px;
+    background: var(--surface-2); filter: none; }
+/* The whole cat, small and still, without its z's. */
+.cat-outfit-preview .cat-zs { display: none; }
+.cat-outfit-preview .cat-breathe, .cat-outfit-preview .cat-all { animation: none; }
+.cat-season-option input:not(:checked) ~ .cat-outfit-preview { opacity: .45; filter: grayscale(1); }
+
+/* Choosing a breed (Account → Profile): each is a radio button with a picture of its face. */
+.cat-skin-picker { border: 0; margin: 18px 0 4px; padding: 0; min-width: 0; }
+.cat-skin-picker legend { font-weight: 600; padding: 0; margin-bottom: 4px; }
+.cat-where { border: 0; margin: 10px 0 12px; padding: 0; min-width: 0; }
+.cat-where legend { font-weight: 500; font-size: .95rem; }
+.cat-skin-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr)); gap: 8px; margin-top: 8px; }
+.cat-skin-option { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; margin: 0;
+    padding: 10px 6px 8px; border: 2px solid var(--border); border-radius: 12px; background: var(--surface-2);
+    font-size: .88rem; font-weight: 500; text-align: center; cursor: pointer; }
+.cat-skin-option input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.cat-skin-option:hover { border-color: var(--muted); }
+.cat-skin-option:has(input:checked) { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.cat-skin-option:has(input:focus-visible) { outline: 3px solid var(--accent); outline-offset: 2px; }
+.cat-face { width: 3.75rem; height: auto; overflow: visible; }
+.cat-face .cf-head { fill: var(--cat-fur-2); }
+.cat-face .cf-iris { fill: var(--cat-iris-2); }
+.cat-face .cf-pupil { stroke: #120d18; }
+@media (forced-colors: active) {
+    .cat-skin-option:has(input:checked) { border-color: Highlight; }
+    .cat-face { forced-color-adjust: none; }
+}
+
 .cat-z { font: 700 18px Georgia, serif; fill: #f3dc9c; opacity: 0; animation: cat-z 4.2s ease-in infinite; transform-box: fill-box; }
 .cat-z:nth-of-type(2) { font-size: 22px; animation-delay: 1.4s; }
 .cat-z:nth-of-type(3) { font-size: 27px; animation-delay: 2.8s; }
@@ -3622,7 +3818,7 @@ a.shelf-space-sign:focus-visible { outline: 3px solid var(--accent); outline-off
     .shelf-space-sign { transition: none; }
 }
 @media (forced-colors: active) {
-    .ghost-spines, .shelf-cat { display: none; }
+    .ghost-spines, .shelf-cat, .site-cat { display: none; }
     .shelf-space-sign { border: 1px solid CanvasText; }
 }
 /* Ivy down the sides of the case, and fireflies drifting at the back. */

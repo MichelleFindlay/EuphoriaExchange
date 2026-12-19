@@ -64,7 +64,7 @@ self.addEventListener('notificationclick', function (event) {
  * signs in here and when the session has ended. The stylesheet and scripts are kept so saved
  * pages look right. Everything else always comes from the network.
  */
-var OFFLINE_VERSION = 'v1';
+var OFFLINE_VERSION = 'v2'; // v2: the offline page's cat
 var SHELL_CACHE = 'ee-shell-' + OFFLINE_VERSION;
 var ASSET_CACHE = 'ee-assets';
 var PAGE_CACHE = 'ee-pages';

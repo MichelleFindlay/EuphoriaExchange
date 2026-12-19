@@ -40,7 +40,7 @@ function demo_seed(PDO $pdo): void
     };
     $alex = $member('alex_demo', 'Alex', 'she/they', 'Kingsholm, Gloucester',
         'Hi! I swap clothes and make-up I no longer use, and I give voice practice sessions. Happy to meet at swap events.', 240,
-        ['size_clothing' => 'UK 14, M', 'size_shoes' => 'UK 8, EU 42', 'size_gear' => 'M', 'profile_photo' => 'demo-avatar-alex.svg']);
+        ['size_clothing' => 'UK 14, M', 'size_shoes' => 'UK 8, EU 42', 'size_gear' => 'M', 'cat_skin' => 'ginger', 'cat_name' => 'Marmalade', 'profile_photo' => 'demo-avatar-alex.svg']);
     $sam = $member('sam_demo', 'Sam', 'they/them', 'Stroud', 'Clearing out after a move. Everything washed and honestly described.', 420, ['profile_photo' => 'demo-avatar-sam.svg']);
     $jordan = $member('jordan_demo', 'Jordan', 'he/him', 'Gloucester city centre', 'Suits, books and tech. Always happy to help with CVs.', 700, ['profile_photo' => 'demo-avatar-jordan.svg']);
     $riley = $member('riley_demo', 'Riley', 'she/her', 'Cheltenham', 'Wig fan and craft hoarder. Ask me anything about wig care!', 150, ['profile_photo' => 'demo-avatar-riley.svg']);

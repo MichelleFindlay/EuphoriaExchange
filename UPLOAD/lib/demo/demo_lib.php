@@ -12,7 +12,7 @@ declare(strict_types=1);
  */
 
 const DEMO_PREFIX = 'demo_';
-const DEMO_SEED_VERSION = '15';      // bump to rebuild the demo data (12: the Booknook's books, loans and reading circle; 13-14: their covers; 15: Alex co-owns the reading circle)
+const DEMO_SEED_VERSION = '17';      // bump to rebuild the demo data (12: the Booknook's books, loans and reading circle; 13-14: their covers; 15: Alex co-owns the reading circle; 16-17: Alex's ginger cat, Marmalade)
 const DEMO_RESEED_HOURS = 24;       // refresh daily so dates ("listed 3 hours ago") stay realistic
 
 /** Pages that still accept form submissions in the demo (they don't change anything that lasts). */

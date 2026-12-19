@@ -1046,6 +1046,7 @@ render_header($showArchived ? 'Archived messages' : ($showSnoozed ? 'Snoozed mes
                 <?php elseif ($showArchived): ?>
                     <p>No archived conversations. Open a conversation and choose “Archive conversation” to tidy it away.</p>
                 <?php else: ?>
+                    <?= site_cat('', '{Cat} is keeping the sofa warm.') ?>
                     <p>No conversations yet. Find something you like and message the lister to arrange a meet-up.</p>
                     <p><a class="button" href="./">Browse listings</a></p>
                 <?php endif; ?>

@@ -2,6 +2,11 @@
 // (see js/service-worker.js). Saved copies are removed on logging out and Quick exit.
 (function () {
   'use strict';
+  // The cat, unless it was turned off on this device's account (app.js remembers it).
+  try {
+    var cat = document.getElementById('offline-cat');
+    if (cat && localStorage.getItem('ee-cat-off')) cat.hidden = true;
+  } catch (e) { /* storage blocked: keep the cat */ }
   var retry = document.getElementById('offline-retry');
   if (retry) retry.addEventListener('click', function () { window.location.reload(); });
   window.addEventListener('online', function () { window.location.reload(); });

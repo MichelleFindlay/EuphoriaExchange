@@ -55,6 +55,9 @@ $profile = [
     'size_clothing' => $user['size_clothing'] ?? '',
     'size_shoes' => $user['size_shoes'] ?? '',
     'size_gear' => $user['size_gear'] ?? '',
+    'cat_skin' => bookshelf_cat_skin($user),
+    'cat_name' => (string) ($user['cat_name'] ?? ''),
+    'cat_where' => isset(BOOKSHELF_CAT_WHERE[(string) ($user['cat_where'] ?? '')]) ? (string) $user['cat_where'] : '',
 ];
 $newEmail = $user['email'];
 $isLastAdmin = is_admin($user) && admin_count() <= 1;
@@ -77,7 +80,13 @@ if (is_post()) {
                 'pronouns'     => input($_POST, 'pronouns', 30),
                 'area'         => input($_POST, 'area', 100),
                 'profile_text' => input($_POST, 'profile_text', 500),
-            ] + $profile; // what's shown (area, last seen, "Seen", badges) is saved on Privacy & Data, sizes on their own page
+            ] + $profile;
+            if (feature_on('bookshelf') || feature_on('site_cat')) { // the cat; kept as it was while it's switched off
+                $profile['cat_skin'] = bookshelf_cat_skin(['cat_skin' => input($_POST, 'cat_skin', 20)]);
+                $profile['cat_name'] = input($_POST, 'cat_name', BOOKSHELF_CAT_NAME_MAX);
+                $where = array_key_exists('cat_where', $_POST) ? input($_POST, 'cat_where', 10) : $profile['cat_where']; // none ticked: as it was
+                $profile['cat_where'] = isset(BOOKSHELF_CAT_WHERE[$where]) ? $where : '';
+            } // what's shown (area, last seen, "Seen", badges) is saved on Privacy & Data, sizes on their own page
             $removeProfilePhoto = !empty($_POST['remove_profile_photo']);
             if ($profile['display_name'] === '') {
                 $errors['profile']['display_name'] = 'Tell people what to call you.';
@@ -95,9 +104,10 @@ if (is_post()) {
                 $profilePhoto = $newProfilePhoto ?? ($removeProfilePhoto ? null : $oldProfilePhoto);
                 try {
                     db()->prepare(
-                        'UPDATE users SET display_name = ?, pronouns = ?, area = ?, profile_text = ?, profile_photo = ? WHERE id = ?'
+                        'UPDATE users SET display_name = ?, pronouns = ?, area = ?, profile_text = ?, profile_photo = ?, cat_skin = ?, cat_name = ?, cat_where = ? WHERE id = ?'
                     )->execute([
-                        $profile['display_name'], $profile['pronouns'], $profile['area'], $profile['profile_text'], $profilePhoto, $uid,
+                        $profile['display_name'], $profile['pronouns'], $profile['area'], $profile['profile_text'], $profilePhoto,
+                        $profile['cat_skin'], $profile['cat_name'], $profile['cat_where'], $uid,
                     ]);
                 } catch (PDOException $ex) {
                     if ($newProfilePhoto !== null) {
@@ -449,6 +459,31 @@ render_header($section === 'profile' ? 'Your account' : ACCOUNT_SECTIONS[$sectio
         <label for="profile_text">About you <span class="hint">optional, up to 500 characters; don't add private contact details or an exact address</span></label>
         <textarea id="profile_text" name="profile_text" rows="4" maxlength="500"><?= e($profile['profile_text']) ?></textarea>
 
+        <?php if (feature_on('bookshelf') || feature_on('site_cat')): ?>
+            <fieldset class="cat-skin-picker">
+                <legend>Your cat</legend>
+                <p class="hint">The cat asleep at the end of the <?= feature_on('bookshelf') ? '<a href="bookshelf">Booknook</a>\'s shelf' : 'site\'s empty pages' ?><?= feature_on('bookshelf') && feature_on('site_cat') ? ', who also curls up on empty pages around the site' : '' ?>. Choose the one you'd like to see, and give it a name if you like; only you see them.</p>
+                <fieldset class="cat-where">
+                    <legend>Where it shows</legend>
+                    <?php foreach (BOOKSHELF_CAT_WHERE as $where => $whereLabel): ?>
+                        <?php if ($where === 'booknook' && (!feature_on('bookshelf') || !feature_on('site_cat'))) continue; // only a choice when there's both ?>
+                        <label class="check"><input type="radio" name="cat_where" value="<?= e($where) ?>" <?= $profile['cat_where'] === $where ? 'checked' : '' ?>> <?= e($where === '' && !feature_on('site_cat') ? 'In the Booknook' : ($where === '' && !feature_on('bookshelf') ? 'On empty pages around the site' : $whereLabel)) ?></label>
+                    <?php endforeach; ?>
+                </fieldset>
+                <label for="cat_name">Its name <span class="hint">optional, up to <?= BOOKSHELF_CAT_NAME_MAX ?> characters; it shows when the cat wakes up</span></label>
+                <input id="cat_name" name="cat_name" maxlength="<?= BOOKSHELF_CAT_NAME_MAX ?>" value="<?= e($profile['cat_name']) ?>" placeholder="e.g. Biscuit, Mx Whiskers, Pages" autocomplete="off">
+                <div class="cat-skin-options">
+                    <?php foreach (BOOKSHELF_CAT_SKINS as $skin => $breed): ?>
+                        <label class="cat-skin-option">
+                            <input type="radio" name="cat_skin" value="<?= e($skin) ?>" <?= $profile['cat_skin'] === $skin ? 'checked' : '' ?>>
+                            <?= bookshelf_cat_face($skin) ?>
+                            <span><?= e($breed) ?></span>
+                        </label>
+                    <?php endforeach; ?>
+                </div>
+            </fieldset>
+        <?php endif; ?>
+
         <p class="hint">Your profile is visible to signed-in members only. What else it shows (your area, last seen, badges) is on <a href="<?= e(account_url('privacy')) ?>">Privacy &amp; Data</a>.</p>
 
         <div class="form-actions">
@@ -568,6 +603,7 @@ render_header($section === 'profile' ? 'Your account' : ACCOUNT_SECTIONS[$sectio
         <?php if (listings_paused($user)): ?>
             <input type="hidden" name="action" value="unpause">
             <h2>Take a break <span class="tag">Paused</span> <?= help_tip('Take a break', 'Hides all your listings and stops new conversations until you come back. Conversations you\'ve already started carry on.', 'taking-a-break') ?></h2>
+            <?= site_cat('keyboard', '{Cat} is keeping your keyboard warm until you\'re back.') ?>
             <p>Your listings have been paused since <?= e(date('j F Y', strtotime($user['listings_paused_at'] . ' UTC'))) ?>. Other members can't see them or start new conversations about them, and you won't get “still available?” reminders.<?php if (($backLabel = away_until_label($user)) !== ''): ?> <strong><?= e($backLabel) ?></strong>: they'll come back by themselves that morning.<?php endif; ?></p>
             <button type="submit" class="button">Bring my listings back</button>
         <?php else: ?>

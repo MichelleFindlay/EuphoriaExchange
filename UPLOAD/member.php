@@ -41,7 +41,7 @@ $member = $stmt->fetch();
 if (!$member || !is_approved($member) || member_blocked_between($viewerId, $memberId)) {
     http_response_code(404);
     render_header('Member not found');
-    echo '<div class="empty"><h1>Member not found</h1><p>This profile is unavailable.</p></div>';
+    echo '<div class="empty">' . site_cat('page', '{Cat} may have knocked it off the table.', ['peek']) . '<h1>Member not found</h1><p>This profile is unavailable.</p></div>';
     render_footer();
     exit;
 }

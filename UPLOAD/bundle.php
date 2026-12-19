@@ -23,7 +23,7 @@ if ($bundle && $user && !$isOwner) {
 if (!$bundle || !bundle_visible_to($bundle, $viewer, count($items) + $hiddenCount)) {
     http_response_code(404);
     render_header('Not found');
-    echo '<div class="empty"><h1>Bundle not found</h1><p>It may have sold or been removed. <a href="./">Back to browsing</a>.</p></div>';
+    echo '<div class="empty">' . site_cat('page', '{Cat} may have knocked it off the table.', ['peek']) . '<h1>Bundle not found</h1><p>It may have sold or been removed. <a href="./">Back to browsing</a>.</p></div>';
     render_footer();
     exit;
 }

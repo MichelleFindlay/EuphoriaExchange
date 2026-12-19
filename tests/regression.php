@@ -1209,4 +1209,47 @@ $assert(listing_card_price(['kind' => 'lend', 'price_pence' => null]) === 'To bo
 $assert(book_spine_classes(['id' => 5, 'title' => 'Gender Outlaw']) === book_spine_classes(['id' => 5, 'title' => 'Gender Outlaw'])
     && preg_match('/^spine-c[0-7] spine-h[0-4] spine-w[0-3]$/', book_spine_classes(['id' => 9, 'title' => str_repeat('Long title ', 20)])) === 1, 'a book\'s spine looks the same every time and stays within the styles');
 
+// The Booknook cat's breeds (users.cat_skin).
+$assert(bookshelf_cat_skin(null) === 'tabby' && bookshelf_cat_skin(['cat_skin' => '']) === 'tabby' && bookshelf_cat_skin(['cat_skin' => 'nonsense']) === 'tabby'
+    && bookshelf_cat_skin(['cat_skin' => 'siamese']) === 'siamese', 'visitors and unknown breeds get the grey tabby; a chosen breed is kept');
+$catCss = (string) file_get_contents(dirname(__DIR__) . '/UPLOAD/css/style.css');
+$missingSkins = array_filter(array_keys(BOOKSHELF_CAT_SKINS), fn ($skin) => $skin !== BOOKSHELF_CAT_DEFAULT && !str_contains($catCss, '.cat-skin-' . $skin . ' {'));
+$assert($missingSkins === [], 'every cat breed has its colours in style.css (missing: ' . implode(', ', $missingSkins) . ')');
+$assert(str_contains(bookshelf_cat('calico'), 'cat-skin-calico') && str_contains(bookshelf_cat('<script>'), 'cat-skin-tabby') && !str_contains(bookshelf_cat('<script>'), '<script>'),
+    'the cat is drawn as the chosen breed, and anything else falls back to the tabby');
+$assert(str_contains(bookshelf_cat('tabby', 'Pages'), '>Pages</text>') && !str_contains(bookshelf_cat('tabby', ''), 'cat-name')
+    && str_contains(bookshelf_cat('tabby', '<b>Mx & Co</b>'), '&lt;b&gt;Mx &amp; Co&lt;/b&gt;') && !str_contains(bookshelf_cat('tabby', '<b>x</b>'), '<b>'),
+    'the cat\'s name is shown (made safe), and nothing when it has none');
+$assert(str_contains(bookshelf_cat_face('tuxedo'), 'cat-skin-tuxedo'), 'each breed has a face to choose it by');
+$assert(max(array_map('strlen', array_keys(BOOKSHELF_CAT_SKINS))) <= 20, 'breed names fit users.cat_skin');
+$assert(cat_shown_to(null, 'site') && cat_shown_to(['cat_where' => ''], 'site') && !cat_shown_to(['cat_where' => ''], 'site', false)
+    && cat_shown_to(['cat_where' => 'booknook'], 'booknook') && !cat_shown_to(['cat_where' => 'booknook'], 'site')
+    && !cat_shown_to(['cat_where' => 'off'], 'booknook') && !cat_shown_to(['cat_where' => 'off'], 'site'),
+    'the cat shows where the member chose (everywhere, only the Booknook, or nowhere), and admins can keep it to the Booknook');
+$allOn = static fn (string $key): bool => true;
+$season = static fn (string $date, ?callable $on = null): string => bookshelf_cat_season(strtotime($date . ' 12:00'), $on ?? $allOn);
+$assert($season('2026-12-19') === 'christmas' && $season('2026-12-01') === 'aids_day' && $season('2026-10-31') === 'halloween'
+    && $season('2026-10-26') === 'intersex' && $season('2026-06-10') === 'pride' && $season('2026-03-31') === 'trans'
+    && $season('2026-11-15') === 'trans' && $season('2026-11-20') === '' && $season('2026-08-01') === '' && $season('2026-09-23') === 'bi'
+    && $season('2028-02-29') === 'lgbt_history', 'the cat dresses for the day, the week or the month, and not on the Trans Day of Remembrance');
+$assert($season('2026-12-01', static fn (string $key): bool => $key !== 'aids_day') === 'christmas'
+    && $season('2026-12-19', static fn (string $key): bool => $key !== 'christmas') === '', 'an outfit admins switched off isn\'t worn (the next one that fits is)');
+$outfits = array_column(BOOKSHELF_CAT_SEASONS, 2);
+$assert(array_diff($outfits, ['santa', 'witch', 'ribbon'], array_keys(BOOKSHELF_CAT_FLAGS)) === []
+    && str_contains(bookshelf_cat_flag_gradient('bi'), 'stop-color="#d60270"'), 'every outfit is a hat, the ribbon or a known flag');
+$assert(max(array_map('strlen', array_keys(BOOKSHELF_CAT_SEASONS))) <= 40, 'outfit settings have short names');
+$assert(str_contains(bookshelf_cat_outfit_preview('witch', 'black'), 'season-witch') && str_contains(bookshelf_cat_outfit_preview('bi'), 'flag-bi')
+    && str_contains(bookshelf_cat_outfit_preview('pride'), 'cat-outfit-preview') && !str_contains(bookshelf_cat('tabby', '', '', [], false, ''), 'season-'),
+    'admins see each outfit on the cat, and a cat can be shown wearing nothing');
+$assert(site_cat_caption('{Cat} is keeping the sofa warm.', 'Pages') === 'Pages is keeping the sofa warm.'
+    && site_cat_caption('{Cat} looked for {cat}.', '') === 'The cat looked for the cat.' && site_cat_caption('{Cat}!', '<i>') === '&lt;i&gt;!',
+    'the cat\'s caption uses its name, or "the cat", made safe');
+$twoCats = bookshelf_cat('tabby') . bookshelf_cat('ginger', '', 'box', ['peek', 'nonsense'], true);
+$assert(preg_match_all('/id="cat-fur(-\d+)?"/', $twoCats) === 2 && count(array_unique(preg_match_all('/id="(cat-fur[^"]*)"/', $twoCats, $furIds) ? $furIds[1] : [])) === 2,
+    'two cats on one page don\'t share gradient ids');
+$assert(str_contains($twoCats, 'prop-box mood-peek') && !str_contains($twoCats, 'nonsense') && str_contains($twoCats, 'data-cat-greet')
+    && !str_contains(bookshelf_cat('tabby', '', 'rocket'), 'prop-rocket'), 'only known props and moods reach the cat\'s classes');
+$assert(isset(FEATURE_SWITCHES['site_cat']) && str_contains((string) file_get_contents(dirname(__DIR__) . '/UPLOAD/offline.html'), 'id="offline-cat"'),
+    'admins can switch off the cat around the site, and the offline page has one');
+
 fwrite(STDOUT, "Passed {$checks} regression checks.\n");

@@ -55,6 +55,7 @@ const ADMIN_SETTINGS_FIND = [
     'giphy'                 => ['features', 'GIFs (GIPHY key and rating)', 'gif giphy rating api key'],
     'limits'                => ['features', 'Limits', 'limit maximum most how many photos listings per day'],
     'site-extras'           => ['features', 'Wanted section, demo and archiving', 'wanted demo example archive old conversations'],
+    'cat-seasons'           => ['features', 'The cat\'s outfits', 'cat booknook season seasonal hat bandana flag pride lgbt trans bi lesbian ace pan nonbinary intersex christmas halloween'],
     'privacy-joining'       => ['joining', 'Who can join, last seen and pausing', 'join sign up signup register open closed invite only pause paused last seen privacy typing'],
     'member-access'         => ['joining', 'Members only and approving new members', 'members only visitors public events places approve approval new members question areas suggestions'],
     'badges'                => ['joining', 'Badges', 'badge profile'],
@@ -376,6 +377,9 @@ if (is_post()) {
                 }
                 set_setting('wanted_enabled', !empty($_POST['wanted_enabled']) ? '1' : '0');
                 set_setting('demo_enabled', !empty($_POST['demo_enabled']) ? '1' : '0');
+                foreach (array_keys(BOOKSHELF_CAT_SEASONS) as $season) { // the cat's outfits (book_lib.php)
+                    set_setting('cat_season_' . $season, !empty($_POST['cat_season_' . $season]) ? '1' : '0');
+                }
                 set_setting('auto_archive_days', (string) max(0, min(3650, (int) input($_POST, 'auto_archive_days', 5))));
             }
             if ($saving('joining')) {
@@ -2299,6 +2303,19 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                     <label class="check">
                         <input type="checkbox" name="feature_<?= e($feature) ?>" value="1" <?= feature_on($feature) ? 'checked' : '' ?>>
                         <span><strong><?= e($featureLabel) ?></strong><br><span class="hint"><?= e($featureHint) ?></span></span>
+                    </label>
+                <?php endforeach; ?>
+            </fieldset>
+
+            <fieldset class="option-settings" id="cat-seasons">
+                <legend>The cat's outfits</legend>
+                <p class="hint">The cat in the Booknook (and around the site) dresses up for these days. Untick any you'd rather it didn't. Where they overlap, the one higher in the list is worn. It never dresses up on the Trans Day of Remembrance (20 November).</p>
+                <?php $previewSkin = bookshelf_cat_skin($admin); // in the admin's own cat's colours ?>
+                <?php foreach (BOOKSHELF_CAT_SEASONS as $season => [$seasonName, $seasonWhen, $seasonOutfit]): ?>
+                    <label class="check cat-season-option">
+                        <input type="checkbox" name="cat_season_<?= e($season) ?>" value="1" <?= setting('cat_season_' . $season) !== '0' ? 'checked' : '' ?>>
+                        <?= bookshelf_cat_outfit_preview($season, $previewSkin) ?>
+                        <span><strong><?= e($seasonName) ?></strong><br><span class="hint"><?= e($seasonWhen) ?>: <?= e(bookshelf_cat_outfit_label($seasonOutfit)) ?></span></span>
                     </label>
                 <?php endforeach; ?>
             </fieldset>

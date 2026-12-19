@@ -5869,8 +5869,16 @@
    stroke its fur and it purrs (a soft purr, made here with Web Audio, starts only when you stroke
    it); tap its face and it wakes up and chomps, then settles back to sleep. Mouse, pen and touch. */
 (function () {
+  // Remembered on this device for the offline page (offline.html), which can't ask the server.
+  var siteCat = document.documentElement.getAttribute('data-site-cat');
+  try {
+    if (siteCat === 'off') localStorage.setItem('ee-cat-off', '1');
+    else if (siteCat === 'on') localStorage.removeItem('ee-cat-off');
+  } catch (e) { /* storage blocked: the offline page just shows the cat */ }
+
   var cats = document.querySelectorAll('[data-cat]');
   if (!cats.length) return;
+  var stillPlease = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   // One gentle purr for the page: brown noise, low-passed, pulsing about 25 times a second.
   var audio = null;
@@ -5949,13 +5957,61 @@
     cat.addEventListener('pointerenter', function () {
       if (!awake()) cat.classList.add('is-peeking');
     });
+    // Point at its mouth and it licks the pointer.
+    var mouth = cat.querySelector('[data-cat-mouth]');
+    if (mouth) {
+      mouth.addEventListener('pointerenter', function () { cat.classList.add('is-licking', 'is-peeking'); });
+      mouth.addEventListener('pointerleave', function () { cat.classList.remove('is-licking'); });
+    }
+    // A cat inside a label (the outfit previews in admin → Settings): clicking it plays with the
+    // cat, and doesn't tick or untick the box.
+    if (cat.closest('label')) {
+      cat.addEventListener('click', function (ev) { ev.preventDefault(); });
+    }
     cat.addEventListener('pointerleave', function () {
+      cat.classList.remove('is-licking');
       if (!stroking) cat.classList.remove('is-peeking');
     });
+    // Tap its tail and it swishes it about for a moment.
+    var tail = cat.querySelector('[data-cat-tail]');
+    var flickTimer = null;
+    function flick() {
+      cat.classList.add('is-flicking', 'is-peeking');
+      clearTimeout(flickTimer);
+      flickTimer = setTimeout(function () { cat.classList.remove('is-flicking'); }, 1800);
+    }
+
+    // Rub an ear and it leans into your hand, eyes shut, purring.
+    var rubbing = false;
+    var rubTimer = null;
+    function rubEar(side) {
+      clearTimeout(rubTimer);
+      cat.classList.remove('rub-left', 'rub-right');
+      cat.classList.add('is-ear-rub', 'rub-' + side);
+      purr();
+    }
+    function stopRub() {
+      clearTimeout(rubTimer);
+      rubTimer = setTimeout(function () { cat.classList.remove('is-ear-rub', 'rub-left', 'rub-right'); }, 1200);
+    }
+
     cat.addEventListener('pointerdown', function (ev) {
+      var ear = ev.target.closest ? ev.target.closest('[data-cat-ear]') : null;
+      if (ear && cat.contains(ear) && !awake()) {
+        ev.preventDefault();
+        rubbing = true;
+        rubEar(ear.getAttribute('data-cat-ear'));
+        if (cat.setPointerCapture) cat.setPointerCapture(ev.pointerId);
+        return;
+      }
       if (face && face.contains(ev.target)) {
         ev.preventDefault();
         wake();
+        return;
+      }
+      if (tail && tail.contains(ev.target)) {
+        ev.preventDefault();
+        flick();
         return;
       }
       stroking = true;
@@ -5966,6 +6022,10 @@
       if (cat.setPointerCapture) cat.setPointerCapture(ev.pointerId);
     });
     cat.addEventListener('pointermove', function (ev) {
+      if (rubbing) {
+        purr(); // keeps purring while the rubbing goes on
+        return;
+      }
       if (!stroking) return;
       travelled += Math.abs(ev.clientX - lastX) + Math.abs(ev.clientY - lastY);
       lastX = ev.clientX;
@@ -5973,6 +6033,11 @@
       if (travelled > 24) purr(); // a real stroke, not a wobble
     });
     function endStroke(ev) {
+      if (rubbing) {
+        rubbing = false;
+        stopRub();
+        return;
+      }
       if (!stroking) return;
       stroking = false;
       cat.classList.remove('is-stroking');
@@ -5980,6 +6045,8 @@
     }
     cat.addEventListener('pointerup', endStroke);
     cat.addEventListener('pointercancel', endStroke);
+    // A cat that says hello (a book just put on the shelf) wakes and chomps once.
+    if (cat.hasAttribute('data-cat-greet') && !stillPlease) setTimeout(wake, 700);
   });
 
   // Leaving the page silences it.

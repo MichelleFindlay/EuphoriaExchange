@@ -495,6 +495,7 @@ $facetList = function (string $param, string $current, string $anyLabel, string 
 
         <?php if (!$listings): ?>
             <div class="empty">
+                <?= site_cat('box', '{Cat} looked in every box.', ['peek']) ?>
                 <p>Nothing here yet.</p>
                 <?php if (current_user()): ?>
                     <p><a class="button" href="listing-form<?= $cat !== '' ? '?cat=' . e(urlencode($cat . '/' . $sub)) : '' ?>">Be the first to list something</a></p>

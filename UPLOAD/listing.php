@@ -20,7 +20,7 @@ $blocked = $l && $viewer && !can_moderate($viewer)
 if (!listing_visible_to($l ?: null, $viewer, (bool) $blocked)) {
     http_response_code(404);
     render_header('Not found');
-    echo '<div class="empty"><h1>Listing not found</h1><p>It may have been removed. <a href="./">Back to browsing</a>.</p></div>';
+    echo '<div class="empty">' . site_cat('page', '{Cat} may have knocked it off the table.', ['peek']) . '<h1>Listing not found</h1><p>It may have been removed. <a href="./">Back to browsing</a>.</p></div>';
     render_footer();
     exit;
 }
@@ -72,8 +72,15 @@ $similar = $l['status'] === 'active' ? similar_listings($l, $viewer) : [];
 $soldPartners = $isOwner && $l['status'] === 'active' && $l['kind'] !== 'lend' ? listing_conversation_partners((int) $l['id'], (int) $l['owner_id']) : [];
 favourite_counts(array_column($similar, 'id'));
 
+// A book just put on the shelf: the cat greets it, once.
+$shelvedCat = $isOwner && (int) ($_SESSION['book_shelved'] ?? 0) === (int) $l['id'];
+if ($shelvedCat) {
+    unset($_SESSION['book_shelved']);
+}
+
 render_header($l['title']);
 ?>
+<?= $shelvedCat ? site_cat('', '{Cat} found your book a spot on the shelf!', [], true) : '' ?>
 <p class="breadcrumbs">
     <a href="./">Browse</a>
     <?php if ($l['category'] !== ''): // a draft may not have a category yet ?>
