@@ -183,7 +183,7 @@ function validate_listing(array $in): array
     [$cat, $sub] = array_pad(explode('/', $catSub, 2), 2, '');
     if (!isset($cats[$cat]['subs'][$sub])) {
         $errors['category'] = 'Choose a category.';
-        $rules = ['new_only' => false, 'washed' => false, 'service' => false, 'lift' => false];
+        $rules = ['new_only' => false, 'washed' => false, 'service' => false, 'lift' => false, 'lendable' => false];
     } else {
         $rules = subcategory_rules($cat, $sub);
     }
@@ -249,6 +249,8 @@ function validate_listing(array $in): array
     } else {
         if (!isset(LISTING_KINDS[$kind]) || $kind === 'time') {
             $errors['kind'] = 'Choose whether you\'re selling, swapping or giving it away.';
+        } elseif ($kind === 'lend' && !$rules['lendable']) {
+            $errors['kind'] = 'Only books can be lent. Choose whether you\'re selling, swapping or giving it away.';
         }
         if (!isset(CONDITIONS[$condition])) {
             $errors['item_condition'] = 'Choose the item\'s condition.';
@@ -266,6 +268,25 @@ function validate_listing(array $in): array
         }
     }
 
+    // Books: lent (kind 'lend'), or for sale and lendable too ("both"), for up to a chosen length.
+    [$lendable, $loanDays] = [0, null];
+    if ($rules['lendable'] && ($kind === 'lend' || ($kind === 'sell' && !empty($in['lendable'])))) {
+        $lendable = 1;
+        $loanDays = (int) ($in['loan_max_days'] ?? BOOK_LOAN_DEFAULT_DAYS);
+        if (!isset(BOOK_LOAN_LENGTHS[$loanDays])) {
+            $errors['loan_max_days'] = 'Choose how long people can borrow it for.';
+            $loanDays = BOOK_LOAN_DEFAULT_DAYS;
+        }
+    }
+    if (isset($detailValues['isbn'])) {
+        $isbn = isbn_normalise($detailValues['isbn']);
+        if (!isbn_valid($isbn)) {
+            $errors['details_isbn'] = 'That ISBN doesn\'t look right: it\'s 10 or 13 digits (the last can be an X), usually on the back by the barcode.';
+        } else {
+            $detailValues['isbn'] = $isbn;
+        }
+    }
+
     $price = null;
     if ($kind === 'sell') {
         $price = parse_money($priceRaw);
@@ -273,7 +294,7 @@ function validate_listing(array $in): array
             $errors['price'] = 'Enter a price, e.g. 5 or 7.50.';
         }
     }
-    if ($kind === 'free') {
+    if ($kind === 'free' || $kind === 'lend') {
         $swapFor = '';
     }
     // Lifts must be free: nothing is asked for in return, and the lister confirms they
@@ -312,6 +333,8 @@ function validate_listing(array $in): array
         'area_shown'     => $areaShown,
         'charity_id'     => $charityId,
         'charity_percent'=> $charityPercent,
+        'lendable'       => $lendable,
+        'loan_max_days'  => $loanDays,
     ];
     return [$data, $errors];
 }
@@ -325,8 +348,12 @@ function draft_listing_data(array $data): array
     if (!isset(enabled_categories()[$data['category']]['subs'][$data['subcategory']])) {
         $data['category'] = $data['subcategory'] = '';
     }
-    if (!isset(LISTING_KINDS[$data['kind']])) {
+    if (!isset(LISTING_KINDS[$data['kind']]) || ($data['kind'] === 'lend' && $data['category'] !== BOOK_CATEGORY)) {
         $data['kind'] = 'sell';
+    }
+    if ($data['category'] !== BOOK_CATEGORY) {
+        $data['lendable'] = 0;
+        $data['loan_max_days'] = null;
     }
     if ($data['item_condition'] !== null && !isset(CONDITIONS[$data['item_condition']])) {
         $data['item_condition'] = null;

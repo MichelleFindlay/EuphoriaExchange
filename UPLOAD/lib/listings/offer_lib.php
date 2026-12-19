@@ -67,8 +67,12 @@ function offer_unavailable_reason(array $listing, int $buyerId): string
     if ($listing['kind'] !== 'sell' || !$listing['price_pence']) {
         return 'Offers are only for items for sale.';
     }
-    if ($listing['status'] !== 'active' || !empty($listing['reserved'])) {
+    if ($listing['status'] !== 'active' || !empty($listing['reserved']) || !empty($listing['paused_at'])) {
         return 'This item isn\'t available for offers right now.';
+    }
+    // A book out on loan can't be bought until it's back (book_lib.php).
+    if (!empty($listing['lendable']) && function_exists('db') && function_exists('book_current_loan') && book_current_loan((int) $listing['id'])) {
+        return 'This book is out on loan, so it can\'t be bought until it\'s back.';
     }
     if (member_blocked_between($buyerId, (int) $listing['user_id'])) {
         return 'Offers are unavailable in this conversation.';

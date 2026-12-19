@@ -12,7 +12,7 @@ declare(strict_types=1);
  */
 
 const DEMO_PREFIX = 'demo_';
-const DEMO_SEED_VERSION = '11';      // bump to rebuild the demo data
+const DEMO_SEED_VERSION = '14';      // bump to rebuild the demo data (12: the Booknook's books, loans and reading circle; 13-14: their covers)
 const DEMO_RESEED_HOURS = 24;       // refresh daily so dates ("listed 3 hours ago") stay realistic
 
 /** Pages that still accept form submissions in the demo (they don't change anything that lasts). */
@@ -188,6 +188,9 @@ function demo_ensure_seeded(DemoPDO $pdo): void
         return;
     }
     try {
+        // A rebuild may fetch the books' covers from Open Library (a few seconds at most).
+        @ignore_user_abort(true);
+        @set_time_limit(120);
         require_once __DIR__ . '/demo_seed.php';
         // GIFs fetched for the last demo (stored as uploads); removed once the new demo is in place.
         try {
@@ -243,6 +246,55 @@ function demo_gifs(): array
         }
     }
     return array_map(static fn (array $gif): array => [$gif[0], $gif[1]], $gifs);
+}
+
+/**
+ * The demo books' real covers, from Open Library by ISBN, stored like uploads: [ISBN => stored file].
+ * Kept between rebuilds (a list of ISBN => file in the uploads folder), so each is fetched once. The
+ * missing ones are fetched all at once, within a few seconds, so a rebuild never hangs the page;
+ * any not fetched in time (or with no cover) show their spine colour, and are tried at the next rebuild.
+ */
+function demo_book_covers(array $isbns): array
+{
+    $dir = (string) config('upload_dir');
+    $path = $dir . '/.demo-covers.json';
+    $cache = is_file($path) ? json_decode((string) file_get_contents($path), true) : [];
+    $cache = is_array($cache) ? $cache : [];
+    $covers = [];
+    $missing = [];
+    foreach (array_unique($isbns) as $isbn) {
+        $file = $cache[$isbn] ?? null;
+        if (is_string($file) && preg_match('/^[A-Za-z0-9._-]+$/', $file) && is_file($dir . '/' . $file)) {
+            $covers[$isbn] = $file;
+        } elseif (isbn_valid((string) $isbn)) {
+            $missing[] = (string) $isbn;
+        }
+    }
+    if ($missing) {
+        // The editions first (they say which cover), then the covers themselves.
+        $editionUrls = [];
+        foreach ($missing as $isbn) {
+            $editionUrls[$isbn] = OPEN_LIBRARY_ISBN_API . $isbn . '.json';
+        }
+        $editions = book_http_get_many(array_values($editionUrls), 256 * 1024, 6);
+        $coverUrls = [];
+        foreach ($editionUrls as $isbn => $url) {
+            $edition = json_decode((string) ($editions[$url] ?? ''), true);
+            $coverId = is_array($edition) && is_array($edition['covers'] ?? null) ? (int) ($edition['covers'][0] ?? 0) : 0;
+            if ($coverId > 0) {
+                $coverUrls[$isbn] = 'https://covers.openlibrary.org/b/id/' . $coverId . '-L.jpg';
+            }
+        }
+        $images = book_http_get_many(array_values($coverUrls), 4 * 1024 * 1024, 8);
+        foreach ($coverUrls as $isbn => $url) {
+            $stored = book_store_cover_bytes($images[$url] ?? null);
+            if ($stored !== null) {
+                $covers[$isbn] = $cache[$isbn] = $stored;
+            }
+        }
+        @file_put_contents($path, json_encode($cache), LOCK_EX);
+    }
+    return $covers;
 }
 
 /**

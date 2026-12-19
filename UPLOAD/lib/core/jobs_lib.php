@@ -257,6 +257,13 @@ function run_cron(bool $forceDaily = false): string
             error_log('Euphoria Exchange: offer reminders failed: ' . $ex->getMessage());
         }
         try {
+            if ($bookReminders = book_reminder_scan()) { // loans already running carry on if the Booknook is switched off
+                $report .= " Books: {$bookReminders} due-back reminders sent.";
+            }
+        } catch (Throwable $ex) {
+            error_log('Euphoria Exchange: book reminders failed: ' . $ex->getMessage());
+        }
+        try {
             if ($expiredOffers = expire_old_offers()) {
                 $report .= " Offers: {$expiredOffers} expired.";
             }

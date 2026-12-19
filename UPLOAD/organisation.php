@@ -98,6 +98,9 @@ render_header($org['name']);
     ?>
     <div class="member-profile-actions organisation-actions">
         <?php if ($canEdit && $org['status'] === 'approved'): ?><a class="button" href="listing-form?org=<?= $orgId ?>">+ Add listing</a><?php endif; ?>
+        <?php if ($canEdit && $org['status'] === 'approved' && bookshelf_enabled()): // a book for the Booknook, on the book form ?>
+            <a class="button ghost" href="listing-form?org=<?= $orgId ?>&amp;cat=<?= e(urlencode(BOOK_CATEGORY . '/other-books')) ?>">+ Add a book</a>
+        <?php endif; ?>
         <?php if ($running): ?>
             <a class="button ghost" href="organisation-messages?id=<?= $orgId ?>">Messages<?php if ($unreadForOrg): ?> <span class="badge"><?= $unreadForOrg ?><span class="sr-only"> unread</span></span><?php endif; ?></a>
         <?php endif; ?>
@@ -154,6 +157,9 @@ render_header($org['name']);
 
 <section class="organisation-listings" id="org-listings" aria-labelledby="org-listings-title">
     <h2 id="org-listings-title">Listings</h2>
+    <?php if ($accountId && bookshelf_enabled() && array_filter($orgListings, static fn (array $l): bool => $l['category'] === BOOK_CATEGORY)): ?>
+        <p class="meta"><a href="bookshelf?owner=<?= $accountId ?>">See its books in the Booknook</a>, where you can borrow them too.</p>
+    <?php endif; ?>
     <?php if (!$orgListings): ?>
         <div class="empty"><p><?= $canEdit && $org['status'] === 'approved'
             ? 'Nothing listed yet. Items you add with <strong>Add listing</strong> show the organisation as the lister, and messages about them come to its shared inbox.'

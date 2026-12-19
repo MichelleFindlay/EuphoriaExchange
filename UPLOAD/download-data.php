@@ -183,6 +183,22 @@ $organisationsYouRun = $rows(
      WHERE om.user_id = ? ORDER BY om.created_at',
     [$uid, $uid]
 );
+// Books you asked to borrow or borrowed, and loans of your own books (without the borrower's name).
+$booksYouBorrowed = $rows(
+    'SELECT l.title, bl.status, bl.days, bl.note AS your_note, bl.owner_note AS owners_reply, bl.created_at AS asked_at,
+            bl.decided_at, bl.due_on, bl.returned_at
+     FROM book_loans bl JOIN listings l ON l.id = bl.listing_id WHERE bl.borrower_id = ? ORDER BY bl.id',
+    [$uid]
+);
+$yourBooksLent = $rows(
+    'SELECT l.title, bl.status, bl.days, bl.created_at AS asked_at, bl.decided_at, bl.due_on, bl.returned_at
+     FROM book_loans bl JOIN listings l ON l.id = bl.listing_id WHERE l.user_id = ? ORDER BY bl.id',
+    [$uid]
+);
+$bookWaitlists = $rows(
+    'SELECT l.title, w.created_at AS joined_at FROM book_waitlist w JOIN listings l ON l.id = w.listing_id WHERE w.user_id = ? ORDER BY w.created_at',
+    [$uid]
+);
 // What you did to organisation profiles, as their owners see it on its activity page.
 $organisationActivity = $rows(
     'SELECT o.name AS organisation, ol.action, ol.detail, ol.by_team AS as_the_site_team, ol.created_at
@@ -215,6 +231,9 @@ $export = [
     'organisations_you_run_or_were_invited_to' => $organisationsYouRun,
     'messages_you_wrote_for_organisations' => $organisationMessages,
     'organisation_activity_you_did' => $organisationActivity,
+    'books_you_asked_to_borrow_or_borrowed' => $booksYouBorrowed,
+    'loans_of_your_books' => $yourBooksLent,
+    'book_waitlists_you_are_on' => $bookWaitlists,
     'saved_searches' => $savedSearches,
     'favourites' => $favourites,
     'members_you_follow' => $following,

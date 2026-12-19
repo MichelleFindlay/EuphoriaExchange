@@ -3010,8 +3010,23 @@
 
     $('kind-field').hidden = service;
     $('condition-field').hidden = service;
-    $('size-field').hidden = service;
-    $('washed-field').hidden = !r.washed;
+    if ($('size-field')) $('size-field').hidden = service; // not on the book form
+    if ($('washed-field')) $('washed-field').hidden = !r.washed;
+    // Books (the Booknook): "To borrow", or for sale and borrowable too, for up to a chosen length.
+    var lendOption = $('kind-lend-option');
+    if (lendOption) {
+      lendOption.hidden = !r.lendable;
+      if (!r.lendable && k === 'lend') {
+        var sell = form.querySelector('input[name="kind"][value="sell"]');
+        if (sell) { sell.checked = true; k = 'sell'; }
+      }
+    }
+    if ($('lend-field')) {
+      var lendableBox = form.querySelector('input[name="lendable"]');
+      $('lend-field').hidden = !r.lendable || !(k === 'sell' || k === 'lend');
+      $('lendable-option').hidden = k !== 'sell';
+      $('loan-length-field').hidden = !(k === 'lend' || (k === 'sell' && lendableBox && lendableBox.checked));
+    }
     $('price-field').hidden = k !== 'sell';
     $('swap-field').hidden = !(k === 'swap' || k === 'time') || !!r.lift; // lifts: nothing in return
     $('swap-label').textContent = service ? 'What would you like in return?' : 'What would you swap it for?';
@@ -3063,10 +3078,55 @@
   }
 
   category.addEventListener('change', update);
-  form.querySelectorAll('input[name="kind"]').forEach(function (el) {
+  form.querySelectorAll('input[name="kind"], input[name="lendable"]').forEach(function (el) {
     el.addEventListener('change', update);
   });
   update();
+
+  // "Look up this ISBN": title, author and cover from Open Library (via isbn-lookup.php, so only
+  // the ISBN leaves the site). Fills in only what's still empty; the cover is the member's choice.
+  var lookupButton = $('isbn-lookup-button');
+  if (lookupButton && window.fetch) {
+    var lookupBox = lookupButton.closest('.isbn-lookup');
+    var isbnInput = lookupBox.parentNode.querySelector('input[name="details[isbn]"]');
+    var status = lookupBox.querySelector('.isbn-lookup-status');
+    var coverBox = lookupBox.querySelector('.isbn-cover');
+    lookupBox.hidden = false;
+    var fillIfEmpty = function (field, value) {
+      if (field && value && field.value.trim() === '') {
+        field.value = value;
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    };
+    lookupButton.addEventListener('click', function () {
+      var isbn = (isbnInput.value || '').replace(/[^0-9Xx]/g, '');
+      if (isbn.length !== 10 && isbn.length !== 13) {
+        status.textContent = 'Type the 10 or 13 digit ISBN first.';
+        isbnInput.focus();
+        return;
+      }
+      status.textContent = 'Looking it up…';
+      lookupButton.disabled = true;
+      fetch(lookupButton.getAttribute('data-lookup') + '?isbn=' + encodeURIComponent(isbn), { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+        .then(function (res) { return res.json(); })
+        .then(function (book) {
+          if (!book || !book.found) {
+            status.textContent = (book && book.message) || 'We couldn\'t find that ISBN. Fill in the details yourself.';
+            return;
+          }
+          fillIfEmpty(form.querySelector('[name="title"]'), book.title);
+          fillIfEmpty(form.querySelector('.detail-field:not([hidden]) [name="details[author]"]'), book.author);
+          fillIfEmpty(form.querySelector('.detail-field:not([hidden]) [name="details[edition]"]'), [book.publisher, book.year].filter(Boolean).join(', '));
+          isbnInput.value = book.isbn;
+          status.textContent = 'Found “' + book.title + '”' + (book.author ? ' by ' + book.author : '') + '. Check the details, and add the condition and a description.';
+          coverBox.hidden = !book.cover;
+          coverBox.querySelector('input[name="isbn_cover"]').value = book.cover || '';
+          if (book.preview) coverBox.querySelector('img').src = book.preview; // through the site: pages only load the site's own images
+        })
+        .catch(function () { status.textContent = 'The lookup didn\'t work just now. Fill in the details yourself, or try again.'; })
+        .then(function () { lookupButton.disabled = false; });
+    });
+  }
 })();
 
 /* Photos are made smaller on the device before uploading: phone cameras take 5-10 MB pictures,
@@ -4645,9 +4705,19 @@
     var picker = document.getElementById('photos');
     return kept + (picker && picker.files ? picker.files.length : 0);
   };
+  // A book (but not films and games) gets tips about books.
+  var bookCategory = box.getAttribute('data-book-category') || '';
+  var isBook = function () {
+    var category = form.querySelector('[name="category"]');
+    var value = category ? category.value : '';
+    return bookCategory !== '' && value.indexOf(bookCategory + '/') === 0 && value !== bookCategory + '/films';
+  };
   var update = function () {
     var tips = [];
-    tips.push({ done: photoCount() > 0, text: 'Add a photo. Listings with photos get far more messages.' });
+    var book = isBook();
+    tips.push({ done: photoCount() > 0, text: book
+      ? 'Add a photo of the cover. Books with a cover stand out on the shelf.'
+      : 'Add a photo. Listings with photos get far more messages.' });
     var sizeField = document.getElementById('size-field');
     if (visible(sizeField)) {
       var select = sizeField.querySelector('select');
@@ -4657,11 +4727,19 @@
       tips.push({ done: hasSize, text: 'Add a size, so it shows up for people filtering by size or using “Fits me”.' });
     }
     var brand = detailState(brandKeys);
-    if (brand !== null) tips.push({ done: brand, text: 'Add the brand or maker. People can pick brands from a list on Browse.' });
+    if (brand !== null) tips.push({ done: brand, text: book
+      ? 'Add the author, so people searching for them find it.'
+      : 'Add the brand or maker. People can pick brands from a list on Browse.' });
+    if (book) {
+      var isbn = detailState(['isbn']);
+      if (isbn !== null) tips.push({ done: isbn, text: 'Add the ISBN, so people know exactly which edition it is.' });
+    }
     var colour = detailState(colourKeys);
     if (colour !== null) tips.push({ done: colour, text: 'Add the colour, so it appears when people filter by colour.' });
     var description = document.getElementById('description');
-    if (description) tips.push({ done: description.value.trim().length >= 60, text: 'Say a bit more in the description: fit, flaws, why you\'re letting it go.' });
+    if (description) tips.push({ done: description.value.trim().length >= 60, text: book
+      ? 'Say a bit more about your copy: its condition, any notes in the margins or wear, and why you loved it.'
+      : 'Say a bit more in the description: fit, flaws, why you\'re letting it go.' });
 
     list.textContent = '';
     tips.forEach(function (tip) {
@@ -5751,5 +5829,161 @@
     var first = items.filter(function (li) { return !li.hidden; })[0].querySelector('a');
     ev.preventDefault();
     window.location.href = first.href;
+  });
+})();
+
+/* The Booknook (bookshelf.php): on touch screens there's no hover, so the first tap on a spine shows
+   its card (cover, author, status) and the second opens the book. Tapping elsewhere, or Escape,
+   closes it. With a mouse or keyboard, hover and focus show the card (CSS) and a click opens it. */
+(function () {
+  var shelves = document.querySelectorAll('.shelf-row');
+  if (!shelves.length) return;
+  var open = null;
+  var close = function () {
+    if (open) open.classList.remove('is-open');
+    open = null;
+  };
+  var lastPointer = 'mouse';
+  document.addEventListener('pointerdown', function (ev) { lastPointer = ev.pointerType || 'mouse'; }, true);
+  Array.prototype.forEach.call(shelves, function (shelf) {
+    shelf.addEventListener('click', function (ev) {
+      var spine = ev.target.closest('.spine');
+      if (!spine || lastPointer !== 'touch') return;
+      var book = spine.closest('.shelf-book');
+      if (book === open) return; // second tap: follow the link
+      ev.preventDefault();
+      close();
+      book.classList.add('is-open');
+      open = book;
+    });
+  });
+  document.addEventListener('click', function (ev) {
+    if (open && !ev.target.closest('.shelf-book.is-open')) close();
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape') close();
+  });
+})();
+
+/* The Booknook's cat (bookshelf_cat() in book_lib.php). Point at it and it half wakes; press and
+   stroke its fur and it purrs (a soft purr, made here with Web Audio, starts only when you stroke
+   it); tap its face and it wakes up and chomps, then settles back to sleep. Mouse, pen and touch. */
+(function () {
+  var cats = document.querySelectorAll('[data-cat]');
+  if (!cats.length) return;
+
+  // One gentle purr for the page: brown noise, low-passed, pulsing about 25 times a second.
+  var audio = null;
+  function purrSound(on) {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    if (!audio) {
+      if (!on) return;
+      var ctx = new AC();
+      var length = ctx.sampleRate * 2;
+      var buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+      var data = buffer.getChannelData(0);
+      var last = 0;
+      for (var i = 0; i < length; i++) {
+        last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02;
+        data[i] = last * 3.5;
+      }
+      var noise = ctx.createBufferSource();
+      noise.buffer = buffer;
+      noise.loop = true;
+      var filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 220;
+      var pulse = ctx.createGain();
+      pulse.gain.value = 0.5;
+      var lfo = ctx.createOscillator();
+      lfo.frequency.value = 25;
+      var lfoDepth = ctx.createGain();
+      lfoDepth.gain.value = 0.5;
+      lfo.connect(lfoDepth).connect(pulse.gain);
+      var volume = ctx.createGain();
+      volume.gain.value = 0;
+      noise.connect(filter).connect(pulse).connect(volume).connect(ctx.destination);
+      noise.start();
+      lfo.start();
+      audio = { ctx: ctx, volume: volume };
+    }
+    if (audio.ctx.state === 'suspended') audio.ctx.resume();
+    audio.volume.gain.setTargetAtTime(on ? 0.35 : 0, audio.ctx.currentTime, on ? 0.12 : 0.25);
+  }
+
+  Array.prototype.forEach.call(cats, function (cat) {
+    var face = cat.querySelector('[data-cat-face]');
+    var stroking = false;
+    var lastX = 0;
+    var lastY = 0;
+    var travelled = 0;
+    var purrTimer = null;
+    var wakeTimers = [];
+
+    function awake() { return cat.classList.contains('is-awake'); }
+    function stopPurring() {
+      clearTimeout(purrTimer);
+      cat.classList.remove('is-purring');
+      purrSound(false);
+    }
+    function purr() {
+      if (awake()) return;
+      cat.classList.add('is-purring', 'is-peeking');
+      purrSound(true);
+      clearTimeout(purrTimer);
+      purrTimer = setTimeout(stopPurring, 900); // stops soon after the stroking does
+    }
+    function wake() {
+      stopPurring();
+      wakeTimers.forEach(clearTimeout);
+      cat.classList.remove('is-peeking', 'is-chomping');
+      cat.classList.add('is-awake');
+      wakeTimers = [
+        setTimeout(function () { cat.classList.add('is-chomping'); }, 350),
+        setTimeout(function () { cat.classList.remove('is-chomping'); }, 1700),
+        setTimeout(function () { cat.classList.remove('is-awake'); }, 3600) // and back to sleep
+      ];
+    }
+
+    cat.addEventListener('pointerenter', function () {
+      if (!awake()) cat.classList.add('is-peeking');
+    });
+    cat.addEventListener('pointerleave', function () {
+      if (!stroking) cat.classList.remove('is-peeking');
+    });
+    cat.addEventListener('pointerdown', function (ev) {
+      if (face && face.contains(ev.target)) {
+        ev.preventDefault();
+        wake();
+        return;
+      }
+      stroking = true;
+      travelled = 0;
+      lastX = ev.clientX;
+      lastY = ev.clientY;
+      cat.classList.add('is-stroking', 'is-peeking');
+      if (cat.setPointerCapture) cat.setPointerCapture(ev.pointerId);
+    });
+    cat.addEventListener('pointermove', function (ev) {
+      if (!stroking) return;
+      travelled += Math.abs(ev.clientX - lastX) + Math.abs(ev.clientY - lastY);
+      lastX = ev.clientX;
+      lastY = ev.clientY;
+      if (travelled > 24) purr(); // a real stroke, not a wobble
+    });
+    function endStroke(ev) {
+      if (!stroking) return;
+      stroking = false;
+      cat.classList.remove('is-stroking');
+      if (ev.type === 'pointercancel' || (ev.pointerType !== 'mouse')) cat.classList.remove('is-peeking');
+    }
+    cat.addEventListener('pointerup', endStroke);
+    cat.addEventListener('pointercancel', endStroke);
+  });
+
+  // Leaving the page silences it.
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) purrSound(false);
   });
 })();

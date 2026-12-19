@@ -24,6 +24,9 @@ const MEMBER_NOTIFICATION_TYPES = [
     'badge_given',
     'organisation_invite',
     'organisation_update',
+    'book_loan',
+    'book_due',
+    'book_waitlist',
 ];
 
 /**
@@ -53,6 +56,9 @@ const NOTIFICATION_ICONS = [
     'badge_given'          => ['good', 'M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z'],
     'organisation_invite'  => ['good', 'M4 21V8l8-5 8 5v13zM9 21v-6h6v6M16 10h-2M10 10H8'],
     'organisation_update'  => ['listing', 'M4 21V8l8-5 8 5v13zM9 21v-6h6v6'],
+    'book_loan'            => ['listing', 'M4 5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2zM4 21V5M8 7h6'],
+    'book_due'             => ['meetup', 'M4 5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2zM4 21V5M11 7v4l2 1'],
+    'book_waitlist'        => ['good', 'M4 5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2zM4 21V5M8 9l2 2 4-4'],
 ];
 /** For anything not in the list above: a bell. */
 const NOTIFICATION_ICON_DEFAULT = ['listing', 'M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 21h4'];
