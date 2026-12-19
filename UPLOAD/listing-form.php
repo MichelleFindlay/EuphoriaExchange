@@ -349,6 +349,9 @@ if (is_post()) {
         if ($asDraft) {
             redirect('listing-form?id=' . $listingId); // carry on writing
         }
+        if ($data['category'] === BOOK_CATEGORY && !$asDraft && !$review && (!$existing || $publishingDraft)) {
+            $_SESSION['book_shelved'] = $listingId; // the cat greets it on its page (listing.php)
+        }
         redirect('listing?id=' . $listingId);
     }
 

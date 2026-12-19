@@ -33,6 +33,7 @@ const FEATURE_SWITCHES = [
     'gifs'             => ['GIFs in messages', 'A GIF button in conversations, from GIPHY (free; add your API key below). GIFs are stored like message photos.'],
     'discord_dm'       => ['Discord direct messages for verified members', 'Members linked with Discord (and with the role) also get their notifications as a DM from your bot. Needs Discord verification with a bot token; members can switch it off.'],
     'bookshelf'        => ['The Booknook, and lending books', 'A Booknook page showing books on shelves, and books that can be borrowed as well as (or instead of) sold, with requests, due dates and reminders. Switching it off hides the page and lending; loans already running carry on.'],
+    'site_cat'         => ['The cat around the site', 'The Booknook\'s cat also curls up on empty pages (an empty inbox, no search results, a page that isn\'t there), on Away Mode and on Borrowing and lending, dressed for the season. Members choose its breed and name, or turn it off, on their profile.'],
     'isbn_lookup'      => ['Look up books by ISBN', 'When listing a book, fills in its title, author and cover from Open Library (openlibrary.org). Only the ISBN is sent, from the server.'],
     'offline_messages' => ['Keep recent conversations readable offline', 'Saves a copy of recently opened conversations on members’ own devices. Switch off if members share devices.'],
 ];

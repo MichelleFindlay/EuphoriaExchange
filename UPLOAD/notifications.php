@@ -90,7 +90,7 @@ render_header('Notifications');
         <?php endif; ?>
     </div>
     <?php if (!$notifications): ?>
-        <p class="empty">No recent notifications.</p>
+        <div class="empty"><?= site_cat('', '{Cat} hasn\'t heard a thing.') ?><p>No recent notifications.</p></div>
     <?php else: ?>
         <ol class="notification-list">
             <?php foreach ($notifications as $notification): $isUnread = $notification['read_at'] === null; ?>

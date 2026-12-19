@@ -708,85 +708,355 @@ function bookshelf_decor(string $kind, int $seed = 0): string
 }
 
 /**
- * The Booknook's cat: a grey tabby asleep at the end of the shelf. Drawn in parts so app.js can wake
- * it: point at it and it half opens its eyes; stroke its fur (press and drag) and it purrs; tap its
- * face and it wakes up and chomps. Each ear turns about its own base, tucked under the head, so the
- * ears move without coming away. Decoration only, so hidden from screen readers.
+ * The breeds a member can choose for the Booknook's cat (Account → Profile, users.cat_skin).
+ * Each is a set of colours in style.css (.cat-skin-…), with extra markings for some: calico and
+ * tortie patches, Siamese points, a tuxedo's white blaze and a Maine Coon's ear tufts.
  */
-function bookshelf_cat(): string
+const BOOKSHELF_CAT_SKINS = [
+    'tabby'    => 'Grey tabby',
+    'ginger'   => 'Ginger tabby',
+    'maine'    => 'Maine Coon',
+    'black'    => 'Black cat',
+    'tuxedo'   => 'Tuxedo',
+    'siamese'  => 'Siamese',
+    'calico'   => 'Calico',
+    'tortie'   => 'Tortoiseshell',
+    'british'  => 'British Blue',
+    'white'    => 'White cat',
+];
+const BOOKSHELF_CAT_DEFAULT = 'tabby';
+const BOOKSHELF_CAT_NAME_MAX = 20; // users.cat_name
+
+/** The breed someone chose, or the grey tabby (for visitors, and anything unknown). */
+function bookshelf_cat_skin(?array $user): string
 {
-    return <<<'SVG'
-<svg class="shelf-cat" data-cat focusable="false" aria-hidden="true" viewBox="0 0 200 125" width="200" height="125">
+    $skin = (string) ($user['cat_skin'] ?? '');
+    return isset(BOOKSHELF_CAT_SKINS[$skin]) ? $skin : BOOKSHELF_CAT_DEFAULT;
+}
+
+/** A small picture of a breed's face, for choosing one on the profile page. Decoration only. */
+function bookshelf_cat_face(string $skin): string
+{
+    $skin = isset(BOOKSHELF_CAT_SKINS[$skin]) ? $skin : BOOKSHELF_CAT_DEFAULT;
+    return '<svg class="cat-face cat-skin-' . $skin . '" focusable="false" aria-hidden="true" viewBox="0 0 60 52" width="60" height="52">'
+        . '<path class="cf-ear" d="M8 30Q3 13 7 3q12 5 18 17zM35 20q6-12 18-17 3 12-2 27z"/>'
+        . '<path class="cf-ear-inner" d="M11 24q-2-9-1-15 7 4 10 11zM39 20q5-8 11-11 1 7-1 14z"/>'
+        . '<path class="cat-lynx cf-lynx" d="M7 3l-2-7M53 3l2-7" stroke-width="2" stroke-linecap="round"/>'
+        . '<ellipse class="cf-head" cx="30" cy="31" rx="24" ry="20"/>'
+        . '<g class="cat-patches"><ellipse class="cf-patch-a" cx="17" cy="22" rx="10" ry="8"/><ellipse class="cf-patch-b" cx="44" cy="24" rx="8" ry="7"/></g>'
+        . '<ellipse class="cat-mask cf-points" cx="30" cy="37" rx="15" ry="12"/>'
+        . '<path class="cat-blaze cf-chest" d="M27 15q3-2 6 0l3 18h-12z"/>'
+        . '<path class="cf-stripe" d="M21 15q2 5 0 8M30 12v9M39 15q-2 5 0 8M7 32h7M7 37h6M53 32h-7M53 37h-6" stroke-width="2.2" stroke-linecap="round" fill="none"/>'
+        . '<ellipse class="cf-muzzle" cx="25" cy="40" rx="7" ry="5.4"/><ellipse class="cf-muzzle" cx="35" cy="40" rx="7" ry="5.4"/>'
+        . '<path class="cf-iris" d="M15 29q6-7 12 0-6 6-12 0zM33 29q6-7 12 0-6 6-12 0z"/>'
+        . '<path class="cf-pupil" d="M21 25.5v7M39 25.5v7" stroke-width="2.2" stroke-linecap="round"/>'
+        . '<path class="cf-nose" d="M27 35h6l-3 3.4z"/>'
+        . '</svg>';
+}
+
+/**
+ * Where the member wants the cat (Account → Profile, users.cat_where): '' everywhere (the Booknook,
+ * and curled up on empty pages around the site), 'booknook' only on the shelf, 'off' nowhere.
+ */
+const BOOKSHELF_CAT_WHERE = [
+    ''         => 'Everywhere: the Booknook, and curled up on empty pages around the site',
+    'booknook' => 'Only in the Booknook',
+    'off'      => 'Nowhere: no cat, thanks',
+];
+
+/**
+ * Whether to show the cat to $user (null for a visitor) in the Booknook ($where 'booknook') or on
+ * the site's other pages ('site', which admins can also switch off: $siteCatOn).
+ */
+function cat_shown_to(?array $user, string $where, bool $siteCatOn = true): bool
+{
+    $choice = (string) ($user['cat_where'] ?? '');
+    if ($choice === 'off') {
+        return false;
+    }
+    return $where === 'booknook' || ($siteCatOn && $choice !== 'booknook');
+}
+
+/**
+ * The cat's outfits through the year, in order: the first that matches today (and that admins
+ * haven't switched off in Settings → Features, cat_season_<key>) is worn, so a day beats the week
+ * or month around it. key => [name, when, outfit, [[month, first day, last day], ...]]. An outfit
+ * is a hat ('santa', 'witch'), a red ribbon ('ribbon'), or a bandana in one of BOOKSHELF_CAT_FLAGS.
+ * Nothing is worn on the Trans Day of Remembrance (20 November), whatever is switched on.
+ */
+const BOOKSHELF_CAT_SEASONS = [
+    'aids_day'     => ['World AIDS Day', '1 December', 'ribbon', [[12, 1, 1]]],
+    'intersex'     => ['Intersex Awareness Day', '26 October', 'intersex', [[10, 26, 26]]],
+    'coming_out'   => ['Coming Out Day', '11 October', 'rainbow', [[10, 11, 11]]],
+    'idahobit'     => ['IDAHOBIT (against homophobia, biphobia and transphobia)', '17 May', 'rainbow', [[5, 17, 17]]],
+    'agender'      => ['Agender Pride Day', '19 May', 'agender', [[5, 19, 19]]],
+    'pan'          => ['Pansexual and Panromantic Visibility Day', '24 May', 'pan', [[5, 24, 24]]],
+    'lesbian'      => ['Lesbian Visibility Day', '26 April', 'lesbian', [[4, 26, 26]]],
+    'ace'          => ['International Asexuality Day', '6 April', 'ace', [[4, 6, 6]]],
+    'nonbinary'    => ['Non-binary Awareness Week', '11 to 17 July (International Non-Binary People\'s Day is 14 July)', 'nonbinary', [[7, 11, 17]]],
+    'bi'           => ['Bi Awareness Week and Bi Visibility Day', '16 to 23 September', 'bi', [[9, 16, 23]]],
+    'trans'        => ['Trans Day of Visibility week and Trans Awareness Week', '25 to 31 March, and 13 to 19 November', 'trans', [[3, 25, 31], [11, 13, 19]]],
+    'halloween'    => ['Halloween', '25 to 31 October', 'witch', [[10, 25, 31]]],
+    'christmas'    => ['December', 'all of December', 'santa', [[12, 1, 31]]],
+    'pride'        => ['Pride Month', 'all of June', 'rainbow', [[6, 1, 30]]],
+    'lgbt_history' => ['LGBT+ History Month (UK)', 'all of February', 'rainbow', [[2, 1, 29]]],
+];
+
+/** Bandana flags: name => [label, stripes top to bottom] (a stripe given twice is twice as wide). */
+const BOOKSHELF_CAT_FLAGS = [
+    'rainbow'   => ['Rainbow', ['#e40303', '#ff8c00', '#ffed00', '#008026', '#004dff', '#750787']],
+    'trans'     => ['Trans flag', ['#5bcefa', '#f5a9b8', '#ffffff', '#f5a9b8', '#5bcefa']],
+    'bi'        => ['Bi flag', ['#d60270', '#d60270', '#9b4f96', '#0038a8', '#0038a8']],
+    'nonbinary' => ['Non-binary flag', ['#fcf434', '#ffffff', '#9c59d1', '#2c2c2c']],
+    'lesbian'   => ['Lesbian flag', ['#d52d00', '#ff9a56', '#ffffff', '#d362a4', '#a30262']],
+    'pan'       => ['Pan flag', ['#ff218c', '#ffd800', '#21b1ff']],
+    'ace'       => ['Ace flag', ['#000000', '#a3a3a3', '#ffffff', '#800080']],
+    'agender'   => ['Agender flag', ['#000000', '#b9b9b9', '#ffffff', '#b8f483', '#ffffff', '#b9b9b9', '#000000']],
+    'intersex'  => ['Intersex flag', ['#ffd800']], // with its purple ring (cat-flag-ring)
+];
+
+/** What an outfit is, for admins choosing them. */
+function bookshelf_cat_outfit_label(string $outfit): string
+{
+    return match ($outfit) {
+        'santa' => 'Santa hat',
+        'witch' => 'Witch\'s hat',
+        'ribbon' => 'Red ribbon',
+        default => (BOOKSHELF_CAT_FLAGS[$outfit][0] ?? 'Rainbow') . ' bandana',
+    };
+}
+
+/**
+ * The key of the outfit (BOOKSHELF_CAT_SEASONS) for $time, or '' for none. $enabled says whether
+ * an outfit is switched on (by default, the admins' setting).
+ */
+function bookshelf_cat_season(?int $time = null, ?callable $enabled = null): string
+{
+    $time ??= time();
+    $enabled ??= static fn (string $key): bool => option_setting('cat_season_' . $key) !== '0';
+    $month = (int) date('n', $time);
+    $day = (int) date('j', $time);
+    if ($month === 11 && $day === 20) {
+        return ''; // the Trans Day of Remembrance
+    }
+    foreach (BOOKSHELF_CAT_SEASONS as $key => [, , , $ranges]) {
+        foreach ($ranges as [$m, $from, $to]) {
+            if ($month === $m && $day >= $from && $day <= $to && $enabled($key)) {
+                return $key;
+            }
+        }
+    }
+    return '';
+}
+
+/** The bandana's stripes as an SVG gradient with hard edges (its id ends in {ID}). */
+function bookshelf_cat_flag_gradient(string $flag): string
+{
+    $stripes = BOOKSHELF_CAT_FLAGS[$flag][1] ?? BOOKSHELF_CAT_FLAGS['rainbow'][1];
+    $n = count($stripes);
+    $stops = '';
+    foreach ($stripes as $k => $colour) {
+        $stops .= '<stop offset="' . round($k / $n, 4) . '" stop-color="' . $colour . '"/><stop offset="' . round(($k + 1) / $n, 4) . '" stop-color="' . $colour . '"/>';
+    }
+    return '<linearGradient id="cat-flag{ID}" x1="0" y1="0" x2="0" y2="1">' . $stops . '</linearGradient>';
+}
+
+/**
+ * The Booknook's cat, as the breed $skin (see BOOKSHELF_CAT_SKINS). Drawn in parts so app.js can
+ * wake it: point at it and it half opens its eyes; point at its mouth and it licks; tap its tail and it swishes it; rub its ears and it leans into it, eyes shut, purring; stroke its fur
+ * (press and drag) and it purrs; tap its face and it wakes up and chomps. Each ear turns about its own base, tucked under the
+ * head, so the ears move without coming away. Its colours come from style.css (cf-… classes), so
+ * one drawing makes every breed. If the member named it ($name), the name shows where the z's were
+ * once it wakes, and as the tooltip.
+ *   $prop: something with it ('box' to sit in, 'keyboard' to sleep on, 'card' (a library card) to
+ *          hold, 'page' knocked off the table), or '' for none.
+ *   $moods: 'peek' (eyes half open) or 'stare' (wide awake, ears back) until someone wakes it.
+ *   $greet: wakes up and chomps once, soon after the page opens.
+ *   $season: the outfit to wear (a BOOKSHELF_CAT_SEASONS key, or '' for none); null for today's.
+ * Wears the season's outfit (bookshelf_cat_season()), if admins left it switched on. Ids are numbered, so two cats can share a
+ * page. Decoration only, so hidden from screen readers.
+ */
+function bookshelf_cat(string $skin = BOOKSHELF_CAT_DEFAULT, string $name = '', string $prop = '', array $moods = [], bool $greet = false, ?string $season = null): string
+{
+    static $count = 0;
+    $count++;
+    $skin = isset(BOOKSHELF_CAT_SKINS[$skin]) ? $skin : BOOKSHELF_CAT_DEFAULT;
+    $name = trim($name);
+    $nameText = $name !== '' ? '<title>' . e($name) . '</title><text class="cat-name" x="100" y="28" text-anchor="middle">' . e($name) . '</text>' : '';
+    $classes = '';
+    if (in_array($prop, ['box', 'keyboard', 'card', 'page'], true)) {
+        $classes .= ' prop-' . $prop;
+    }
+    foreach (array_intersect($moods, ['peek', 'stare']) as $mood) {
+        $classes .= ' mood-' . $mood;
+    }
+    $flag = '';
+    $season ??= bookshelf_cat_season();
+    if (isset(BOOKSHELF_CAT_SEASONS[$season])) {
+        $outfit = BOOKSHELF_CAT_SEASONS[$season][2];
+        if (isset(BOOKSHELF_CAT_FLAGS[$outfit])) {
+            $flag = bookshelf_cat_flag_gradient($outfit);
+            $classes .= ' season-flag flag-' . $outfit;
+        } else {
+            $classes .= ' season-' . $outfit;
+        }
+    }
+    return str_replace(['{SKIN}', '{CLASSES}', '{GREET}', '{FLAG}', '{ID}', '{NAME}'], [$skin, $classes, $greet ? ' data-cat-greet' : '', $flag, $count > 1 ? '-' . $count : '', $nameText], <<<'SVG'
+<svg class="shelf-cat cat-skin-{SKIN}{CLASSES}" data-cat{GREET} focusable="false" aria-hidden="true" viewBox="0 0 200 125" width="200" height="125">
+{NAME}
 <defs>
-<radialGradient id="cat-fur" cx="45%" cy="20%" r="85%"><stop offset="0" stop-color="#736a85"/><stop offset=".55" stop-color="#584f67"/><stop offset="1" stop-color="#3f384b"/></radialGradient>
-<radialGradient id="cat-head-fur" cx="45%" cy="28%" r="75%"><stop offset="0" stop-color="#776e89"/><stop offset=".6" stop-color="#5a5169"/><stop offset="1" stop-color="#433c50"/></radialGradient>
-<radialGradient id="cat-iris" cx="50%" cy="35%" r="65%"><stop offset="0" stop-color="#fbe98a"/><stop offset=".7" stop-color="#e0b23e"/><stop offset="1" stop-color="#b07d22"/></radialGradient>
+<radialGradient id="cat-fur{ID}" cx="45%" cy="20%" r="85%"><stop class="cs-1" offset="0"/><stop class="cs-2" offset=".55"/><stop class="cs-3" offset="1"/></radialGradient>
+<radialGradient id="cat-head-fur{ID}" cx="45%" cy="28%" r="75%"><stop class="cs-1" offset="0"/><stop class="cs-2" offset=".6"/><stop class="cs-3" offset="1"/></radialGradient>
+<radialGradient id="cat-iris{ID}" cx="50%" cy="35%" r="65%"><stop class="ci-1" offset="0"/><stop class="ci-2" offset=".7"/><stop class="ci-3" offset="1"/></radialGradient>
+{FLAG}
+<clipPath id="cat-body-clip{ID}"><path d="M58 117C49 86 78 55 121 53c40-2 70 23 68 51-1 9-8 13-18 13z"/></clipPath>
+<clipPath id="cat-head-clip{ID}"><ellipse cx="50" cy="84" rx="27" ry="23"/></clipPath>
 </defs>
 <g class="cat-zs"><text class="cat-z" x="80" y="34">z</text><text class="cat-z" x="92" y="22">z</text><text class="cat-z" x="106" y="10">Z</text></g>
 <text class="cat-purr" x="118" y="40">purr ♥</text>
 <text class="cat-chomp-word" x="0" y="40">chomp!</text>
+<g class="cat-prop cat-prop-keyboard">
+<rect x="-6" y="101" width="212" height="22" rx="4" fill="#2c2f38"/><rect x="-6" y="119" width="212" height="5" rx="2" fill="#1b1d23"/>
+<path d="M0 106h200M3 111.5h194M0 117h200" stroke="#4d5361" stroke-width="4" stroke-dasharray="9 2.4"/>
+</g>
 <g class="cat-all">
 <ellipse cx="110" cy="120" rx="86" ry="4.5" fill="#000" opacity=".35"/>
 <g class="cat-fur" data-cat-fur>
 <g class="cat-breathe">
-<path d="M58 117C49 86 78 55 121 53c40-2 70 23 68 51-1 9-8 13-18 13z" fill="url(#cat-fur)"/>
-<path d="M97 58q7 10 2 21M113 54q8 11 3 23M129 54q8 11 3 23M145 58q7 10 2 21M160 66q6 9 1 18M173 78q5 8 0 15" stroke="#3a3346" stroke-width="3.4" stroke-linecap="round" fill="none" opacity=".7"/>
-<ellipse cx="153" cy="96" rx="30" ry="20" fill="#5f566f"/>
-<path d="M125 102q9-27 48-19" stroke="#3a3346" stroke-width="1.6" fill="none" opacity=".6"/>
-<path d="M140 90q4 6 0 12M152 86q4 7 0 14M164 88q4 6 0 12" stroke="#3a3346" stroke-width="2.6" stroke-linecap="round" fill="none" opacity=".55"/>
-<path d="M86 66l3-3M104 60l3-2M136 60l3 1M118 70l3-2" stroke="#8c84a0" stroke-width="1" stroke-linecap="round" opacity=".7"/>
+<path d="M58 117C49 86 78 55 121 53c40-2 70 23 68 51-1 9-8 13-18 13z" fill="url(#cat-fur{ID})"/>
+<g class="cat-patches" clip-path="url(#cat-body-clip{ID})">
+<path class="cf-patch-a" d="M88 60c14-9 34-8 42 2 5 9-6 20-20 19-15-1-29-10-22-21z"/>
+<path class="cf-patch-b" d="M138 58c16-2 30 6 34 16 2 9-12 12-22 7-11-5-19-17-12-23z"/>
+<path class="cf-patch-a" d="M160 92c10-4 24 0 28 8 1 10-10 16-22 14-10-2-14-17-6-22z"/>
+<path class="cf-patch-b" d="M100 88c8-4 18 0 18 7s-12 10-18 6-6-10 0-13z"/>
 </g>
-<g class="cat-tail">
-<path d="M183 104c14 10-10 19-42 17-24-2-39-3-52-7" stroke="#5a5169" stroke-width="11" stroke-linecap="round" fill="none"/>
-<path d="M183 104c14 10-10 19-42 17-24-2-39-3-52-7" stroke="#3a3346" stroke-width="11" stroke-dasharray="5 9" fill="none" opacity=".75"/>
-<circle cx="89" cy="114" r="5.4" fill="#3a3346"/>
+<path class="cf-stripe" d="M97 58q7 10 2 21M113 54q8 11 3 23M129 54q8 11 3 23M145 58q7 10 2 21M160 66q6 9 1 18M173 78q5 8 0 15" stroke-width="3.4" stroke-linecap="round" fill="none"/>
+<ellipse class="cf-haunch" cx="153" cy="96" rx="30" ry="20"/>
+<path class="cf-stripe" d="M125 102q9-27 48-19" stroke-width="1.6" fill="none"/>
+<path class="cf-stripe" d="M140 90q4 6 0 12M152 86q4 7 0 14M164 88q4 6 0 12" stroke-width="2.6" stroke-linecap="round" fill="none"/>
+<path class="cf-sheen" d="M86 66l3-3M104 60l3-2M136 60l3 1M118 70l3-2" stroke-width="1" stroke-linecap="round"/>
 </g>
-<ellipse cx="52" cy="109" rx="19" ry="8" fill="#8c84a0"/>
-<ellipse cx="38" cy="114" rx="11" ry="6" fill="#a59dba"/><ellipse cx="63" cy="115" rx="11" ry="6" fill="#a59dba"/>
-<path d="M32 117v-3M36 118v-3.6M40 117.6v-3.2M57 118v-3M61 119v-3.6M65 118.6v-3.2" stroke="#6f6782" stroke-width="1" stroke-linecap="round"/>
+<g class="cat-tail" data-cat-tail>
+<path class="cf-tail" d="M183 104c14 10-10 19-42 17-24-2-39-3-52-7" stroke-width="11" stroke-linecap="round" fill="none"/>
+<path class="cf-stripe cf-tail-rings" d="M183 104c14 10-10 19-42 17-24-2-39-3-52-7" stroke-width="11" stroke-dasharray="5 9" fill="none"/>
+<circle class="cf-tail-tip" cx="89" cy="114" r="5.4"/>
+</g>
+<ellipse class="cf-chest" cx="52" cy="109" rx="19" ry="8"/>
+<g class="cat-prop cat-prop-card">
+<g transform="rotate(-7 50 105)"><rect x="27" y="96" width="47" height="17" rx="2" fill="#f6eedb" stroke="#b9a889" stroke-width=".8"/>
+<rect x="27" y="96" width="47" height="4" rx="1" fill="#b8423a"/><text x="50.5" y="99.3" text-anchor="middle" font-size="3.2" font-weight="700" fill="#fff" font-family="Georgia, serif">LIBRARY</text>
+<path d="M31 104h25M31 107.5h30M31 111h18" stroke="#b9a889" stroke-width=".8"/></g>
+</g>
+<ellipse class="cf-paw" cx="38" cy="114" rx="11" ry="6"/><ellipse class="cf-paw" cx="63" cy="115" rx="11" ry="6"/>
+<path class="cf-toe" d="M32 117v-3M36 118v-3.6M40 117.6v-3.2M57 118v-3M61 119v-3.6M65 118.6v-3.2" stroke-width="1" stroke-linecap="round"/>
 </g>
 <g class="cat-head" data-cat-face>
-<g class="cat-ear cat-ear-left">
-<path d="M27 75Q21 54 25 41q14 6 21 22z" fill="#564e65"/>
-<path d="M30 68q-3-12-2-20 9 5 13 15z" fill="#d98aa0"/>
-<path d="M31 63l5 3M30 59l5 4M31 55l4 4" stroke="#e8e2f0" stroke-width=".9" stroke-linecap="round" opacity=".8"/>
+<g class="cat-ear cat-ear-left" data-cat-ear="left">
+<path class="cf-ear" d="M27 75Q21 54 25 41q14 6 21 22z"/>
+<path class="cf-ear-inner" d="M30 68q-3-12-2-20 9 5 13 15z"/>
+<path class="cf-tuft" d="M31 63l5 3M30 59l5 4M31 55l4 4" stroke-width=".9" stroke-linecap="round"/>
+<path class="cat-lynx cf-lynx" d="M25 42l-3-9" stroke-width="2.2" stroke-linecap="round"/>
 </g>
-<g class="cat-ear cat-ear-right">
-<path d="M54 63q9-15 23-22 3 14-3 33z" fill="#564e65"/>
-<path d="M59 62q7-10 14-14 1 9-2 19z" fill="#d98aa0"/>
-<path d="M69 66l-5 2M70 62l-5 3M70 58l-4 3" stroke="#e8e2f0" stroke-width=".9" stroke-linecap="round" opacity=".8"/>
+<g class="cat-ear cat-ear-right" data-cat-ear="right">
+<path class="cf-ear" d="M54 63q9-15 23-22 3 14-3 33z"/>
+<path class="cf-ear-inner" d="M59 62q7-10 14-14 1 9-2 19z"/>
+<path class="cf-tuft" d="M69 66l-5 2M70 62l-5 3M70 58l-4 3" stroke-width=".9" stroke-linecap="round"/>
+<path class="cat-lynx cf-lynx" d="M77 42l3-9" stroke-width="2.2" stroke-linecap="round"/>
 </g>
-<ellipse cx="50" cy="84" rx="27" ry="23" fill="url(#cat-head-fur)"/>
-<path d="M40 66q2 6 0 10M50 63v11M60 66q-2 6 0 10" stroke="#3a3346" stroke-width="2.2" stroke-linecap="round" fill="none" opacity=".75"/>
-<path d="M24 85h8M24 90h7M76 85h-8M76 90h-7" stroke="#3a3346" stroke-width="1.7" stroke-linecap="round" opacity=".7"/>
-<ellipse cx="44" cy="95" rx="8" ry="6" fill="#a59dba"/><ellipse cx="56" cy="95" rx="8" ry="6" fill="#a59dba"/>
-<ellipse cx="50" cy="101" rx="6" ry="4" fill="#9b93ae"/>
-<path d="M44 93.5h.01M42 96h.01M46 97h.01M56 93.5h.01M58 96h.01M54 97h.01" stroke="#6f6782" stroke-width="1.3" stroke-linecap="round"/>
-<g class="cat-eyes-shut" fill="none" stroke="#231d2c" stroke-width="1.8" stroke-linecap="round">
+<ellipse cx="50" cy="84" rx="27" ry="23" fill="url(#cat-head-fur{ID})"/>
+<g class="cat-patches" clip-path="url(#cat-head-clip{ID})">
+<path class="cf-patch-a" d="M22 70c4-10 16-12 22-6 4 7-2 15-10 16-8 1-14-3-12-10z"/>
+<path class="cf-patch-b" d="M56 64c8-4 18-1 20 6 1 8-8 11-14 9-7-2-11-11-6-15z"/>
+</g>
+<ellipse class="cat-mask cf-points" cx="50" cy="92" rx="18" ry="14.5" clip-path="url(#cat-head-clip{ID})"/>
+<path class="cf-stripe" d="M40 66q2 6 0 10M50 63v11M60 66q-2 6 0 10" stroke-width="2.2" stroke-linecap="round" fill="none"/>
+<path class="cf-stripe" d="M24 85h8M24 90h7M76 85h-8M76 90h-7" stroke-width="1.7" stroke-linecap="round"/>
+<path class="cat-blaze cf-chest" d="M46.5 64q3.5-2 7 0l4 27h-15z"/>
+<ellipse class="cf-muzzle" cx="44" cy="95" rx="8" ry="6"/><ellipse class="cf-muzzle" cx="56" cy="95" rx="8" ry="6"/>
+<ellipse class="cf-chin" cx="50" cy="101" rx="6" ry="4"/>
+<path class="cf-toe" d="M44 93.5h.01M42 96h.01M46 97h.01M56 93.5h.01M58 96h.01M54 97h.01" stroke-width="1.3" stroke-linecap="round"/>
+<g class="cat-eyes-shut cf-line" fill="none" stroke-width="1.8" stroke-linecap="round">
 <path d="M33 81q6 5 12 0M55 81q6 5 12 0"/><path d="M34 82.5l-1.5 1.5M44 82.5l1.5 1.5M56 82.5l-1.5 1.5M66 82.5l1.5 1.5" stroke-width="1"/>
 </g>
 <g class="cat-eyes-half">
-<path d="M33 82q6-3.4 12 0q-6 2.6-12 0z" fill="url(#cat-iris)"/><ellipse cx="39" cy="81.9" rx=".9" ry="1.1" fill="#120d18"/>
-<path d="M55 82q6-3.4 12 0q-6 2.6-12 0z" fill="url(#cat-iris)"/><ellipse cx="61" cy="81.9" rx=".9" ry="1.1" fill="#120d18"/>
-<path d="M32.5 81.6q6.5-4.4 13 0M54.5 81.6q6.5-4.4 13 0" stroke="#231d2c" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+<path d="M33 82q6-3.4 12 0q-6 2.6-12 0z" fill="url(#cat-iris{ID})"/><ellipse cx="39" cy="81.9" rx=".9" ry="1.1" fill="#120d18"/>
+<path d="M55 82q6-3.4 12 0q-6 2.6-12 0z" fill="url(#cat-iris{ID})"/><ellipse cx="61" cy="81.9" rx=".9" ry="1.1" fill="#120d18"/>
+<path class="cf-line" d="M32.5 81.6q6.5-4.4 13 0M54.5 81.6q6.5-4.4 13 0" stroke-width="1.6" fill="none" stroke-linecap="round"/>
 </g>
 <g class="cat-eyes-open">
-<path d="M32 82q7-9 14 0-7 7.5-14 0z" fill="url(#cat-iris)" stroke="#231d2c" stroke-width="1.1"/>
+<path class="cf-line" d="M32 82q7-9 14 0-7 7.5-14 0z" fill="url(#cat-iris{ID})" stroke-width="1.1"/>
 <ellipse cx="39" cy="81.6" rx="1.5" ry="4.3" fill="#120d18"/><circle cx="40.8" cy="79.2" r="1.1" fill="#fff"/>
-<path d="M54 82q7-9 14 0-7 7.5-14 0z" fill="url(#cat-iris)" stroke="#231d2c" stroke-width="1.1"/>
+<path class="cf-line" d="M54 82q7-9 14 0-7 7.5-14 0z" fill="url(#cat-iris{ID})" stroke-width="1.1"/>
 <ellipse cx="61" cy="81.6" rx="1.5" ry="4.3" fill="#120d18"/><circle cx="62.8" cy="79.2" r="1.1" fill="#fff"/>
 </g>
-<path d="M47 89.5h6l-3 3.6z" fill="#e58fa6"/><path d="M48.4 89.9h2" stroke="#ffd0dc" stroke-width=".7" stroke-linecap="round"/>
-<path class="cat-mouth-shut" d="M50 93v1.8m0 0q-2.6 2.6-5.2 0m5.2 0q2.6 2.6 5.2 0" stroke="#231d2c" stroke-width="1" fill="none" stroke-linecap="round"/>
+<path class="cf-nose" d="M47 89.5h6l-3 3.6z"/><path d="M48.4 89.9h2" stroke="#fff" stroke-width=".7" stroke-linecap="round" opacity=".45"/>
+<path class="cat-mouth-shut cf-mouth" d="M50 93v1.8m0 0q-2.6 2.6-5.2 0m5.2 0q2.6 2.6 5.2 0" stroke-width="1" fill="none" stroke-linecap="round"/>
 <g class="cat-mouth-open">
 <ellipse cx="50" cy="98" rx="5.6" ry="4.6" fill="#3a1020"/><ellipse cx="50" cy="100.6" rx="3.3" ry="1.9" fill="#f5a9b8"/>
 <path d="M46.3 94.2l1.1 2.8 1.1-2.8zM51.5 94.2l1.1 2.8 1.1-2.8z" fill="#fff"/>
 </g>
-<path d="M40 94L13 88M40 96.5L12 97M41 99L15 105M60 94l27-6M60 96.5l28 .5M59 99l26 6" stroke="#e4def0" stroke-width=".75" stroke-linecap="round" opacity=".85"/>
+<g class="cat-lick"><path d="M46.6 95.2q3.4-1.2 6.8 0 1.2 6.4-3.4 8.6-4.6-2.2-3.4-8.6z" fill="#f08aa0"/><path d="M50 96.6v4.4" stroke="#d0607a" stroke-width=".7" stroke-linecap="round"/></g>
+<ellipse class="cat-mouth-zone" data-cat-mouth cx="50" cy="97" rx="11" ry="8" fill="transparent"/>
+<path class="cf-whisker" d="M40 94L13 88M40 96.5L12 97M41 99L15 105M60 94l27-6M60 96.5l28 .5M59 99l26 6" stroke-width=".75" stroke-linecap="round"/>
+<g class="cat-season cat-season-santa">
+<path d="M28 66Q34 41 58 33q23-6 35 12-14-5-21 3-4 8-1 18z" fill="#c8283a"/><path d="M58 36q16-4 27 6" stroke="#e8606e" stroke-width="2" fill="none" opacity=".6"/>
+<ellipse cx="50" cy="66" rx="24" ry="5.6" fill="#f7f3ef"/><path d="M30 65.5q20 3.5 40 0" stroke="#ddd5cc" stroke-width="1" fill="none"/><circle cx="93" cy="46" r="5.6" fill="#f7f3ef"/>
 </g>
+<g class="cat-season cat-season-witch">
+<ellipse cx="50" cy="65" rx="32" ry="5.2" fill="#3b2450"/><path d="M35 64L50 25q4-7 9 0l12 39z" fill="#4a2d66"/>
+<path d="M36.6 59.5h33l1.4 4.5h-35.8z" fill="#f0a23a"/><path d="M52 24q-5-4-10-2" stroke="#4a2d66" stroke-width="3" stroke-linecap="round" fill="none"/>
+</g>
+<g class="cat-season cat-season-flag"><path d="M27 102q23 10 46 0l-21 19z" fill="url(#cat-flag{ID})"/><circle class="cat-flag-ring" cx="50" cy="109" r="3.6" fill="none" stroke="#7902aa" stroke-width="1.6"/><path d="M27 102q23 10 46 0" stroke="#000" stroke-width=".6" fill="none" opacity=".25"/></g>
+<g class="cat-season cat-season-ribbon"><path d="M64 113l7-13q2.6-5.2-1.6-6.2-4.2 1-1.6 6.2l7 13" stroke="#c8102e" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/></g>
+</g>
+</g>
+<g class="cat-prop cat-prop-box">
+<path d="M10 95L-5 82h47l12 13z" fill="#b17d45"/><path d="M196 95l13-13h-46l-11 13z" fill="#b17d45"/>
+<rect x="10" y="95" width="186" height="30" fill="#c99659"/><path d="M10 95h186" stroke="#9c6a36" stroke-width="2"/>
+<rect x="96" y="95" width="15" height="30" fill="#e4c38c" opacity=".75"/>
+<text x="150" y="116" text-anchor="middle" font-size="10" font-weight="700" fill="#8a5a2a" font-family="Georgia, serif" opacity=".8">BOOKS</text>
+</g>
+<g class="cat-prop cat-prop-page">
+<g class="cat-page-falling"><path d="M4 22l24-7 5 18-24 7z" fill="#fbf8f1" stroke="#cfc6b4" stroke-width=".8"/><path d="M9 24l14-4M10 28l15-4M11 32l10-3" stroke="#cfc6b4" stroke-width=".8"/></g>
+<path d="M-4 110l30-9 7 18-30 8z" fill="#fbf8f1" stroke="#cfc6b4" stroke-width=".8"/>
+<text x="13" y="117" text-anchor="middle" font-size="9" font-weight="700" fill="#c0504d" font-family="Georgia, serif" transform="rotate(-16 13 114)">404</text>
 </g>
 </svg>
-SVG;
+SVG);
+}
+
+/**
+ * The whole cat, small, wearing one outfit (a BOOKSHELF_CAT_SEASONS key), as $skin, for
+ * admins choosing outfits (Settings → Features). It can still be stroked and woken.
+ */
+function bookshelf_cat_outfit_preview(string $season, string $skin = BOOKSHELF_CAT_DEFAULT): string
+{
+    return str_replace('class="shelf-cat ', 'class="shelf-cat cat-outfit-preview ', bookshelf_cat($skin, '', '', [], false, $season));
+}
+
+/** A caption for the cat: {Cat} (starting a sentence) and {cat} become its name, or "The cat" and "the cat". Made safe for HTML. */
+function site_cat_caption(string $caption, string $name): string
+{
+    $name = trim($name);
+    return e(str_replace(['{Cat}', '{cat}'], [$name !== '' ? $name : 'The cat', $name !== '' ? $name : 'the cat'], $caption));
+}
+
+/**
+ * The member's cat (their breed and name) curled up on one of the site's pages, with a caption
+ * (see site_cat_caption()), or nothing if they turned it off or admins did (Settings → Features).
+ * Arguments as bookshelf_cat().
+ */
+function site_cat(string $prop = '', string $caption = '', array $moods = [], bool $greet = false): string
+{
+    $user = current_user();
+    if (!cat_shown_to($user, 'site', feature_on('site_cat'))) {
+        return '';
+    }
+    $name = (string) ($user['cat_name'] ?? '');
+    return '<figure class="site-cat" aria-hidden="true">'
+        . bookshelf_cat(bookshelf_cat_skin($user), $name, $prop, $moods, $greet)
+        . ($caption !== '' ? '<figcaption>' . site_cat_caption($caption, $name) . '</figcaption>' : '')
+        . '</figure>';
 }
 
 /* ---------- Looking up a book by ISBN (Open Library) ---------- */

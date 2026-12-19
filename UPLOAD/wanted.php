@@ -26,7 +26,7 @@ if ($id) {
     if ($hidden) {
         http_response_code(404);
         render_header('Not found');
-        echo '<div class="empty"><h1>Wanted post not found</h1><p>It may have been removed. <a href="wanted">Back to the wanted board</a>.</p></div>';
+        echo '<div class="empty">' . site_cat('page', '{Cat} may have knocked it off the table.', ['peek']) . '<h1>Wanted post not found</h1><p>It may have been removed. <a href="wanted">Back to the wanted board</a>.</p></div>';
         render_footer();
         exit;
     }

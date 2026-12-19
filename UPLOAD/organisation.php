@@ -21,7 +21,7 @@ if (!organisation_visible_to($org, $membership, (bool) $team)) {
     if (!$org || !$membership) {
         http_response_code(404);
         render_header('Organisation not found');
-        echo '<div class="empty"><h1>Organisation not found</h1><p>It may have been removed, or it\'s still waiting for approval. <a href="organisations">See all organisations</a>.</p></div>';
+        echo '<div class="empty">' . site_cat('page', '{Cat} may have knocked it off the table.', ['peek']) . '<h1>Organisation not found</h1><p>It may have been removed, or it\'s still waiting for approval. <a href="organisations">See all organisations</a>.</p></div>';
         render_footer();
         exit;
     }

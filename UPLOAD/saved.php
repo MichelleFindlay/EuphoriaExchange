@@ -48,6 +48,7 @@ render_header('Favourites');
 <section>
     <h2>Your favourites <?= help_tip('Favourites', 'Listings you\'ve saved with the heart. If one gets cheaper, we tell you straight away. Your weekly email also tells you if one gets reserved or goes.', 'browsing-and-searching') ?></h2>
     <div class="empty" id="saved-favourites-empty" <?= $savedListings ? 'hidden' : '' ?>>
+        <?= site_cat('', '{Cat} is saving you a spot.') ?>
         <p>No favourites yet. Tap the heart on any listing to add it here.</p>
     </div>
     <div class="grid saved-items-grid" <?= !$savedListings ? 'hidden' : '' ?>>

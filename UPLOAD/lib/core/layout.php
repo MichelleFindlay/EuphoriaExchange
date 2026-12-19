@@ -280,7 +280,7 @@ function render_header(string $title): void
     };
     ?>
 <!doctype html>
-<html lang="en-GB"<?= $theme ? ' data-theme="' . $theme . '"' : '' ?><?= $htmlClass !== '' ? ' class="' . e($htmlClass) . '"' : '' ?>>
+<html lang="en-GB" data-site-cat="<?= cat_shown_to($user, 'site', feature_on('site_cat')) ? 'on' : 'off' ?>"<?= $theme ? ' data-theme="' . $theme . '"' : '' ?><?= $htmlClass !== '' ? ' class="' . e($htmlClass) . '"' : '' ?>>
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">

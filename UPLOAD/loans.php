@@ -49,12 +49,17 @@ $loanButton = static function (array $row, string $action, string $label, string
         . '<button class="' . e($class) . '" name="action" value="' . e($action) . '">' . e($label) . '</button></form>';
 };
 
+$overdue = count(array_filter($borrowing, static fn (array $row): bool => $row['due_on'] < $today));
+
 render_header('Borrowing and lending');
 ?>
 <div class="page-head">
     <h1>Borrowing and lending</h1>
     <a class="button ghost" href="bookshelf">The Booknook</a>
 </div>
+<?= $overdue
+    ? site_cat('card', $overdue === 1 ? '{Cat} has noticed a book is overdue.' : '{Cat} has noticed some books are overdue.', ['stare'])
+    : site_cat('card', '{Cat} has a library card and isn\'t afraid to use it.') ?>
 
 <?php if ($requests): ?>
     <section class="admin-panel wide-panel" aria-labelledby="loans-requests">
