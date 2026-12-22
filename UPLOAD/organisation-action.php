@@ -216,16 +216,17 @@ switch ($action) {
             flash('error', 'Add where items should be left, such as your venue\'s address, so people know where to go.');
             redirect('organisation?id=' . $orgId . '#org-dropoffs');
         }
-        [$openDays, $opens, $closes, $hoursError] = dropoff_hours_from_input($_POST);
+        [$openDays, $opens, $closes, $hoursError, $closedFrom, $closedUntil] = dropoff_hours_from_input($_POST);
         if ($takes && $hoursError !== '') {
             flash('error', $hoursError);
             redirect('organisation?id=' . $orgId . '#org-dropoffs');
         }
         if (!$takes && $hoursError !== '') {
-            [$openDays, $opens, $closes] = [(int) $org['dropoff_days'], $org['dropoff_opens'], $org['dropoff_closes']]; // keep what was there
+            [$openDays, $opens, $closes, $closedFrom, $closedUntil] = [(int) $org['dropoff_days'], $org['dropoff_opens'], $org['dropoff_closes'],
+                $org['dropoff_closed_from'] ?? null, $org['dropoff_closed_until'] ?? null]; // keep what was there
         }
-        db()->prepare('UPDATE organisations SET dropoff = ?, dropoff_address = ?, dropoff_notes = ?, dropoff_days = ?, dropoff_opens = ?, dropoff_closes = ? WHERE id = ?')
-            ->execute([$takes, $address, $notes, $openDays, $opens, $closes, $orgId]);
+        db()->prepare('UPDATE organisations SET dropoff = ?, dropoff_address = ?, dropoff_notes = ?, dropoff_days = ?, dropoff_opens = ?, dropoff_closes = ?, dropoff_closed_from = ?, dropoff_closed_until = ? WHERE id = ?')
+            ->execute([$takes, $address, $notes, $openDays, $opens, $closes, $closedFrom, $closedUntil, $orgId]);
         $log('edited', 'Changed: drop-offs ' . ($takes ? 'on' : 'off'));
         flash('success', $takes ? 'Members can now offer to leave things with you for someone to collect.' : 'Drop-offs are off. Any already agreed can still be collected.');
         redirect('organisation?id=' . $orgId . '#org-dropoffs');

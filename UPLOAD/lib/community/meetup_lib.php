@@ -667,9 +667,11 @@ function validate_meetup(array $in): array
         'dropoff_days'   => DROPOFF_EVERY_DAY,
         'dropoff_opens'  => null,
         'dropoff_closes' => null,
+        'dropoff_closed_from' => null,
+        'dropoff_closed_until' => null,
     ];
     if ($kind === 'place' && $data['dropoff']) {
-        [$data['dropoff_days'], $data['dropoff_opens'], $data['dropoff_closes'], $hoursError] = dropoff_hours_from_input($in);
+        [$data['dropoff_days'], $data['dropoff_opens'], $data['dropoff_closes'], $hoursError, $data['dropoff_closed_from'], $data['dropoff_closed_until']] = dropoff_hours_from_input($in);
         if ($hoursError !== '') {
             $errors['dropoff_hours'] = $hoursError;
         }
@@ -767,6 +769,7 @@ function meetup_form_values(?array $m): array
             'repeat_rule' => 'none', 'starts_at' => '', 'ends_at' => '', 'repeat_weekday' => '', 'repeat_week' => '',
             'start_time' => '', 'end_time' => '', 'repeat_from' => '', 'repeat_until' => '', 'dropoff' => '', 'dropoff_notes' => '',
             'dropoff_days' => DROPOFF_EVERY_DAY, 'dropoff_opens' => null, 'dropoff_closes' => null,
+            'dropoff_closed_from' => null, 'dropoff_closed_until' => null,
         ];
     }
     return [
@@ -779,5 +782,6 @@ function meetup_form_values(?array $m): array
         'dropoff' => !empty($m['dropoff']) ? '1' : '', 'dropoff_notes' => (string) ($m['dropoff_notes'] ?? ''),
         'dropoff_days' => (int) ($m['dropoff_days'] ?? DROPOFF_EVERY_DAY), 'dropoff_opens' => $m['dropoff_opens'] ?? null,
         'dropoff_closes' => $m['dropoff_closes'] ?? null,
+        'dropoff_closed_from' => $m['dropoff_closed_from'] ?? null, 'dropoff_closed_until' => $m['dropoff_closed_until'] ?? null,
     ];
 }

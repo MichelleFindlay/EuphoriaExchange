@@ -5,7 +5,7 @@ require_member_if_locked();
 
 $id = (int) ($_GET['id'] ?? 0);
 $stmt = db()->prepare(
-    'SELECT l.*, u.display_name, u.pronouns, u.profile_photo, u.created_at AS member_since, u.id AS owner_id, u.is_system AS owner_system, u.is_banned AS owner_banned, u.listings_paused_at AS owner_paused,
+    'SELECT l.*, u.display_name, u.pronouns, u.profile_photo, u.created_at AS member_since, u.id AS owner_id, u.is_system AS owner_system, u.is_banned AS owner_banned, u.listings_paused_at AS owner_paused, u.show_last_seen AS owner_shows_seen,
             (SELECT d.amount_pence FROM charity_donations d WHERE d.listing_id = l.id LIMIT 1) AS charity_donated_amount_pence
      FROM listings l JOIN users u ON u.id = l.user_id WHERE l.id = ?'
 );
@@ -328,7 +328,7 @@ render_header($l['title']);
                 <dt><?= e(MEASUREMENTS[$measureKey][0]) ?></dt><dd><?= e(measurement_label($measureMm)) ?> <span class="meta"><?= e(lcfirst(MEASUREMENTS[$measureKey][1])) ?></span></dd>
             <?php endforeach; ?>
             <?php if ($viewer && (int) $viewer['id'] !== (int) $l['owner_id'] && listing_fits_measurements($l, $viewer)): ?>
-                <dt>Fit</dt><dd><span class="fit-tag">Close to your measurements</span></dd>
+                <dt>Fit</dt><dd><?= tip_label('Close to your measurements', 'Every measurement it shares with the ones on Account → Sizes is within about an inch. Only you see this.', 'fit-tag', true) ?></dd>
             <?php endif; ?>
             <?php foreach ($detailFields as $key => $field): ?>
                 <?php if (($value = $detailValues[$key] ?? '') !== ''): ?>
@@ -386,6 +386,10 @@ render_header($l['title']);
                 <?php if ($l['pronouns'] !== ''): ?><span class="pronouns">(<?= e($l['pronouns']) ?>)</span><?php endif; ?>
                 <?= good_swaps_badge((int) $l['owner_id']) ?>
                 <span class="meta">Member since <?= e(date('M Y', strtotime($l['member_since'] . ' UTC'))) ?></span>
+                <?php // "Usually replies within…", as on their profile (only if they show when they're around). ?>
+                <?php if (!empty($l['owner_shows_seen']) && function_exists('reply_time_label') && ($ownerReplyTime = reply_time_label((int) $l['owner_id'])) !== ''): ?>
+                    <span class="meta reply-time"><?= e($ownerReplyTime) ?></span>
+                <?php endif; ?>
             </span>
             <span class="tag">View profile</span>
         </a>

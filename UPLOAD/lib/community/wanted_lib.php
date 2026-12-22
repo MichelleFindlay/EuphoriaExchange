@@ -73,7 +73,18 @@ function validate_wanted(array $in): array
         'size'        => submitted_size($in, 'size'),
         'area'        => input($in, 'area', 100),
         'needed_by'   => null,
+        // Roughly the measurements wanted (clothing; measure_lib.php): matched against listings' own.
+        'meas_chest' => null, 'meas_waist' => null, 'meas_inside_leg' => null, 'meas_length' => null,
     ];
+    if (function_exists('wanted_measurement_keys') && ($measureKeys = wanted_measurement_keys($cat, $sub))) {
+        [$measured, $measureErrors] = submitted_measurements($in, $measureKeys);
+        foreach ($measured as $key => $mm) {
+            $data[MEASUREMENTS[$key][2]] = $mm;
+        }
+        if ($measureErrors) {
+            $errors['measurements'] = implode(' ', $measureErrors);
+        }
+    }
     if (mb_strlen($data['title']) < 3) {
         $errors['title'] = 'Say what you\'re looking for (at least 3 characters).';
     }
@@ -177,8 +188,10 @@ function wanted_match_scan(): int
                 WHERE status = 'open' AND ((needed_by IS NOT NULL AND needed_by < CURDATE() - INTERVAL 1 DAY)
                    OR created_at < UTC_TIMESTAMP() - INTERVAL " . WANTED_EXPIRE_DAYS . ' DAY)');
 
-    // A listing matches when it's in the same category (and subcategory, if the post
-    // chose one), mentions the size (if the post gave one), and appeared after the post.
+    // A listing matches when it's in the same category (and subcategory, if the post chose one),
+    // appeared after the post, and is in the size (if the post gave one) or close to the post's
+    // measurements. Measurements they share must always be close.
+    [$measShared, $measWithin] = function_exists('measurement_pair_sql') ? measurement_pair_sql('w', 'l') : ['FALSE', 'TRUE'];
     $rows = db()->query(
         "SELECT w.id AS wanted_id, l.id AS listing_id, l.title AS listing_title,
                 l.category, l.subcategory, l.title, l.description, l.swap_for, l.size, l.details,
@@ -187,7 +200,8 @@ function wanted_match_scan(): int
          JOIN users wu ON wu.id = w.user_id
          JOIN listings l ON l.category = w.category
               AND (w.subcategory = '' OR l.subcategory = w.subcategory)
-              AND (w.size = '' OR l.size = w.size OR l.size LIKE CONCAT(w.size, ' %'))
+              AND (w.size = '' OR l.size = w.size OR l.size LIKE CONCAT(w.size, ' %') OR {$measShared})
+              AND {$measWithin}
               AND l.user_id <> w.user_id AND l.created_at >= w.created_at
          JOIN users lu ON lu.id = l.user_id AND lu.is_banned = 0 AND lu.listings_paused_at IS NULL
          LEFT JOIN wanted_matches m ON m.wanted_id = w.id AND m.listing_id = l.id

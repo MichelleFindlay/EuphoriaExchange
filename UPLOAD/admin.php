@@ -172,8 +172,57 @@ $formValues = null;
 if (is_post()) {
     verify_csrf();
     $action = input($_POST, 'action', 30);
+    // Approves or rejects one pending listing (Review tab, alone or ticked with others). Returns null when
+    // done, or why it couldn't be. $quiet leaves the success message to the caller.
+    $reviewListing = function (int $postId, string $do, string $reason, bool $quiet = false) use ($admin, $adminId, $isSiteAdmin): ?string {
+        $stmt = db()->prepare("SELECT * FROM listings WHERE id = ? AND status = 'pending'");
+        $stmt->execute([$postId]);
+        $listing = $stmt->fetch();
+        if (!$listing) {
+            return 'That listing is no longer waiting for review.';
+        }
+        $ownerId = (int) $listing['user_id'];
+        if (!$isSiteAdmin && acts_for($admin, $ownerId)) { // their own, or an organisation's they run
+            return 'Your own listings need reviewing by another moderator or an admin.';
+        }
+        if ($do === 'approve') {
+            db()->prepare("UPDATE listings SET status = 'active', review_note = '', created_at = CURRENT_TIMESTAMP,
+                updated_at = CURRENT_TIMESTAMP, availability_confirmed_at = UTC_TIMESTAMP(), availability_reminder_at = NULL WHERE id = ?")
+                ->execute([$postId]);
+            record_admin_action($adminId, 'approve_listing', 'listing', $postId, $listing['title']);
+            chat_announce_listing($postId); // to the community chat, if set up
+            if ($ownerId !== $adminId) {
+                // From the site's own account, not whoever reviewed it (replies reach the whole team).
+                send_message($postId, site_account_id(), $ownerId,
+                    "Good news: your listing \"{$listing['title']}\" has been approved and is now live.");
+                $stmt = db()->prepare('SELECT * FROM users WHERE id = ?');
+                $stmt->execute([$ownerId]);
+                if ($owner = $stmt->fetch()) {
+                    send_listing_approved_email($owner, $listing);
+                }
+            }
+            if (!$quiet) {
+                flash('success', 'Approved: "' . $listing['title'] . '" is live.');
+            }
+            return null;
+        }
+        db()->prepare("UPDATE listings SET status = 'rejected', review_note = ? WHERE id = ?")
+            ->execute([$reason, $postId]);
+        record_admin_action($adminId, 'reject_listing', 'listing', $postId, $listing['title'], $reason);
+        if ($ownerId !== $adminId) {
+            send_message($postId, site_account_id(), $ownerId,
+                "Your listing \"{$listing['title']}\" wasn't approved."
+                . ($reason !== '' ? "\n\nReason: {$reason}" : '')
+                . "\n\nYou can edit it and send it for review again, or reply here if you have a question.");
+        }
+        if (!$quiet) {
+            flash('success', 'Not approved. The lister has been sent a message.');
+        }
+        return null;
+    };
+
     $moderatorActions = array_merge(
-        $can('review') ? ['approve', 'reject', 'approve_bundle', 'reject_bundle', 'site_reply', 'site_reply_done'] : [],
+        $can('review') ? ['approve', 'reject', 'bulk_review', 'approve_bundle', 'reject_bundle', 'site_reply', 'site_reply_done'] : [],
         $can('approve_members') ? ['approve_member', 'reject_member'] : [],
         $can('reports') ? ['resolve_report', 'dismiss_report', 'claim_report', 'unclaim_report', 'report_team_note',
             'hide_message', 'unhide_message', 'hide_photo', 'unhide_photo'] : [],
@@ -908,48 +957,34 @@ if (is_post()) {
 
         case 'approve':
         case 'reject':
-            $stmt = db()->prepare("SELECT * FROM listings WHERE id = ? AND status = 'pending'");
-            $stmt->execute([$postId]);
-            $listing = $stmt->fetch();
-            if (!$listing) {
-                flash('error', 'That listing is no longer waiting for review.');
+            $reviewError = $reviewListing($postId, $action, input($_POST, 'reason', 500));
+            if ($reviewError !== null) {
+                flash('error', $reviewError);
+            }
+            redirect('admin?tab=review');
+
+        case 'bulk_review':
+            // Several pending listings at once (Review tab): approve them all, or reject them all with one reason.
+            $bulkDo = ($_POST['do'] ?? '') === 'reject' ? 'reject' : 'approve';
+            $bulkIds = array_slice(array_unique(array_filter(array_map('intval', (array) ($_POST['ids'] ?? [])))), 0, 100);
+            $bulkReason = input($_POST, 'reason', 500);
+            if (!$bulkIds) {
+                flash('error', 'Tick the listings first.');
                 redirect('admin?tab=review');
             }
-            $ownerId = (int) $listing['user_id'];
-            if (!$isSiteAdmin && acts_for($admin, $ownerId)) { // their own, or an organisation's they run
-                flash('error', 'Your own listings need reviewing by another moderator or an admin.');
-                redirect('admin?tab=review');
-            }
-            if ($action === 'approve') {
-                db()->prepare("UPDATE listings SET status = 'active', review_note = '', created_at = CURRENT_TIMESTAMP,
-                    updated_at = CURRENT_TIMESTAMP, availability_confirmed_at = UTC_TIMESTAMP(), availability_reminder_at = NULL WHERE id = ?")
-                    ->execute([$postId]);
-                record_admin_action($adminId, 'approve_listing', 'listing', $postId, $listing['title']);
-                chat_announce_listing($postId); // to the community chat, if set up
-                if ($ownerId !== $adminId) {
-                    // From the site's own account, not whoever reviewed it (replies reach the whole team).
-                    send_message($postId, site_account_id(), $ownerId,
-                        "Good news: your listing \"{$listing['title']}\" has been approved and is now live.");
-                    $stmt = db()->prepare('SELECT * FROM users WHERE id = ?');
-                    $stmt->execute([$ownerId]);
-                    if ($owner = $stmt->fetch()) {
-                        send_listing_approved_email($owner, $listing);
-                    }
+            $bulkDone = 0;
+            $bulkSkipped = [];
+            foreach ($bulkIds as $bulkId) {
+                $reviewError = $reviewListing($bulkId, $bulkDo, $bulkReason, true);
+                if ($reviewError === null) {
+                    $bulkDone++;
+                } else {
+                    $bulkSkipped[] = $reviewError;
                 }
-                flash('success', 'Approved: "' . $listing['title'] . '" is live.');
-            } else {
-                $reason = input($_POST, 'reason', 500);
-                db()->prepare("UPDATE listings SET status = 'rejected', review_note = ? WHERE id = ?")
-                    ->execute([$reason, $postId]);
-                record_admin_action($adminId, 'reject_listing', 'listing', $postId, $listing['title'], $reason);
-                if ($ownerId !== $adminId) {
-                    send_message($postId, site_account_id(), $ownerId,
-                        "Your listing \"{$listing['title']}\" wasn't approved."
-                        . ($reason !== '' ? "\n\nReason: {$reason}" : '')
-                        . "\n\nYou can edit it and send it for review again, or reply here if you have a question.");
-                }
-                flash('success', 'Not approved. The lister has been sent a message.');
             }
+            flash($bulkDone ? 'success' : 'error', ($bulkDo === 'approve' ? 'Approved ' : 'Not approved: ') . $bulkDone . ' ' . ($bulkDone === 1 ? 'listing' : 'listings')
+                . ($bulkDo === 'reject' && $bulkDone ? '. Each lister has been sent a message' : '') . '.'
+                . ($bulkSkipped ? ' Skipped ' . count($bulkSkipped) . ': ' . implode(' ', array_unique($bulkSkipped)) : ''));
             redirect('admin?tab=review');
 
         case 'site_reply':
@@ -1085,7 +1120,7 @@ if (is_post()) {
                     $formValues[$k] = input($_POST, $k, 3000);
                 }
             }
-            [$formValues['dropoff_days'], $formValues['dropoff_opens'], $formValues['dropoff_closes']] = dropoff_hours_from_input($_POST);
+            [$formValues['dropoff_days'], $formValues['dropoff_opens'], $formValues['dropoff_closes'], , $formValues['dropoff_closed_from'], $formValues['dropoff_closed_until']] = dropoff_hours_from_input($_POST);
             break;
 
         case 'toggle_meetup':
@@ -1881,6 +1916,17 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
     <h2>Listings</h2>
     <?php if (!$pending): ?>
         <div class="empty"><p>Nothing waiting for review.</p></div>
+    <?php elseif (count($pending) > 1): ?>
+        <?php // Tick several, then approve them all or reject them all with one reason (each lister gets their own message). ?>
+        <form method="post" id="review-bulk" class="review-bulk" data-review-bulk>
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="bulk_review">
+            <label class="check"><input type="checkbox" data-review-all> Select all <span class="meta" data-review-count></span></label>
+            <button class="button small" name="do" value="approve" data-review-needs>Approve ticked</button>
+            <label class="sr-only" for="bulk-reason">Reason for not approving the ticked listings</label>
+            <input id="bulk-reason" name="reason" maxlength="500" list="listing-reasons" placeholder="Reason (sent to each lister)">
+            <button class="button small danger" name="do" value="reject" data-review-needs>Reject ticked</button>
+        </form>
     <?php endif; ?>
     <?php foreach ($pending as $l): $photo = photo_url($l['photo']); $donation = listing_donation($l); $lm = listing_meetups((int) $l['id']); $detailValues = listing_detail_values($l); $detailFields = listing_detail_fields($l['category'], $l['subcategory']); ?>
         <article class="review-card">
@@ -1889,6 +1935,9 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                 <?php else: ?><span aria-hidden="true"><?= e(mb_substr(category_name($l['category']), 0, 1)) ?></span><?php endif; ?>
             </div>
             <div class="review-body">
+                <?php if (count($pending) > 1): ?>
+                    <label class="check review-tick"><input type="checkbox" name="ids[]" value="<?= (int) $l['id'] ?>" form="review-bulk" data-review-item> <span>Tick for approving or rejecting together<span class="sr-only">: <?= e($l['title']) ?></span></span></label>
+                <?php endif; ?>
                 <p class="meta"><?= e(category_name($l['category'])) ?> › <?= e(subcategory_name($l['category'], $l['subcategory'])) ?>
                     · submitted <?= e(nice_date($l['updated_at'])) ?></p>
                 <h2><a href="listing?id=<?= (int) $l['id'] ?>"><?= e($l['title']) ?></a></h2>
@@ -3268,7 +3317,8 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
             ?>
                 <tr class="<?= $m['is_current'] ? '' : 'is-done' ?>">
                     <td><strong><?= e($m['name']) ?></strong></td>
-                    <td><?= e(MEETUP_KINDS[$m['kind']]) ?><?= $m['kind'] === 'place' && !empty($m['dropoff']) ? '<br><span class="tag">Drop-offs</span>' . (($dropHours = dropoff_hours_label($m + ['days' => $m['dropoff_days'] ?? DROPOFF_EVERY_DAY, 'opens' => $m['dropoff_opens'] ?? null, 'closes' => $m['dropoff_closes'] ?? null])) !== '' ? ' <span class="meta">' . e($dropHours) . '</span>' : '') : '' ?></td>
+                    <td><?= e(MEETUP_KINDS[$m['kind']]) ?><?= $m['kind'] === 'place' && !empty($m['dropoff']) ? '<br><span class="tag">Drop-offs</span>' . (($dropHours = dropoff_hours_label($m + ['days' => $m['dropoff_days'] ?? DROPOFF_EVERY_DAY, 'opens' => $m['dropoff_opens'] ?? null, 'closes' => $m['dropoff_closes'] ?? null])) !== '' ? ' <span class="meta">' . e($dropHours) . '</span>' : '')
+                        . (($dropClosed = dropoff_closure_label(['closed_from' => $m['dropoff_closed_from'] ?? null, 'closed_until' => $m['dropoff_closed_until'] ?? null])) !== '' ? ' <span class="tag tag-warning">' . e($dropClosed) . '</span>' : '') : '' ?></td>
                     <td><?php if ($m['kind'] === 'event'): ?><?= e(meetup_when($m)) ?><br><?php endif; ?><span class="meta"><?= e($m['location']) ?></span></td>
                     <td><?= (int) $m['listing_count'] ?></td>
                     <td>
@@ -3392,7 +3442,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
             <p class="hint">For members who can't meet in person: the lister leaves it here, and the other member collects it with a code. Only tick this if the place has agreed to look after items.<?= dropoffs_enabled() ? '' : ' Drop-offs are switched off in Settings → Features, so this has no effect until they\'re on.' ?></p>
             <label for="m-dropoff-notes">How to leave and collect things <span class="hint">optional, shown to both members, e.g. "Hand it to the front desk"</span></label>
             <input id="m-dropoff-notes" name="dropoff_notes" maxlength="500" value="<?= e($f['dropoff_notes']) ?>">
-            <?= dropoff_hours_fields('m-dropoff', (int) $f['dropoff_days'], $f['dropoff_opens'], $f['dropoff_closes']) ?>
+            <?= dropoff_hours_fields('m-dropoff', (int) $f['dropoff_days'], $f['dropoff_opens'], $f['dropoff_closes'], $f['dropoff_closed_from'] ?? null, $f['dropoff_closed_until'] ?? null) ?>
             <?= field_error($formErrors, 'dropoff_hours') ?>
         </fieldset>
 

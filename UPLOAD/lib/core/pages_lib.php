@@ -378,7 +378,7 @@ Browse by category (the menu along the top: pick a section, then a category and 
 
 ### Swap matches
 
-*Swap matches* in the account menu shows members where you both have something the other wants: your swap listings that fit their wanted posts, and their swap listings that fit yours. It uses your saved searches too. Other members' saved searches only count if they've switched on *Let my saved searches suggest swaps* (Account → Privacy & Data), and nobody is ever shown what someone else searched for. From a match, *Message* them about a swap.
+*Swap matches* in the account menu shows members where you both have something the other wants: your swap listings that fit their wanted posts, and their swap listings that fit yours. It uses your saved searches too. Other members' saved searches only count if they've switched on *Let my saved searches suggest swaps* (Account → Privacy & Data), and nobody is ever shown what someone else searched for. From a match, *Message* them about a swap. When you have something to swap, we check about once a week and tell you about new matches; you can turn that off on Account → Notifications.
 
 ### Saved searches and alerts
 
@@ -391,6 +391,8 @@ On Account → Sizes, *Tell me when something in my sizes is listed* sets up an 
 ## Wanted posts
 
 If the site has wanted posts switched on, you can post what you're looking for, such as an item in your size or a lift to an appointment. Others can offer one of their listings, and you'll be told when something new matching your post is listed.
+
+Looking for clothing? You can add roughly the measurements you want (from something that fits you well, laid flat), and listings close to them match too, whatever size they say.
 
 ### Help requests
 
@@ -457,7 +459,7 @@ About an hour after a meet-up, we'll privately ask how it went. Your answer is n
 
 ### Drop-offs
 
-Can't meet, or would rather not? If the site has drop-off points (some of its places, or organisations), the lister can choose *Can't meet? Leave it at a drop-off point* under the meet-up plans. Pick a place and the date you'll leave it by. Each drop-off point shows its opening days and hours, and you can only choose a day it's open. The other person accepts or declines the card, as with a meet-up.
+Can't meet, or would rather not? If the site has drop-off points (some of its places, or organisations), the lister can choose *Can't meet? Leave it at a drop-off point* under the meet-up plans. Pick a place and the date you'll leave it by. Each drop-off point shows its opening days and hours (and any days it's closed, such as over the holidays), and you can only choose a day it's open. The other person accepts or declines the card, as with a meet-up.
 
 Once it's agreed, the lister leaves the item and presses *I've left it*. The other person gets a notification and a short code, such as K7Q M4T, to show when they collect it, then presses *I've collected it* (or the organisation marks it collected). Only the two of you, and the people running an organisation drop-off point, see the code. There are no reminders or check-ins for drop-offs, because nobody has to be anywhere at a set time.
 
@@ -507,6 +509,10 @@ Mute words and categories you'd rather not see: they're left out of browsing, se
 ### Notifications
 
 Choose which emails, push alerts and Discord messages you get. If your account is linked with our Discord server, *Discord notifications* (next to the email choices) sends the ones you pick as direct messages from our bot, separately from push. Ones about a listing show its title, price and a small photo, unless you use discreet mode. Push works per device: turn it on for each phone or computer you use. On Android, use Chrome, Firefox or Samsung Internet (phones without Google Play services need Firefox). On iPhone, add the site to your Home Screen first.
+
+Archived a conversation, or removed a favourite, by mistake? The message that says it's done has an *Undo* button for a little while. Ending a break has one too.
+
+Small labels such as *Your size*, “was £12” and a listing's status explain themselves: point at one, or tap it (on a card, the first tap explains and the next opens the listing).
 
 *Quiet hours* stops push alerts and Discord messages between times you choose, such as 10pm to 7am. Notifications still arrive on the site, and when your quiet hours end you get one alert saying how many came in. Emails aren't affected.
 

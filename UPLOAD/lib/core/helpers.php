@@ -81,6 +81,23 @@ function flash(string $type, string $message): void
     $_SESSION['flash'][] = ['type' => $type, 'message' => $message];
 }
 
+/**
+ * A success message with an Undo button, shown once on the next page (instead of asking "Are you
+ * sure?" first). Undo posts $fields to $action (a page on this site), with the CSRF token.
+ */
+function flash_undo(string $message, string $action, array $fields): void
+{
+    $_SESSION['flash_undo'] = ['message' => $message, 'action' => $action, 'fields' => $fields];
+}
+
+/** The waiting Undo message, once: ['message', 'action', 'fields'] or null. */
+function take_flash_undo(): ?array
+{
+    $undo = $_SESSION['flash_undo'] ?? null;
+    unset($_SESSION['flash_undo']);
+    return is_array($undo) && preg_match('/^[a-z-]+$/', (string) ($undo['action'] ?? '')) ? $undo : null;
+}
+
 function take_flashes(): array
 {
     $f = $_SESSION['flash'] ?? [];

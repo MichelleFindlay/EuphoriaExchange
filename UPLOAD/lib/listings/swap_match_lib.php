@@ -18,6 +18,9 @@ declare(strict_types=1);
 const SWAP_MATCH_MEMBERS = 30;        // most members checked for a match on one page
 const SWAP_MATCH_WANTS = 20;          // most wanted posts and saved searches used per member
 const SWAP_MATCH_SHOWN_PER_SIDE = 4;  // listings shown on each side of a match
+const SWAP_MATCH_ALERT_DAYS = 7;      // members are checked for new matches (and told) at most this often
+const SWAP_MATCH_ALERT_BATCH = 10;    // members checked per cron run
+const SWAP_MATCH_SEEN_MAX = 60;       // members remembered as already told about
 
 function swap_matches_enabled(): bool
 {
@@ -67,14 +70,15 @@ function swap_listings_for_want(array $want, array $wanter, ?int $ownerId = null
     } else {
         $w = $want['wanted'];
         [$blockSql, $blockParams] = member_listing_visibility_filter($wanterId);
+        [$measShared, $measWithin] = function_exists('measurement_pair_sql') ? measurement_pair_sql('w', 'l') : ['FALSE', 'TRUE'];
         $sql = "SELECT l.id, l.title, l.area_shown, l.show_area, l.price_pence, l.kind, l.created_at, l.user_id
-                FROM listings l JOIN users u ON u.id = l.user_id
+                FROM listings l JOIN users u ON u.id = l.user_id JOIN wanted_posts w ON w.id = ?
                 WHERE l.status = 'active' AND l.reserved = 0 AND l.kind = 'swap' AND u.is_banned = 0 AND u.listings_paused_at IS NULL
                   AND l.user_id <> ? AND {$blockSql}
                   AND l.category = ? AND (? = '' OR l.subcategory = ?)
-                  AND (? = '' OR l.size = ? OR l.size LIKE CONCAT(?, ' %'))"
+                  AND (? = '' OR l.size = ? OR l.size LIKE CONCAT(?, ' %') OR {$measShared}) AND {$measWithin}"
             . ($ownerId !== null ? ' AND l.user_id = ?' : '') . ' ORDER BY l.created_at DESC LIMIT 20';
-        $params = [$wanterId, ...$blockParams, $w['category'], $w['subcategory'], $w['subcategory'],
+        $params = [(int) $w['id'], $wanterId, ...$blockParams, $w['category'], $w['subcategory'], $w['subcategory'],
             $w['size'], $w['size'], $w['size'], ...($ownerId !== null ? [$ownerId] : [])];
     }
     $stmt = db()->prepare($sql);
@@ -140,4 +144,68 @@ function swap_match_reasons(array $why): string
 {
     $why = array_values(array_unique($why));
     return count($why) < 2 ? (string) ($why[0] ?? '') : implode(', ', array_slice($why, 0, -1)) . ' and ' . end($why);
+}
+
+/** The member ids already told about as swap matches. */
+function swap_match_seen_ids(array $member): array
+{
+    return array_values(array_filter(array_map('intval', explode(',', (string) ($member['swap_match_seen'] ?? '')))));
+}
+
+/**
+ * Cron: tells members about swap matches with people they haven't been told about before, checking
+ * each member (who has a live swap listing and wants these) at most every SWAP_MATCH_ALERT_DAYS
+ * days. The first check only remembers who matches, so nobody gets an alert for old matches.
+ * Returns how many members were told.
+ */
+function swap_match_alerts_run(?float $deadline = null): int
+{
+    if (!swap_matches_enabled()) {
+        return 0;
+    }
+    try {
+        $stmt = db()->query("SELECT u.* FROM users u
+            WHERE u.swap_match_alerts = 1 AND u.is_banned = 0 AND u.is_system = 0 AND u.approval = 'approved'
+              AND u.listings_paused_at IS NULL
+              AND (u.swap_match_alerted_at IS NULL OR u.swap_match_alerted_at < UTC_TIMESTAMP() - INTERVAL " . SWAP_MATCH_ALERT_DAYS . " DAY)
+              AND EXISTS (SELECT 1 FROM listings l WHERE l.user_id = u.id AND l.kind = 'swap' AND l.status = 'active')
+            ORDER BY u.swap_match_alerted_at IS NOT NULL, u.swap_match_alerted_at LIMIT " . SWAP_MATCH_ALERT_BATCH);
+        $members = $stmt->fetchAll();
+    } catch (PDOException) {
+        return 0; // before the database upgrade
+    }
+    $told = 0;
+    $save = db()->prepare('UPDATE users SET swap_match_seen = ?, swap_match_alerted_at = UTC_TIMESTAMP() WHERE id = ?');
+    foreach ($members as $member) {
+        if ($deadline !== null && microtime(true) > $deadline) {
+            break;
+        }
+        $firstCheck = $member['swap_match_alerted_at'] === null;
+        $seen = swap_match_seen_ids($member);
+        $matched = [];
+        try {
+            foreach (swap_matches($member) as $match) {
+                $matched[(int) $match['member']['id']] = (string) $match['member']['display_name'];
+            }
+        } catch (Throwable $ex) {
+            error_log('Euphoria Exchange: swap match check failed: ' . $ex->getMessage());
+        }
+        $new = array_diff_key($matched, array_flip($seen));
+        if ($new && !$firstCheck) {
+            $names = array_values($new);
+            $who = count($names) === 1 ? $names[0] : (count($names) === 2 ? $names[0] . ' and ' . $names[1] : $names[0] . ' and ' . (count($names) - 1) . ' others');
+            try {
+                create_notification((int) $member['id'], 'swap_match', count($names) === 1 ? 'A new swap match' : count($names) . ' new swap matches',
+                    "You and {$who} each have something the other is looking for. You can turn these off in Account → Notifications.", 'swap-matches');
+                send_push_to_user((int) $member['id'], 'A new swap match', "You and {$who} could swap.", 'swap-matches', 'wanted-swap-match'); // in the "wanted" push category
+                $told++;
+            } catch (Throwable $ex) {
+                error_log('Euphoria Exchange: swap match alert failed: ' . $ex->getMessage());
+            }
+        }
+        // Remember who matched (newest first), so they're not mentioned again.
+        $remember = array_slice(array_unique([...array_keys($new), ...$seen]), 0, SWAP_MATCH_SEEN_MAX);
+        $save->execute([implode(',', $remember), (int) $member['id']]);
+    }
+    return $told;
 }

@@ -190,11 +190,21 @@ render_header('My Listings');
             $photo = photo_thumb_url($listing['photo']);
             $isReserved = $listing['status'] === 'active' && (int) $listing['reserved'] === 1;
             $statusKey = $isReserved ? 'reserved' : $listing['status'];
-            $statusLabel = $isReserved ? 'Reserved' : LISTING_STATUSES[$listing['status']];
             if ($paused && $listing['status'] === 'active') {
                 $statusKey = 'paused';
-                $statusLabel = 'Paused' . ($isReserved ? ' · reserved' : '');
             }
+            // A short label (so it fits on narrow cards) and what it means, in a tooltip.
+            [$statusLabel, $statusTip] = match ($statusKey) {
+                'active'   => ['Live', 'Anyone can see it and message you about it.'],
+                'reserved' => ['Reserved', 'Still listed, marked as reserved for someone.'],
+                'paused'   => ['Paused', 'Hidden while you\'re taking a break.' . ($isReserved ? ' It\'s also reserved for someone.' : '')],
+                'done'     => ['Sold', 'Marked as sold or gone. It stays here so you can list a similar one.'],
+                'pending'  => ['In review', 'Waiting for the site team to check it. You\'ll get a message when it\'s live.'],
+                'rejected' => ['Not approved', 'The site team didn\'t approve it. Edit it to send it again.'],
+                'stale'    => ['Check it', 'Hidden until you confirm it\'s still available.'],
+                'draft'    => ['Draft', 'Only you can see it. Press Finish to carry on.'],
+                default    => [LISTING_STATUSES[$listing['status']] ?? ucfirst((string) $listing['status']), ''],
+            };
         ?>
             <article class="card my-listing-card">
                 <label class="my-listing-select">
@@ -215,7 +225,7 @@ render_header('My Listings');
                         <?php else: ?>
                             <span aria-hidden="true"><?= e(mb_substr(category_name($listing['category']), 0, 1)) ?></span>
                         <?php endif; ?>
-                        <span class="my-listing-status status-<?= e($statusKey) ?>"><?= e($statusLabel) ?></span>
+                        <?= $statusTip !== '' ? tip_label(e($statusLabel), e($statusTip), 'my-listing-status status-' . $statusKey) : '<span class="my-listing-status status-' . e($statusKey) . '">' . e($statusLabel) . '</span>' ?>
                         <span class="kind kind-<?= e($listing['kind']) ?>"><?= e(LISTING_KINDS[$listing['kind']]) ?></span>
                     </div>
                     <div class="card-body">

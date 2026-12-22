@@ -1494,8 +1494,20 @@
     });
     filterForm.addEventListener('submit', function () {
       filterForm.querySelectorAll('input, select').forEach(function (field) {
-        if ((field.type === 'radio' || field.type === 'checkbox') ? !field.checked : field.value === '') field.disabled = true;
+        if ((field.type === 'radio' || field.type === 'checkbox') ? !field.checked : field.value === '') {
+          field.disabled = true;
+          field.setAttribute('data-filter-off', '');
+        }
       });
+      // The new results are a new page: until it comes, the cards turn into grey placeholders.
+      var results = document.getElementById('listings');
+      if (results) { results.classList.add('is-loading'); results.setAttribute('aria-busy', 'true'); }
+    });
+    // Back to this page from the browser's cache: not loading any more, and the fields usable again.
+    window.addEventListener('pageshow', function () {
+      var results = document.getElementById('listings');
+      if (results) { results.classList.remove('is-loading'); results.removeAttribute('aria-busy'); }
+      filterForm.querySelectorAll('[data-filter-off]').forEach(function (field) { field.disabled = false; field.removeAttribute('data-filter-off'); });
     });
   }
 
@@ -2839,7 +2851,11 @@
         var parts = dropoffDate.value.split('-');
         var weekday = new Date(+parts[0], +parts[1] - 1, +parts[2]).getDay(); // 0 = Sunday
         var bit = 1 << ((weekday + 6) % 7);
-        if (!(parseInt(point.getAttribute('data-open-days') || '127', 10) & bit)) {
+        var closedFrom = point.getAttribute('data-closed-from') || '';
+        var closedUntil = point.getAttribute('data-closed-until') || '';
+        if (closedFrom && closedUntil && dropoffDate.value >= closedFrom && dropoffDate.value <= closedUntil) {
+          closed = point.getAttribute('data-name') + ' is ' + (point.getAttribute('data-closed') || 'closed then').replace(/^Closed/, 'closed') + '. Choose a day it\'s open.';
+        } else if (!(parseInt(point.getAttribute('data-open-days') || '127', 10) & bit)) {
           closed = point.getAttribute('data-name') + ' is closed on ' + dayNames[weekday] + '. '
             + (point.getAttribute('data-hours') ? point.getAttribute('data-hours') + '. ' : '') + 'Choose a day it\'s open.';
         }
@@ -2852,6 +2868,74 @@
     };
     dropoffForm.addEventListener('change', checkDropoffDay);
     if (dropoffDate) dropoffDate.addEventListener('input', checkDropoffDay);
+  }
+
+  // Tooltips (tip_label()): hover and focus show them with CSS. A tap toggles one; inside a link
+  // (a card), the first tap only explains the label and the next one follows the link. Esc or a tap
+  // anywhere else closes it.
+  var closeTips = function (except) {
+    document.querySelectorAll('[data-tip].is-open').forEach(function (tip) { if (tip !== except) tip.classList.remove('is-open'); });
+  };
+  document.addEventListener('click', function (event) {
+    var tip = event.target.closest ? event.target.closest('[data-tip]') : null;
+    if (!tip) { closeTips(null); return; }
+    closeTips(tip);
+    if (tip.closest('a') && !tip.classList.contains('is-open')) event.preventDefault();
+    tip.classList.toggle('is-open');
+  });
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape' && document.querySelector('[data-tip].is-open')) {
+      closeTips(null);
+      event.stopPropagation(); // not the quick exit
+    }
+  }, true);
+
+  // Wanted posts: show only the measurements that make sense for the chosen kind of clothing.
+  document.querySelectorAll('fieldset[data-measure-follow]').forEach(function (field) {
+    var select = document.getElementById(field.getAttribute('data-measure-follow'));
+    if (!select) return;
+    var map = {};
+    try { map = JSON.parse(field.getAttribute('data-measure-for') || '{}'); } catch (e) {}
+    var follow = function () {
+      var keys = map[select.value] || [];
+      field.hidden = keys.length === 0;
+      field.querySelectorAll('[data-measure]').forEach(function (box) {
+        box.hidden = keys.indexOf(box.getAttribute('data-measure')) === -1;
+      });
+    };
+    select.addEventListener('change', follow);
+    follow();
+  });
+
+  // Review tab: tick several listings, then approve or reject them together.
+  var reviewBulk = document.querySelector('[data-review-bulk]');
+  if (reviewBulk) {
+    var reviewAll = reviewBulk.querySelector('[data-review-all]');
+    var reviewCount = reviewBulk.querySelector('[data-review-count]');
+    var reviewItems = function () { return Array.prototype.slice.call(document.querySelectorAll('[data-review-item]')); };
+    var reviewUpdate = function () {
+      var items = reviewItems();
+      var ticked = items.filter(function (box) { return box.checked; }).length;
+      reviewCount.textContent = ticked ? '(' + ticked + ' ticked)' : '';
+      reviewAll.checked = ticked > 0 && ticked === items.length;
+      reviewAll.indeterminate = ticked > 0 && ticked < items.length;
+      reviewBulk.querySelectorAll('[data-review-needs]').forEach(function (button) { button.disabled = ticked === 0; });
+    };
+    reviewAll.addEventListener('change', function () {
+      reviewItems().forEach(function (box) { box.checked = reviewAll.checked; });
+      reviewUpdate();
+    });
+    document.addEventListener('change', function (event) {
+      if (event.target.matches && event.target.matches('[data-review-item]')) reviewUpdate();
+    });
+    reviewBulk.addEventListener('submit', function (event) {
+      var ticked = reviewItems().filter(function (box) { return box.checked; }).length;
+      var rejecting = event.submitter && event.submitter.value === 'reject';
+      if (rejecting && !window.confirm('Reject ' + ticked + (ticked === 1 ? ' listing' : ' listings') + '? Each lister will be sent your reason.')) {
+        event.preventDefault();
+      }
+    });
+    reviewUpdate();
   }
 
   // Event flyers: a print button (the browser's own Print works too).
@@ -4026,8 +4110,7 @@
 /* "Listing removed. Undo": the bar fades after half a minute (Undo still works for a few minutes
    on the server). It waits while the pointer is over it or it has keyboard focus. */
 (function () {
-  var bar = document.querySelector('[data-undo-bar]');
-  if (!bar) return;
+  document.querySelectorAll('[data-undo-bar]').forEach(function (bar) {
   var left = 30;
   var held = false;
   var hold = function () { held = true; };
@@ -4042,6 +4125,7 @@
       bar.hidden = true;
     }
   }, 1000);
+  });
 })();
 
 /* Conversation toolbar menus ("Sold to…", "More"): <details>, so they open without JavaScript;
@@ -4960,6 +5044,7 @@
       list.textContent = '';
       items = [];
       active = -1;
+      if (!suggestions.length) list.hidden = true;
       suggestions.forEach(function (s, i) {
         var li = document.createElement('li');
         li.id = listId + '-' + i;
@@ -4998,7 +5083,21 @@
       status.textContent = items.length ? items.length + (items.length === 1 ? ' suggestion' : ' suggestions') + '. Use the arrow keys to choose.' : '';
       if (items.length && document.activeElement === input) open(); else close();
     };
+    // While waiting, and nothing is showing yet, three grey placeholder rows hold the space.
+    var showSuggestPlaceholders = function () {
+      if (!list.hidden && items.length) return; // keep the last suggestions until the new ones come
+      list.textContent = '';
+      for (var p = 0; p < 3; p++) {
+        var row = document.createElement('li');
+        row.className = 'search-suggest-item suggest-skeleton';
+        row.setAttribute('aria-hidden', 'true');
+        row.innerHTML = '<span class="skeleton skeleton-icon"></span><span class="skeleton skeleton-line"></span>';
+        list.appendChild(row);
+      }
+      if (document.activeElement === input) list.hidden = false;
+    };
     var fetchSuggestions = function (query) {
+      showSuggestPlaceholders();
       if (controller) controller.abort();
       controller = window.AbortController ? new AbortController() : null;
       fetch('search-suggest', {
@@ -5011,7 +5110,10 @@
         return response.ok ? response.json() : { suggestions: [] };
       }).then(function (data) {
         if (query === lastQuery) render(data.suggestions || [], query);
-      }).catch(function () { /* offline or cancelled: leave the box as it is */ });
+      }).catch(function (error) {
+        // offline: take the placeholders away (cancelled: a newer request is on its way)
+        if (!error || error.name !== 'AbortError') render([], query);
+      });
     };
     input.addEventListener('input', function () {
       var query = input.value.trim();
@@ -5094,6 +5196,16 @@
   if (!section || !list || !window.fetch) return;
   var ids = read();
   if (!ids.length) return;
+  // Grey placeholder cards hold the row's space while the cards load.
+  var placeholders = '';
+  for (var p = 0; p < Math.min(ids.length, 6); p++) {
+    placeholders += '<div class="card-wrap card-skeleton" aria-hidden="true"><span class="skeleton skeleton-photo"></span>'
+      + '<span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line short"></span></div>';
+  }
+  list.innerHTML = placeholders;
+  list.setAttribute('aria-busy', 'true');
+  section.hidden = false;
+  var noRecent = function () { list.textContent = ''; section.hidden = true; list.removeAttribute('aria-busy'); };
   fetch('recently-viewed', {
     method: 'POST',
     body: new URLSearchParams({ ids: ids.join(',') }),
@@ -5102,12 +5214,13 @@
   }).then(function (response) {
     return response.ok ? response.json() : null;
   }).then(function (data) {
-    if (!data || !Array.isArray(data.ids)) return;
+    if (!data || !Array.isArray(data.ids)) { noRecent(); return; }
     write(data.ids); // forget listings that have gone
-    if (!data.html) return;
+    if (!data.html) { noRecent(); return; }
     list.innerHTML = data.html; // cards built by the site itself
+    list.removeAttribute('aria-busy');
     section.hidden = false;
-  }).catch(function () { /* offline: leave the row hidden */ });
+  }).catch(noRecent); // offline: no row
   var clear = document.getElementById('recently-viewed-clear');
   if (clear) {
     clear.addEventListener('click', function () {

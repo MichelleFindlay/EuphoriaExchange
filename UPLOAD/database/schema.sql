@@ -52,6 +52,9 @@ CREATE TABLE IF NOT EXISTS users (
     quiet_until   TIME NULL,                           -- ... until this time, the next day if it's earlier (quiet_lib.php)
     quiet_held    SMALLINT UNSIGNED NOT NULL DEFAULT 0, -- alerts held back in the current quiet hours, summed up after
     swap_match_searches TINYINT(1) NOT NULL DEFAULT 0, -- private saved searches may suggest swaps to others (swap_match_lib.php), off unless chosen
+    swap_match_seen VARCHAR(600) NOT NULL DEFAULT '', -- members already told about as swap matches (comma-separated ids)
+    swap_match_alerted_at DATETIME NULL,               -- when they were last checked for new swap matches (at most weekly)
+    swap_match_alerts TINYINT(1) NOT NULL DEFAULT 1,   -- tell them about new swap matches
     quick_replies_folded TINYINT(1) NOT NULL DEFAULT 0,
     read_receipts TINYINT(1) NOT NULL DEFAULT 0,
     hidden_badges VARCHAR(255) NOT NULL DEFAULT '',
@@ -404,6 +407,8 @@ CREATE TABLE IF NOT EXISTS meetups (
     dropoff_days TINYINT UNSIGNED NOT NULL DEFAULT 127, -- days open for drop-offs, a bit each: Monday 1 ... Sunday 64
     dropoff_opens TIME NULL,
     dropoff_closes TIME NULL,                         -- "leave it by" a day means by this time
+    dropoff_closed_from  DATE NULL,                   -- closed for a while, such as over the holidays (both days included)
+    dropoff_closed_until DATE NULL,
     active      TINYINT(1)   NOT NULL DEFAULT 1,
     created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     KEY meetups_current (active, kind, ends_at)
@@ -508,6 +513,10 @@ CREATE TABLE IF NOT EXISTS wanted_posts (
     title       VARCHAR(120) NOT NULL,
     description TEXT         NOT NULL,
     size        VARCHAR(60)  NOT NULL DEFAULT '',
+    meas_chest      SMALLINT UNSIGNED NULL,          -- roughly the garment measurements wanted, in mm (measure_lib.php)
+    meas_waist      SMALLINT UNSIGNED NULL,
+    meas_inside_leg SMALLINT UNSIGNED NULL,
+    meas_length     SMALLINT UNSIGNED NULL,
     area        VARCHAR(100) NOT NULL DEFAULT '',
     needed_by   DATE         NULL,
     status      ENUM('open','found','closed','removed') NOT NULL DEFAULT 'open',
@@ -750,6 +759,8 @@ CREATE TABLE IF NOT EXISTS organisations (
     dropoff_days TINYINT UNSIGNED NOT NULL DEFAULT 127, -- days open for drop-offs, a bit each: Monday 1 ... Sunday 64
     dropoff_opens TIME NULL,
     dropoff_closes TIME NULL,                         -- "leave it by" a day means by this time
+    dropoff_closed_from  DATE NULL,                   -- closed for a while, such as over the holidays (both days included)
+    dropoff_closed_until DATE NULL,
     requested_by INT UNSIGNED NULL,
     reviewed_by  INT UNSIGNED NULL,
     reviewed_at  DATETIME     NULL,

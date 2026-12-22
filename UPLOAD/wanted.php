@@ -83,6 +83,9 @@ if ($id) {
         <dl class="facts">
             <dt>Category</dt><dd><?= e($catLabel) ?></dd>
             <?php if ($w['size'] !== ''): ?><dt>Size</dt><dd><?= e($w['size']) ?></dd><?php endif; ?>
+            <?php foreach (function_exists('listing_measurements') ? listing_measurements($w) : [] as $measKey => $measMm): ?>
+                <dt><?= e(MEASUREMENTS[$measKey][0]) ?></dt><dd>About <?= e(measurement_label($measMm)) ?> <span class="meta">laid flat</span></dd>
+            <?php endforeach; ?>
             <?php if ($w['area'] !== ''): ?><dt>Area</dt><dd><?= e($w['area']) ?></dd><?php endif; ?>
             <dt>Posted</dt><dd><?= e(nice_date($w['created_at'])) ?></dd>
         </dl>

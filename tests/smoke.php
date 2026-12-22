@@ -161,7 +161,8 @@ $db->prepare("INSERT INTO meetup_proposals (listing_id, proposer_id, recipient_i
     ->execute([$listingId, $memberId, $sellerId, gmdate('Y-m-d H:i:s', time() + 3600)]);
 $soonProposalId = (int) $db->lastInsertId();
 // Drop-offs (dropoff_lib.php): one agreed at the café, one left at the organisation and waiting to be collected.
-$db->prepare("UPDATE organisations SET dropoff = 1, dropoff_address = 'The Hub, 1 Test Street', dropoff_notes = 'Front desk, weekdays', dropoff_days = 31, dropoff_opens = '10:00:00', dropoff_closes = '16:00:00' WHERE id = ?")->execute([$orgId]);
+$db->prepare("UPDATE organisations SET dropoff = 1, dropoff_address = 'The Hub, 1 Test Street', dropoff_notes = 'Front desk, weekdays', dropoff_days = 31, dropoff_opens = '10:00:00', dropoff_closes = '16:00:00',
+    dropoff_closed_from = UTC_DATE() + INTERVAL 20 DAY, dropoff_closed_until = UTC_DATE() + INTERVAL 25 DAY WHERE id = ?")->execute([$orgId]);
 $send->execute([$swapId, $memberId, $sellerId, 'Could you leave the boots somewhere?']);
 $db->prepare("INSERT INTO meetup_proposals (listing_id, proposer_id, recipient_id, meetup_id, meetup_name, starts_at, location, status, handover, dropoff_code)
               VALUES (?, ?, ?, ?, 'Test café', ?, 'Near the bus station', 'accepted', 'dropoff', 'K7QM4T')")
@@ -194,8 +195,9 @@ $memberSwapId = $newListing($memberId, ['kind' => 'swap', 'price_pence' => null,
     'subcategory' => 'trousers', 'size' => 'UK 14', 'meas_waist' => 400, 'meas_inside_leg' => 780]);
 $db->prepare("INSERT INTO wanted_posts (user_id, category, subcategory, title, description, size) VALUES (?, 'shoes', 'boots-heels', ?, ?, '')")
     ->execute([$memberId, 'Any boots to swap', 'Happy to swap something for boots.']);
-$db->prepare("INSERT INTO wanted_posts (user_id, category, subcategory, title, description, size) VALUES (?, 'clothing', 'trousers', ?, ?, '')")
+$db->prepare("INSERT INTO wanted_posts (user_id, category, subcategory, title, description, size, meas_waist) VALUES (?, 'clothing', 'trousers', ?, ?, '', 410)")
     ->execute([$sellerId, 'Trousers wanted', 'Any trousers, any style.']);
+$sellerWantedId = (int) $db->lastInsertId();
 $db->prepare('UPDATE users SET swap_match_searches = 1 WHERE id = ?')->execute([$sellerId]);
 // Quiet hours (for the account page), and a note and warning for the member history page.
 $db->prepare("UPDATE users SET quiet_from = '22:00:00', quiet_until = '07:00:00', quiet_held = 2 WHERE id = ?")->execute([$moderatorId]);
@@ -317,7 +319,7 @@ $pages = array_merge($pages, [
     "impact?org={$orgId}", 'impact?format=csv', "impact?org={$orgId}&format=csv", 'admin?tab=reports&show=all', 'admin?tab=reports&show=mine',
     // Swap matches, measurements and member history.
     "listing?id={$memberSwapId}", "listing-form?id={$memberSwapId}",
-    "admin?tab=users&member={$sellerId}", "admin?tab=users&member={$memberId}",
+    "admin?tab=users&member={$sellerId}", "admin?tab=users&member={$memberId}", "wanted?id={$sellerWantedId}", "wanted-form?id={$sellerWantedId}",
     // The bookshelf: each view and grouping, the filters, books in each state, and listing a book.
     'bookshelf?view=grid', 'bookshelf?view=list&group=owner', 'bookshelf?group=recent', 'bookshelf?avail=now',
     'bookshelf?avail=borrow&q=978-0-306-40615-7&genre=memoirs&condition=good&price_min=1&price_max=20', 'bookshelf?avail=buy&q=smoke',
@@ -601,7 +603,7 @@ try {
         || str_contains($fitsOff, 'fits-toggle is-on') || str_contains($fitsStillOff, 'fits-toggle is-on')) {
         $problems[] = '[member] "Fits me" should stay on until it\'s turned off';
     }
-    if (!str_contains($fitsPage, 'class="fit-tag"') || !str_contains($fitsPage, '>Your size</span>')) {
+    if (!str_contains($fitsPage, 'class="tipped fit-tag"') || !str_contains($fitsPage, '>Your size<span class="tip"')) {
         $problems[] = '[member] a listing in the member\'s sizes should be tagged "Your size"';
     }
     // New recovery codes come with a "Download backup codes" link: a text file built into the link.
@@ -1323,6 +1325,15 @@ try {
     if ($findStatus !== 302 || !preg_grep('/^Location:\s*admin\?tab=settings&section=joining#invites$/i', $findHeaders)
         || !str_contains($findPage, 'section=connections#discord-verification') || !str_contains($findPage, 'data-unsaved-warn')) {
         $problems[] = '[admin] searching Settings should go straight to a single match and list several, on pages that warn about unsaved changes';
+    }
+    // Several listings approved at once from the Review tab (each lister is told, as for one).
+    $bulkA = $newListing($sellerId, ['status' => 'pending', 'title' => 'Smoke bulk one']);
+    $bulkB = $newListing($sellerId, ['status' => 'pending', 'title' => 'Smoke bulk two']);
+    [, $reviewBefore] = http('GET', $base . 'admin?tab=review', $adminCookies);
+    http('POST', $base . 'admin?tab=review', $adminCookies, ['csrf' => $adminCsrf, 'action' => 'bulk_review', 'do' => 'approve', 'ids' => [$bulkA, $bulkB]]);
+    $bulkLive = (int) $db->query("SELECT COUNT(*) FROM listings WHERE id IN ({$bulkA}, {$bulkB}) AND status = 'active'")->fetchColumn();
+    if (!str_contains($reviewBefore, 'data-review-bulk') || $bulkLive !== 2) {
+        $problems[] = '[admin] ticking listings in Review and pressing Approve ticked should approve them all';
     }
     // Review messages come from the site's own account (named after the site), not the reviewer; a
     // reply to it reaches the team in Review, and the team answers as the site.

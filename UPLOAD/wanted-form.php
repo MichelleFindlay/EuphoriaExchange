@@ -33,7 +33,8 @@ $askingHelp = !$existing && ($_GET['help'] ?? '') === '1' && $helpCategory !== '
 $v = $existing
     ? ['category' => $existing['category'] . '/' . $existing['subcategory']] + $existing
     : ['category' => $askingHelp && input($_GET, 'cat', 100) === '' ? $helpCategory . '/' : input($_GET, 'cat', 100),
-       'title' => '', 'description' => '', 'size' => '', 'area' => $user['area'], 'needed_by' => ''];
+       'title' => '', 'description' => '', 'size' => '', 'area' => $user['area'], 'needed_by' => '',
+       'meas_chest' => null, 'meas_waist' => null, 'meas_inside_leg' => null, 'meas_length' => null];
 
 if (is_post()) {
     verify_csrf();
@@ -48,12 +49,13 @@ if (is_post()) {
     if (!$errors) {
         if ($existing) {
             db()->prepare('UPDATE wanted_posts SET category = ?, subcategory = ?, title = ?, description = ?, size = ?, area = ?, needed_by = ?,
-                           updated_at = UTC_TIMESTAMP() WHERE id = ? AND user_id = ?')
+                           meas_chest = ?, meas_waist = ?, meas_inside_leg = ?, meas_length = ?, updated_at = UTC_TIMESTAMP() WHERE id = ? AND user_id = ?')
                 ->execute([...array_values($data), $id, $uid]);
             flash('success', 'Wanted post updated.');
         } else {
-            db()->prepare('INSERT INTO wanted_posts (category, subcategory, title, description, size, area, needed_by, user_id)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+            db()->prepare('INSERT INTO wanted_posts (category, subcategory, title, description, size, area, needed_by,
+                           meas_chest, meas_waist, meas_inside_leg, meas_length, user_id)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
                 ->execute([...array_values($data), $uid]);
             $id = (int) db()->lastInsertId();
             $helpersTold = 0;
@@ -133,6 +135,16 @@ render_header($pageTitle);
                 <?= field_error($errors, 'needed_by') ?>
             </div>
         </div>
+        <?php if (function_exists('wanted_measurements_for')): ?>
+            <?php // Roughly the measurements wanted (clothing): listings close to them match too, even in another size. ?>
+            <?php $wantedMeasureFor = wanted_measurements_for(); [$wantCat, $wantSub] = array_pad(explode('/', (string) $v['category'], 2), 2, ''); ?>
+            <fieldset class="measure-fieldset" id="wanted-measure-field" data-measure-for="<?= e(json_encode($wantedMeasureFor)) ?>" data-measure-follow="category"
+                      <?= isset($wantedMeasureFor[$wantCat . '/' . $wantSub]) ? '' : 'hidden' ?>>
+                <legend>Measurements <span class="hint">optional, of something that fits you well, laid flat. Listings within about an inch match, whatever size they say</span></legend>
+                <?= measurement_fields(array_keys(array_filter(MEASUREMENTS, static fn (array $m): bool => $m[5] !== null)), listing_measurements($v), (string) ($_SESSION['measure_unit'] ?? 'cm'), 'wanted-meas') ?>
+                <?= field_error($errors, 'measurements') ?>
+            </fieldset>
+        <?php endif; ?>
 
         <div class="label-row"><label for="area">Your general area <span class="hint">optional, a town or neighbourhood, never your address</span></label><?= places_info_tip() ?></div>
         <input id="area" name="area" maxlength="100" value="<?= e($v['area']) ?>" list="area-suggestions" autocomplete="off"><?= area_datalist() ?>

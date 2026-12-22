@@ -242,7 +242,11 @@ function listing_was_price(array $l, ?string $now = null): ?int
 function listing_was_price_html(array $l, string $class = 'was-price'): string
 {
     $was = listing_was_price($l);
-    return $was === null ? '' : ' <span class="' . e($class) . '">was <s>' . e(money($was)) . '</s></span>';
+    if ($was === null) {
+        return '';
+    }
+    $when = !empty($l['price_dropped_at']) ? ' on ' . (new DateTimeImmutable((string) $l['price_dropped_at'], new DateTimeZone('UTC')))->setTimezone(site_tz())->format('j M') : '';
+    return ' ' . tip_label('was <s>' . e(money($was)) . '</s>', e('The price was lowered from ' . money($was) . $when . '.'), $class);
 }
 
 /**

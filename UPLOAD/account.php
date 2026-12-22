@@ -17,7 +17,7 @@ const ACCOUNT_ACTION_SECTIONS = [
     'sizes' => 'sizes', 'measurements' => 'sizes',
     'pause' => 'away', 'unpause' => 'away', 'away_message' => 'away',
     'muted' => 'muted',
-    'push_preferences' => 'notifications', 'email_preferences' => 'notifications', 'discreet' => 'notifications', 'help_alerts' => 'notifications', 'quiet_hours' => 'notifications',
+    'push_preferences' => 'notifications', 'email_preferences' => 'notifications', 'discreet' => 'notifications', 'help_alerts' => 'notifications', 'swap_match_alerts' => 'notifications', 'quiet_hours' => 'notifications',
     'discord_dm' => 'notifications', 'discord_dm_test' => 'notifications',
     'password' => 'password',
     'signout_device' => 'security', 'signout_others' => 'security',
@@ -222,6 +222,13 @@ if (is_post()) {
             flash('success', $on ? 'You\'ll be told when someone asks for help with a skill you offer.' : 'You won\'t be told about new help requests.');
             redirect(account_url('notifications', 'help-alerts'));
 
+        case 'swap_match_alerts':
+            // "You and someone could swap" (swap_match_lib.php), at most weekly.
+            $on = !empty($_POST['swap_match_alerts']);
+            db()->prepare('UPDATE users SET swap_match_alerts = ? WHERE id = ?')->execute([$on ? 1 : 0, $uid]);
+            flash('success', $on ? 'You\'ll be told about new swap matches, at most once a week.' : 'You won\'t be told about new swap matches. They\'re still on the Swap matches page.');
+            redirect(account_url('notifications', 'swap-alerts'));
+
         case 'quiet_hours':
             // No push alerts or Discord messages between two times (quiet_lib.php).
             $quietOn = !empty($_POST['quiet_on']);
@@ -249,6 +256,10 @@ if (is_post()) {
 
         case 'pause':
         case 'unpause':
+            $wasAway = $action === 'unpause' && listings_paused($user)
+                ? ['away_message' => (string) ($user['away_message'] ?? ''), 'away_autoreply' => !empty($user['away_autoreply']) ? '1' : '',
+                   'away_until' => (string) ($user['away_until'] ?? '')]
+                : null;
             set_listings_paused($uid, $action === 'pause');
             if ($action === 'pause' && array_key_exists('away_message', $_POST)) {
                 set_away_message($uid, input($_POST, 'away_message', AWAY_MESSAGE_MAX));
@@ -263,6 +274,12 @@ if (is_post()) {
                     . ($backOn ? 'They\'ll come back by themselves on ' . date('l j F', strtotime($backOn)) . '.' : 'Take all the time you need.')
                 : 'Welcome back. Your listings are visible again.');
             $return = input($_POST, 'return', 200);
+            if ($wasAway !== null) {
+                // Undo starts the break again, with the same away message and return date.
+                take_flashes();
+                flash_undo('Welcome back. Your listings are visible again.', 'account',
+                    ['action' => 'pause', 'return' => $return] + array_filter($wasAway, static fn (string $v): bool => $v !== '') + ['away_message' => '']);
+            }
             redirect($return !== '' ? safe_next($return) : account_url('away', 'pause'));
 
         case 'away_message':
@@ -827,6 +844,17 @@ render_header($section === 'profile' ? 'Your account' : ACCOUNT_SECTIONS[$sectio
             <h2>Help requests</h2>
             <p class="hint">When someone asks for help with a skill, such as alterations or makeup, members who list that skill as a time-swap get a notification here, at most one a day.</p>
             <label class="check"><input type="checkbox" name="help_alerts" value="1" <?= !empty($user['help_alerts']) ? 'checked' : '' ?>> Tell me when someone asks for help with a skill I offer</label>
+            <button type="submit" class="button small">Save</button>
+        </form>
+    <?php endif; ?>
+
+    <?php if (function_exists('swap_matches_enabled') && swap_matches_enabled()): ?>
+        <form method="post" class="admin-panel" id="swap-alerts">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="swap_match_alerts">
+            <h2>Swap matches</h2>
+            <p class="hint">When you have something to swap, we check about once a week for members who have something you're looking for and want something you have, and tell you about new ones. See them any time on <a href="swap-matches">Swap matches</a>.</p>
+            <label class="check"><input type="checkbox" name="swap_match_alerts" value="1" <?= !isset($user['swap_match_alerts']) || !empty($user['swap_match_alerts']) ? 'checked' : '' ?>> Tell me about new swap matches</label>
             <button type="submit" class="button small">Save</button>
         </form>
     <?php endif; ?>

@@ -413,11 +413,13 @@ form .button[type=submit] { margin-top: 20px; }
 .my-listing-link { display: block; color: var(--text); text-decoration: none; }
 .my-listing-link:hover h3 { text-decoration: underline; }
 .my-listing-status {
-    position: absolute; top: 8px; right: 8px; max-width: calc(100% - 90px);
-    padding: 4px 9px; border: 1px solid var(--border); border-radius: 999px;
-    background: var(--surface); font-size: .75rem; font-weight: 700;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    position: absolute; top: calc(8px + (2.25rem - 1.6rem) / 2); left: calc(2.25rem + 14px);
+    padding: 3px 9px; border: 1px solid var(--border); border-radius: 999px; box-shadow: var(--shadow);
+    background: var(--surface); font-size: .75rem; font-weight: 700; line-height: 1.2; white-space: nowrap;
 }
+html.a11y-targets .my-listing-status { top: calc(8px + (44px - 1.6rem) / 2); left: calc(44px + 14px); }
+.my-listing-status > .tip { top: calc(100% + 6px); bottom: auto; left: 0; max-width: calc(100cqw - 4.5rem); transform: translateY(4px); }
+.my-listing-status:is(:hover, :focus, .is-open) > .tip { transform: translateY(0); }
 .my-listing-status.status-pending { color: var(--blue-text); }
 .my-listing-status.status-rejected, .my-listing-status.status-stale { color: var(--danger); }
 .my-listing-status.status-reserved { color: var(--accent); }
@@ -427,39 +429,55 @@ form .button[type=submit] { margin-top: 20px; }
 .my-listing-actions form { margin: 0; }
 .my-listing-actions .button { margin-top: 0; }
 .my-listing-actions input[type=number] { width: 150px; margin: 0; }
-/* Charity pledge (pledge_chip()): a heart and the percentage over a photo's corner, with the details
-   in a tooltip. The chip is outside the card's link. The tooltip is never wider than the photo
-   (its box is a size container), so it doesn't run out of the card. */
+/* Tooltips (tip_label()): a dark box explaining a small label, on hover, keyboard focus or tap
+   (.is-open, app.js). Closed, it takes no room, but screen readers still read it. Where a box
+   around the label hides overflow (cards, "…" text), the tooltip is placed against an outer box. */
+.tipped { position: relative; cursor: help; }
+.tip {
+    position: absolute; bottom: calc(100% + 6px); left: 50%; z-index: 30; width: max-content; max-width: min(15rem, 80vw);
+    padding: 8px 10px; border-radius: 6px; background: #111214; color: #f2f3f5; box-shadow: 0 4px 14px rgba(0, 0, 0, .35);
+    font-size: .82rem; font-weight: 400; line-height: 1.35; text-align: left; white-space: normal; text-decoration: none;
+    opacity: 0; transform: translate(-50%, 4px); pointer-events: none; transition: opacity .12s, transform .12s;
+}
+.tip strong { display: block; margin-bottom: 2px; }
+.tipped:is(:hover, :focus, .is-open) > .tip { opacity: 1; transform: translate(-50%, 0); }
+.tipped:not(:hover):not(:focus):not(.is-open) > .tip { width: 1px; max-width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.tipped:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+html.a11y-motion .tip { transition: none; }
+@media (forced-colors: active) { .tip { border: 1px solid CanvasText; } }
+
+/* Charity pledge (pledge_chip()): a heart and the percentage over a photo's corner. */
 .pledge-chip {
     position: absolute; z-index: 3; pointer-events: auto;
     display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px; border-radius: 999px;
     background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow);
-    color: var(--text); font-size: .8rem; font-weight: 700; line-height: 1.2; cursor: help;
+    color: var(--text); font-size: .8rem; font-weight: 700; line-height: 1.2;
 }
 .pledge-chip svg { width: 14px; height: 14px; fill: none; stroke: var(--accent); stroke-width: 2.2; stroke-linejoin: round; }
-.pledge-chip:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
-.pledge-tip {
-    position: absolute; right: 0; width: max-content; max-width: min(15rem, calc(100cqw - 16px)); z-index: 30;
-    padding: 8px 10px; border-radius: 6px; background: #111214; color: #f2f3f5; box-shadow: 0 4px 14px rgba(0, 0, 0, .35);
-    font-size: .82rem; font-weight: 400; line-height: 1.35; text-align: left;
-    opacity: 0; transform: translateY(4px); pointer-events: none; transition: opacity .12s, transform .12s;
-}
-.pledge-tip strong { display: block; margin-bottom: 2px; }
-.pledge-chip:is(:hover, :focus) .pledge-tip { opacity: 1; transform: translateY(0); }
-/* Closed, it takes no room; screen readers still read it. */
-.pledge-chip:not(:hover):not(:focus) .pledge-tip { width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-html.a11y-motion .pledge-tip { transition: none; }
 html.a11y-targets .pledge-chip { min-height: 44px; }
-@media (forced-colors: active) { .pledge-tip { border: 1px solid CanvasText; } .pledge-chip svg { stroke: CanvasText; } }
-/* My Listings: bottom-right of the photo (the tick box and status have the top), opening upwards.
-   The overlay is the photo's size (4:3), outside the card's link. */
-.my-listing-overlay { position: absolute; top: 0; left: 0; right: 0; aspect-ratio: 4 / 3; z-index: 2; pointer-events: none; container-type: inline-size; }
-.my-listing-overlay .pledge-chip { right: 8px; bottom: 8px; }
-.my-listing-overlay .pledge-tip { bottom: calc(100% + 6px); }
-/* Listing cards: top-right of the photo (the heart has the bottom), opening downwards. */
+@media (forced-colors: active) { .pledge-chip svg { stroke: CanvasText; } }
+/* In a corner, the tooltip lines up with the chip's right edge and is never wider than the photo
+   (the photo's box is a size container). */
+.pledge-chip > .tip { left: auto; right: 0; max-width: min(15rem, calc(100cqw - 16px)); transform: translateY(4px); }
+.pledge-chip:is(:hover, :focus, .is-open) > .tip { transform: translateY(0); }
+
+/* Listing cards. Photo corners: status top-left, pledge top-right, heart bottom-right. Tooltips on
+   the card's text ("Your size", "was £12") open over the top of the photo, as the text clips. */
 .card-media { container-type: inline-size; }
 .card-media .pledge-chip { top: 8px; right: 8px; }
-.card-media .pledge-tip { top: calc(100% + 6px); }
+.card-media .pledge-chip > .tip { top: calc(100% + 6px); bottom: auto; }
+.card-wrap .card .tipped { position: static; }
+.card-wrap .card .tip, .my-listing-link .card-body .tip {
+    top: 8px; bottom: auto; left: 8px; right: 8px; width: auto; max-width: none; transform: translateY(-4px);
+}
+.card-wrap .card .tipped:is(:hover, :focus, .is-open) > .tip, .my-listing-link .card-body .tipped:is(:hover, :focus, .is-open) > .tip { transform: translateY(0); }
+
+/* My Listings. Photo corners: tick box and status top-left, pledge top-right, type bottom-left. */
+.my-listing-card .card-photo { container-type: inline-size; }
+.my-listing-link .card-body .tipped { position: static; }
+.my-listing-overlay { position: absolute; top: 0; left: 0; right: 0; aspect-ratio: 4 / 3; z-index: 2; pointer-events: none; container-type: inline-size; }
+.my-listing-overlay .pledge-chip { top: 8px; right: 8px; }
+.my-listing-overlay .pledge-chip > .tip { top: calc(100% + 6px); bottom: auto; }
 .member-profile {
     display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
     gap: 14px 20px; padding: 24px; margin-bottom: 20px;
@@ -4047,6 +4065,8 @@ label.check.cat-season-option { align-items: center; gap: 12px; }
 .dropoff-days abbr { text-decoration: none; }
 .dropoff-times { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 6px; }
 .dropoff-times input { width: auto; }
+.dropoff-closure { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--border); }
+.dropoff-closure > .hint { flex: 1 0 100%; margin: 0; }
 .dropoff-closed { margin: 6px 0 0; }
 .dropoff-closed[hidden] { display: none; }
 #org-dropoffs .code-form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; }
@@ -4189,3 +4209,51 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fon
 .word-test textarea { margin-bottom: 8px; }
 .word-test-result { margin-top: 10px; }
 .word-test-result .flash { margin: 6px 0; }
+
+/* Review tab: approve or reject several listings at once. Stays in view while scrolling the queue. */
+.review-bulk {
+    position: sticky; top: 8px; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+    margin: 0 0 16px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow);
+}
+.review-bulk input[name=reason] { flex: 1 1 14rem; margin: 0; }
+.review-bulk .check { margin: 0; }
+.review-tick { display: inline-flex; margin: 0 0 6px; font-size: .9rem; }
+.review-card:has([data-review-item]:checked) { outline: 3px solid var(--accent); outline-offset: -1px; }
+@media (forced-colors: active) { .review-card:has([data-review-item]:checked) { outline-color: Highlight; } }
+
+/* Loading placeholders: grey shapes with a soft shimmer where cards or suggestions are on their way
+   (Recently viewed, search suggestions), and Browse results fading while new filters load. */
+.skeleton {
+    display: block; border-radius: 6px;
+    background: linear-gradient(90deg, var(--surface-2) 0%, var(--border) 50%, var(--surface-2) 100%);
+    background-size: 200% 100%; animation: skeleton-shimmer 1.4s ease-in-out infinite;
+}
+@keyframes skeleton-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+.skeleton-photo { aspect-ratio: 3 / 4; }
+.skeleton-line { height: .8rem; margin-top: 10px; width: 85%; }
+.skeleton-line.short { width: 50%; margin-top: 8px; }
+.skeleton-icon { flex: none; width: 1.6rem; height: 1.6rem; border-radius: 50%; }
+.suggest-skeleton { display: flex; align-items: center; gap: 10px; padding: 8px 12px; pointer-events: none; }
+.suggest-skeleton .skeleton-line { margin: 0; flex: 1; }
+.results.is-loading .card-wrap { position: relative; pointer-events: none; }
+.results.is-loading .card-wrap > * { opacity: .25; transition: opacity .2s; }
+.results.is-loading .card-wrap::after {
+    content: ""; position: absolute; inset: 0; border-radius: 6px;
+    background: linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--border) 60%, transparent) 50%, transparent 100%);
+    background-size: 200% 100%; animation: skeleton-shimmer 1.4s ease-in-out infinite;
+}
+html.a11y-motion .skeleton, html.a11y-motion .results.is-loading .card-wrap::after { animation: none; }
+@media (prefers-reduced-motion: reduce) { .skeleton, .results.is-loading .card-wrap::after { animation: none; } }
+@media (forced-colors: active) { .skeleton { background: CanvasText; opacity: .2; } }
+
+/* Dark and high-contrast checks for the newer pieces. The dark tooltip gets an edge where the page
+   is dark too; in high contrast, placeholders are plain (no sweeping black band) with an outline. */
+:root[data-theme="dark"] .tip, html.a11y-contrast .tip { border: 1px solid var(--border); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .tip { border: 1px solid var(--border); } }
+html.a11y-contrast .tip { background: var(--text); color: var(--bg); }
+html.a11y-contrast .skeleton { animation: none; background: var(--surface-2); outline: 1px solid var(--border); }
+html.a11y-contrast .results.is-loading .card-wrap::after { animation: none; background: none; }
+html.a11y-contrast .pledge-chip, html.a11y-contrast .my-listing-status, html.a11y-contrast .review-bulk { border-width: 2px; border-color: var(--text); }
+html.a11y-contrast .word-test { border-style: solid; border-width: 2px; }
+html.a11y-contrast .timeline { border-left-color: var(--text); }
+html.a11y-contrast .impact-tile::before { width: 8px; }

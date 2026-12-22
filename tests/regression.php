@@ -1483,4 +1483,45 @@ $schemaBadLines = array_keys(array_filter(file(__DIR__ . '/../UPLOAD/database/sc
     static fn (string $line): bool => !str_starts_with(ltrim($line), '--') && str_contains($line, '--') && str_contains(substr($line, strpos($line, '--')), ';')));
 $assert($schemaBadLines === [], 'no inline comment in schema.sql contains a semicolon (line ' . implode(', ', array_map(static fn (int $n): int => $n + 1, $schemaBadLines)) . ')');
 
+// Drop-off closures (closed for a while, such as over the holidays).
+$closedPoint = ['days' => DROPOFF_EVERY_DAY, 'closed_from' => '2026-12-24', 'closed_until' => '2027-01-02'];
+$assert(dropoff_closed_on($closedPoint, '2026-12-24') && dropoff_closed_on($closedPoint, '2027-01-02') && !dropoff_closed_on($closedPoint, '2027-01-03')
+    && !dropoff_closed_on(['days' => DROPOFF_EVERY_DAY], '2026-12-25'), 'a closure covers its first and last days');
+$assert(!dropoff_point_open_on($closedPoint, '2026-12-28') && dropoff_point_open_on($closedPoint, '2026-12-23')
+    && dropoff_open_day_before($closedPoint, '2026-12-30') === '2026-12-23', 'a closed point can\'t be chosen, and the day before the closure is suggested');
+$assert(dropoff_closure_label($closedPoint, '2026-12-20') === 'Closed 24 Dec to 2 Jan' && dropoff_closure_label($closedPoint, '2027-01-03') === ''
+    && dropoff_closure_label(['closed_from' => '2026-12-25', 'closed_until' => '2026-12-25'], '2026-12-20') === 'Closed 25 Dec', 'closures read as "Closed 24 Dec to 2 Jan" until they\'re over');
+$closeIn = dropoff_hours_from_input(['open_days' => ['1'], 'closed_from' => '2026-12-24', 'closed_until' => '2027-01-02']);
+$assert($closeIn[3] === '' && $closeIn[4] === '2026-12-24' && $closeIn[5] === '2027-01-02'
+    && dropoff_hours_from_input(['open_days' => ['1'], 'closed_from' => '2026-12-24'])[3] !== ''
+    && dropoff_hours_from_input(['open_days' => ['1'], 'closed_from' => '2027-01-02', 'closed_until' => '2026-12-24'])[3] !== ''
+    && dropoff_hours_from_input(['open_days' => ['1'], 'closed_from' => '2026-02-30', 'closed_until' => '2026-03-02'])[3] !== '',
+    'a closure needs two real days, in order');
+
+// Measurements on wanted posts.
+$assert(wanted_measurement_keys('clothing', 'trousers') === ['waist', 'inside_leg'] && wanted_measurement_keys('clothing', '') === []
+    && (wanted_measurements_for()['clothing/tops'] ?? null) === ['chest'] && (wanted_measurements_for()['clothing/dresses'] ?? null) === ['chest', 'waist'],
+    'wanted posts ask only for measurements that are matched');
+[$pairShared, $pairWithin] = measurement_pair_sql('w', 'l');
+$assert(str_contains($pairShared, 'w.meas_waist IS NOT NULL AND l.meas_waist IS NOT NULL') && str_contains($pairWithin, 'l.meas_chest BETWEEN w.meas_chest - 25 AND w.meas_chest + 25')
+    && !str_contains($pairWithin, 'meas_length') && !str_contains($pairWithin, 'ABS('), 'wanted posts and listings are compared on shared measurements');
+
+// Swap match alerts, undo messages and tooltips.
+$assert(swap_match_seen_ids(['swap_match_seen' => '4,9,x,,12']) === [4, 9, 12] && swap_match_seen_ids([]) === [], 'members already told about are remembered');
+$assert(in_array('swap_match', MEMBER_NOTIFICATION_TYPES, true) && isset(NOTIFICATION_ICONS['swap_match']) && push_category_for_tag('wanted-swap-match') === 'wanted',
+    'swap match alerts have a notification type and a push category');
+$_SESSION = [];
+flash_undo('Archived.', 'conversation-action', ['action' => 'unarchive', 'conv' => ['1-2', '3-4']]);
+$undoBar = take_flash_undo();
+$assert(($undoBar['action'] ?? '') === 'conversation-action' && $undoBar['fields']['conv'] === ['1-2', '3-4'] && take_flash_undo() === null,
+    'an Undo message shows once');
+flash_undo('Nope.', 'https://example.com/', []);
+$assert(take_flash_undo() === null, 'Undo only ever posts to a page on this site');
+$tipHtml = tip_label('Live', 'Anyone can see it.', 'my-listing-status status-active');
+$assert(str_contains($tipHtml, 'class="tipped my-listing-status status-active" data-tip>Live<span class="tip" role="tooltip"> Anyone can see it.</span>')
+    && !str_contains($tipHtml, 'tabindex') && str_contains(tip_label('a', 'b', '', true), 'tabindex="0"'), 'tooltips have one shape everywhere');
+$wasHtml = listing_was_price_html(['kind' => 'sell', 'price_pence' => 800, 'was_price_pence' => 1200, 'price_dropped_at' => gmdate('Y-m-d H:i:s')]);
+$assert(str_contains($wasHtml, 'class="tipped was-price"') && str_contains($wasHtml, 'was <s>') && str_contains($wasHtml, 'The price was lowered from'),
+    'the "was" price explains itself');
+
 fwrite(STDOUT, "Passed {$checks} regression checks.\n");

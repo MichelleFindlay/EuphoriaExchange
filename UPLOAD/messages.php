@@ -885,14 +885,16 @@ if ($listingId && $withId) {
                             <legend>Where will you leave it?</legend>
                             <div class="meetup-choices">
                                 <?php foreach ($dropoffPoints as $point): ?>
-                                    <?php $pointHours = dropoff_hours_label($point); ?>
+                                    <?php $pointHours = dropoff_hours_label($point); $pointClosed = dropoff_closure_label($point); ?>
                                     <label class="meetup-choice">
                                         <input type="radio" name="dropoff_point" value="<?= e($point['key']) ?>" required
-                                               data-open-days="<?= (int) $point['days'] ?>" data-hours="<?= e($pointHours) ?>" data-name="<?= e($point['name']) ?>">
+                                               data-open-days="<?= (int) $point['days'] ?>" data-hours="<?= e($pointHours) ?>" data-name="<?= e($point['name']) ?>"
+                                               data-closed-from="<?= e((string) ($point['closed_from'] ?? '')) ?>" data-closed-until="<?= e((string) ($point['closed_until'] ?? '')) ?>" data-closed="<?= e($pointClosed) ?>">
                                         <span class="meetup-choice-text">
                                             <strong><?= e($point['name']) ?></strong>
                                             <span class="meta"><?= e($point['location']) ?></span>
                                             <?php if ($pointHours !== ''): ?><span class="meta"><?= e($pointHours) ?></span><?php endif; ?>
+                                            <?php if ($pointClosed !== ''): ?><span class="tag tag-warning"><?= e($pointClosed) ?></span><?php endif; ?>
                                             <?php if (trim($point['notes']) !== ''): ?><span class="hint"><?= e($point['notes']) ?></span><?php endif; ?>
                                         </span>
                                         <span class="tag option-badge"><?= $point['kind'] === 'organisation' ? 'Organisation' : 'Site place' ?></span>

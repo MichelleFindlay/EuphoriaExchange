@@ -186,6 +186,47 @@ function measurement_fit_filter(array $user): array
     ];
 }
 
+/** The measurements a wanted post can ask for in that category: the ones that are matched (not length). */
+function wanted_measurement_keys(string $cat, string $sub): array
+{
+    return array_values(array_filter(measurements_for($cat, $sub), static fn (string $key): bool => MEASUREMENTS[$key][5] !== null));
+}
+
+/** Measurements that wanted posts can ask for, for each "category/subcategory" (for the form's script). */
+function wanted_measurements_for(): array
+{
+    $out = [];
+    foreach (MEASUREMENTS_FOR as $catSub => $keys) {
+        $keys = array_values(array_filter($keys, static fn (string $key): bool => MEASUREMENTS[$key][5] !== null));
+        if ($keys) {
+            $out[$catSub] = $keys;
+        }
+    }
+    return $out;
+}
+
+/**
+ * SQL comparing the measurements on rows $want (a wanted post) and $item (a listing), from the
+ * constants only: [shared, within]. shared: they have at least one measurement in common; within:
+ * every one they have in common is close enough. Both are true SQL when nothing is measured.
+ */
+function measurement_pair_sql(string $want, string $item): array
+{
+    $shared = [];
+    $within = [];
+    foreach (MEASUREMENTS as [, , $column, , , $allowance]) {
+        if ($allowance === null) {
+            continue;
+        }
+        $w = $want . '.' . $column;
+        $l = $item . '.' . $column;
+        $shared[] = "({$w} IS NOT NULL AND {$l} IS NOT NULL)";
+        // BETWEEN, not ABS(): subtracting unsigned columns can go below zero and fail.
+        $within[] = "({$w} IS NULL OR {$l} IS NULL OR {$l} BETWEEN {$w} - {$allowance} AND {$w} + {$allowance})";
+    }
+    return ['(' . implode(' OR ', $shared) . ')', '(' . implode(' AND ', $within) . ')'];
+}
+
 /** The measurement boxes for the listing form, or the account's Sizes page. $values: key => mm. */
 function measurement_fields(array $keys, array $values, string $unit, string $idPrefix, array $errors = []): string
 {

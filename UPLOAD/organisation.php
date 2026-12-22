@@ -190,6 +190,9 @@ render_header($org['name']);
         <?php if (!empty($org['dropoff']) && ($orgHours = dropoff_hours_label(['days' => $org['dropoff_days'] ?? DROPOFF_EVERY_DAY, 'opens' => $org['dropoff_opens'] ?? null, 'closes' => $org['dropoff_closes'] ?? null])) !== ''): ?>
             <p class="meta"><?= e($orgHours) ?>. Members can only choose a day you're open.</p>
         <?php endif; ?>
+        <?php if (!empty($org['dropoff']) && ($orgClosed = dropoff_closure_label(['closed_from' => $org['dropoff_closed_from'] ?? null, 'closed_until' => $org['dropoff_closed_until'] ?? null])) !== ''): ?>
+            <p class="flash flash-info"><?= e($orgClosed) ?>. Members can't choose those days.</p>
+        <?php endif; ?>
         <?php if ($orgDropoffs): ?>
             <div class="table-wrap">
                 <table class="list-table">
@@ -234,7 +237,7 @@ render_header($org['name']);
                     <input id="org-dropoff-address" name="dropoff_address" maxlength="200" value="<?= e((string) ($org['dropoff_address'] ?? '')) ?>" placeholder="e.g. The Hub, 12 High Street, Gloucester">
                     <label for="org-dropoff-notes">How it works <span class="hint">optional: who to ask, where to go</span></label>
                     <input id="org-dropoff-notes" name="dropoff_notes" maxlength="500" value="<?= e((string) ($org['dropoff_notes'] ?? '')) ?>" placeholder="e.g. Ask at the front desk">
-                    <?= dropoff_hours_fields('org-dropoff', (int) ($org['dropoff_days'] ?? DROPOFF_EVERY_DAY), $org['dropoff_opens'] ?? null, $org['dropoff_closes'] ?? null) ?>
+                    <?= dropoff_hours_fields('org-dropoff', (int) ($org['dropoff_days'] ?? DROPOFF_EVERY_DAY), $org['dropoff_opens'] ?? null, $org['dropoff_closes'] ?? null, $org['dropoff_closed_from'] ?? null, $org['dropoff_closed_until'] ?? null) ?>
                     <button class="button small" name="action" value="dropoff_settings">Save</button>
                 </form>
             </details>

@@ -142,7 +142,9 @@ if ($action === 'propose_dropoff') {
     if (!dropoff_point_open_on($point, $leaveByDay)) {
         $openBefore = dropoff_open_day_before($point, $leaveByDay);
         $dayName = DROPOFF_DAY_NAMES[(int) (new DateTimeImmutable($leaveByDay, site_tz()))->format('N')];
-        flash('error', $point['name'] . ' is closed on ' . $dayName . 's (' . lcfirst(dropoff_hours_label($point)) . ').'
+        flash('error', (dropoff_closed_on($point, $leaveByDay)
+                ? $point['name'] . ' is ' . lcfirst(dropoff_closure_label($point)) . '.'
+                : $point['name'] . ' is closed on ' . $dayName . 's (' . lcfirst(dropoff_hours_label($point)) . ').')
             . ($openBefore !== null && $openBefore >= (new DateTimeImmutable('now', site_tz()))->format('Y-m-d')
                 ? ' Choose ' . (new DateTimeImmutable($openBefore, site_tz()))->format('l j F') . ' or another day it\'s open.'
                 : ' Choose a day it\'s open.'));

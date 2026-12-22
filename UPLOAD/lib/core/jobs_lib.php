@@ -296,6 +296,13 @@ function run_cron(bool $forceDaily = false): string
         } catch (Throwable $ex) {
             error_log('Euphoria Exchange: quiet hours summaries failed: ' . $ex->getMessage());
         }
+        try {
+            if (function_exists('swap_match_alerts_run') && microtime(true) < $deadline - 10 && ($swapAlerts = swap_match_alerts_run($deadline - 5))) {
+                $report .= " Swap matches: {$swapAlerts} told.";
+            }
+        } catch (Throwable $ex) {
+            error_log('Euphoria Exchange: swap match alerts failed: ' . $ex->getMessage());
+        }
         $digest = admin_digest_run_if_due();
         if ($digest !== '') {
             $report .= ' ' . $digest;

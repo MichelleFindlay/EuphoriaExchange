@@ -71,15 +71,17 @@ function dropoff_points(): array
                 $points['p' . (int) $m['id']] = ['key' => 'p' . (int) $m['id'], 'kind' => 'place', 'id' => (int) $m['id'],
                     'name' => (string) $m['name'], 'location' => (string) $m['location'], 'notes' => (string) ($m['dropoff_notes'] ?? ''),
                     'organisation_id' => null, 'days' => (int) ($m['dropoff_days'] ?? DROPOFF_EVERY_DAY),
-                    'opens' => $m['dropoff_opens'] ?? null, 'closes' => $m['dropoff_closes'] ?? null];
+                    'opens' => $m['dropoff_opens'] ?? null, 'closes' => $m['dropoff_closes'] ?? null,
+                    'closed_from' => $m['dropoff_closed_from'] ?? null, 'closed_until' => $m['dropoff_closed_until'] ?? null];
             }
         }
-        $orgs = db()->query("SELECT id, name, dropoff_address, dropoff_notes, dropoff_days, dropoff_opens, dropoff_closes FROM organisations
+        $orgs = db()->query("SELECT id, name, dropoff_address, dropoff_notes, dropoff_days, dropoff_opens, dropoff_closes, dropoff_closed_from, dropoff_closed_until FROM organisations
                              WHERE status = 'approved' AND dropoff = 1 AND dropoff_address <> '' ORDER BY name")->fetchAll();
         foreach ($orgs as $o) {
             $points['o' . (int) $o['id']] = ['key' => 'o' . (int) $o['id'], 'kind' => 'organisation', 'id' => (int) $o['id'],
                 'name' => (string) $o['name'], 'location' => (string) $o['dropoff_address'], 'notes' => (string) $o['dropoff_notes'],
-                'organisation_id' => (int) $o['id'], 'days' => (int) $o['dropoff_days'], 'opens' => $o['dropoff_opens'], 'closes' => $o['dropoff_closes']];
+                'organisation_id' => (int) $o['id'], 'days' => (int) $o['dropoff_days'], 'opens' => $o['dropoff_opens'], 'closes' => $o['dropoff_closes'],
+                'closed_from' => $o['dropoff_closed_from'], 'closed_until' => $o['dropoff_closed_until']];
         }
     } catch (PDOException) {
         return []; // part-way through an upgrade
@@ -137,6 +139,27 @@ function dropoff_days_label(int $days): string
     return count($parts) === 1 ? $parts[0] : implode(', ', array_slice($parts, 0, -1)) . ' and ' . end($parts);
 }
 
+/** "Closed 24 Dec to 2 Jan" while a closure is still to come or going on (null $today: today), or ''. */
+function dropoff_closure_label(array $point, ?string $today = null): string
+{
+    $from = (string) ($point['closed_from'] ?? '');
+    $until = (string) ($point['closed_until'] ?? '');
+    $today ??= (new DateTimeImmutable('now', site_tz()))->format('Y-m-d');
+    if ($from === '' || $until === '' || $until < $today) {
+        return '';
+    }
+    $short = static fn (string $d): string => (new DateTimeImmutable($d, site_tz()))->format('j M');
+    return $from === $until ? 'Closed ' . $short($from) : 'Closed ' . $short($from) . ' to ' . $short($until);
+}
+
+/** True when the point is closed for a while on that day ('Y-m-d'). */
+function dropoff_closed_on(array $point, string $day): bool
+{
+    $from = (string) ($point['closed_from'] ?? '');
+    $until = (string) ($point['closed_until'] ?? '');
+    return $from !== '' && $until !== '' && $day >= $from && $day <= $until;
+}
+
 /** "Open Mon–Fri, 10:00–16:00", or '' when it's open every day and no times were given. */
 function dropoff_hours_label(array $point): string
 {
@@ -152,7 +175,8 @@ function dropoff_hours_label(array $point): string
 
 /**
  * Opening hours from a form: open_days[] (1–7), opens and closes ("HH:MM", both optional).
- * Returns [days, opens or null, closes or null, error].
+ * Returns [days, opens or null, closes or null, error, closed_from or null, closed_until or null]
+ * (closed_from and closed_until: an optional closure, such as over the holidays).
  */
 function dropoff_hours_from_input(array $in): array
 {
@@ -176,11 +200,28 @@ function dropoff_hours_from_input(array $in): array
     } elseif ($opens !== null && $closes !== null && $opens >= $closes) {
         $error = 'The closing time needs to be after the opening time.';
     }
-    return [$days, $opens, $closes, $error];
+    // Closed for a while (optional): both days, the second not before the first.
+    $date = static function (mixed $raw): ?string {
+        $raw = is_string($raw) ? trim($raw) : '';
+        $d = $raw !== '' ? DateTimeImmutable::createFromFormat('!Y-m-d', $raw) : false;
+        return $d && $d->format('Y-m-d') === $raw ? $raw : null;
+    };
+    $closedFrom = $date($in['closed_from'] ?? null);
+    $closedUntil = $date($in['closed_until'] ?? null);
+    if ($error === '') {
+        if ((trim((string) ($in['closed_from'] ?? '')) !== '' && $closedFrom === null) || (trim((string) ($in['closed_until'] ?? '')) !== '' && $closedUntil === null)) {
+            $error = 'The closed dates need to be real days.';
+        } elseif (($closedFrom === null) !== ($closedUntil === null)) {
+            $error = 'Give both the first and last day it\'s closed, or neither.';
+        } elseif ($closedFrom !== null && $closedUntil < $closedFrom) {
+            $error = 'The last day it\'s closed can\'t be before the first.';
+        }
+    }
+    return [$days, $opens, $closes, $error, $closedFrom, $closedUntil];
 }
 
 /** The opening-hours fields for a form: a tick for each day, and opening and closing times. */
-function dropoff_hours_fields(string $idPrefix, int $days, ?string $opens, ?string $closes): string
+function dropoff_hours_fields(string $idPrefix, int $days, ?string $opens, ?string $closes, ?string $closedFrom = null, ?string $closedUntil = null): string
 {
     $html = '<fieldset class="dropoff-hours"><legend>When it\'s open <span class="hint">so members don\'t pick a day it\'s closed</span></legend><div class="dropoff-days">';
     foreach (DROPOFF_DAY_NAMES as $n => $dayName) {
@@ -192,6 +233,11 @@ function dropoff_hours_fields(string $idPrefix, int $days, ?string $opens, ?stri
         . '<input id="' . e($idPrefix) . '-opens" name="opens" type="time" value="' . e(hm($opens)) . '"></div>'
         . '<div><label for="' . e($idPrefix) . '-closes">Closes <span class="hint">optional</span></label>'
         . '<input id="' . e($idPrefix) . '-closes" name="closes" type="time" value="' . e(hm($closes)) . '"></div>'
+        . '</div><div class="dropoff-times dropoff-closure"><p class="hint">Closed for a while, such as over the holidays? Members can\'t choose those days. <span>Leave both empty if not.</span></p>'
+        . '<div><label for="' . e($idPrefix) . '-closed-from">Closed from</label>'
+        . '<input id="' . e($idPrefix) . '-closed-from" name="closed_from" type="date" value="' . e((string) $closedFrom) . '"></div>'
+        . '<div><label for="' . e($idPrefix) . '-closed-until">Until <span class="hint">the last day it\'s closed</span></label>'
+        . '<input id="' . e($idPrefix) . '-closed-until" name="closed_until" type="date" value="' . e((string) $closedUntil) . '"></div>'
         . '</div></fieldset>';
     return $html;
 }
@@ -200,15 +246,15 @@ function dropoff_hours_fields(string $idPrefix, int $days, ?string $opens, ?stri
 function dropoff_point_open_on(array $point, string $day): bool
 {
     $date = DateTimeImmutable::createFromFormat('!Y-m-d', $day, site_tz());
-    return $date !== false && dropoff_open_on_day((int) ($point['days'] ?? DROPOFF_EVERY_DAY), (int) $date->format('N'));
+    return $date !== false && !dropoff_closed_on($point, $day) && dropoff_open_on_day((int) ($point['days'] ?? DROPOFF_EVERY_DAY), (int) $date->format('N'));
 }
 
-/** The last open day on or before $day ('Y-m-d'), within a week, or null: "leave it by Saturday instead". */
+/** The last open day on or before $day ('Y-m-d'), within DROPOFF_MAX_DAYS, or null: "leave it by Saturday instead". */
 function dropoff_open_day_before(array $point, string $day): ?string
 {
     $date = DateTimeImmutable::createFromFormat('!Y-m-d', $day, site_tz());
-    for ($i = 0; $date !== false && $i < 7; $i++, $date = $date->modify('-1 day')) {
-        if (dropoff_open_on_day((int) ($point['days'] ?? DROPOFF_EVERY_DAY), (int) $date->format('N'))) {
+    for ($i = 0; $date !== false && $i <= DROPOFF_MAX_DAYS; $i++, $date = $date->modify('-1 day')) {
+        if (dropoff_point_open_on($point, $date->format('Y-m-d'))) {
             return $date->format('Y-m-d');
         }
     }

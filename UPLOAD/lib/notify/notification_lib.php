@@ -30,6 +30,7 @@ const MEMBER_NOTIFICATION_TYPES = [
     'dropoff',
     'help_request',
     'time_hours',
+    'swap_match',
 ];
 
 /**
@@ -65,6 +66,7 @@ const NOTIFICATION_ICONS = [
     'dropoff'              => ['meetup', 'M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8'],
     'help_request'         => ['listing', 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17h.01'],
     'time_hours'           => ['good', 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2'],
+    'swap_match'           => ['good', 'M7 7h13l-4-4M17 17H4l4 4'],
 ];
 /** For anything not in the list above: a bell. */
 const NOTIFICATION_ICON_DEFAULT = ['listing', 'M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 21h4'];

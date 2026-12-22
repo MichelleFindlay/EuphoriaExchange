@@ -484,6 +484,19 @@ function render_header(string $title): void
             <button type="submit" class="button small" name="action" value="undo_remove">Undo</button>
         </form>
     <?php endif; ?>
+    <?php // "Archived. Undo" and the like (flash_undo()): the action's done, and one tap puts it back. ?>
+    <?php if ($flashUndo = take_flash_undo()): ?>
+        <form method="post" action="<?= e($flashUndo['action']) ?>" class="flash flash-success undo-bar" role="status" data-undo-bar>
+            <?= csrf_field() ?>
+            <?php foreach ($flashUndo['fields'] as $undoName => $undoValue): ?>
+                <?php foreach ((array) $undoValue as $undoOne): ?>
+                    <input type="hidden" name="<?= e((string) $undoName) . (is_array($undoValue) ? '[]' : '') ?>" value="<?= e((string) $undoOne) ?>">
+                <?php endforeach; ?>
+            <?php endforeach; ?>
+            <span><?= e($flashUndo['message']) ?></span>
+            <button type="submit" class="button small">Undo</button>
+        </form>
+    <?php endif; ?>
     <!--ee-error-summary-->
 <?php
 }
@@ -1064,8 +1077,20 @@ function card_size_viewer(): ?array
  */
 function pledge_chip(int $percent, string $charity, string $more): string
 {
-    return '<span class="pledge-chip" tabindex="0"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>'
-        . $percent . '%<span class="pledge-tip" role="tooltip"><strong>' . $percent . '% to ' . e($charity) . '</strong> ' . e($more) . '</span></span>';
+    return tip_label('<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>' . $percent . '%',
+        '<strong>' . $percent . '% to ' . e($charity) . '</strong> ' . e($more), 'pledge-chip', true);
+}
+
+/**
+ * A small label with an explanation in a tooltip, shown on hover, keyboard focus or tap (the same
+ * look everywhere). $labelHtml and $tipHtml are already escaped. $focusable: give it its own tab
+ * stop (only outside links; inside a link, the first tap on a touch screen shows the tooltip,
+ * app.js). Screen readers read the explanation with the label.
+ */
+function tip_label(string $labelHtml, string $tipHtml, string $class = '', bool $focusable = false): string
+{
+    return '<span class="tipped' . ($class !== '' ? ' ' . e($class) : '') . '" data-tip' . ($focusable ? ' tabindex="0"' : '') . '>'
+        . $labelHtml . '<span class="tip" role="tooltip"> ' . $tipHtml . '</span></span>';
 }
 
 function listing_card(array $l, string $href = 'listing?id='): string
@@ -1101,7 +1126,7 @@ function listing_card(array $l, string $href = 'listing?id='): string
         <a class="card" href="<?= e($link) ?>">
             <span class="card-make"><?= e(listing_make($l)) ?></span>
             <span class="card-title"><?= e($l['title']) ?></span>
-            <?php if ($details !== ''): ?><span class="card-condition"><?= e($details) ?><?php if ($fitsMe): ?> <span class="fit-tag" title="In one of the sizes saved on your account">Your size</span><?php endif; ?></span><?php endif; ?>
+            <?php if ($details !== ''): ?><span class="card-condition"><?= e($details) ?><?php if ($fitsMe): ?> <?= tip_label('Your size', 'In a size you\'ve saved on Account → Sizes, or close to your measurements. Only you see this.', 'fit-tag') ?><?php endif; ?></span><?php endif; ?>
             <span class="card-price card-price-<?= e($l['kind']) ?>"><?= listing_card_price($l) ?><?= listing_was_price_html($l, 'card-was') ?></span>
         </a>
     </div>
