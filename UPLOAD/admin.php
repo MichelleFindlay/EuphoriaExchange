@@ -2619,7 +2619,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                 <label class="check"><input type="checkbox" name="chat_post_events" value="1" <?= setting('chat_post_events') === '1' ? 'checked' : '' ?>>
                     <span><strong>New events and places</strong><br><span class="hint">When you add one in Events &amp; places.<?= !public_meetups_enabled() ? ' Events are currently hidden from visitors on the site; posting shares their details with the channel.' : '' ?></span></span></label>
                 <label class="check"><input type="checkbox" name="chat_post_photos" value="1" <?= setting('chat_post_photos') === '1' ? 'checked' : '' ?>>
-                    <span><strong>Include the cover photo</strong> with new listings<br><span class="hint">The listing's first photo, made smaller and without its hidden details (such as where it was taken), is uploaded to Discord or Matrix with the post, so it's kept there even after the listing goes.<?= members_only() ? ' The site is members-only, so this shows the photo to everyone in the channel, including people who aren't members here.' : '' ?></span></span></label>
+                    <span><strong>Include the cover photo</strong> with new listings<br><span class="hint">The listing's first photo, made smaller and without its hidden details (such as where it was taken), is uploaded to Discord or Matrix with the post, so it's kept there even after the listing goes.<?= members_only() ? ' The site is members-only, so this shows the photo to everyone in the channel, including people who aren\'t members here.' : '' ?></span></span></label>
             </fieldset>
 
             <fieldset>
