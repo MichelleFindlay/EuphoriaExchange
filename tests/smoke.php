@@ -319,7 +319,7 @@ $pages = array_merge($pages, [
     "impact?org={$orgId}", 'impact?format=csv', "impact?org={$orgId}&format=csv", 'admin?tab=reports&show=all', 'admin?tab=reports&show=mine',
     // Swap matches, measurements and member history.
     "listing?id={$memberSwapId}", "listing-form?id={$memberSwapId}",
-    "admin?tab=users&member={$sellerId}", "admin?tab=users&member={$memberId}", "wanted?id={$sellerWantedId}", "wanted-form?id={$sellerWantedId}",
+    "admin?tab=users&member={$sellerId}", "admin?tab=users&member={$memberId}", '?format=cards', '?format=cards&page=2&sort=price_low', "wanted?id={$sellerWantedId}", "wanted-form?id={$sellerWantedId}",
     // The bookshelf: each view and grouping, the filters, books in each state, and listing a book.
     'bookshelf?view=grid', 'bookshelf?view=list&group=owner', 'bookshelf?group=recent', 'bookshelf?avail=now',
     'bookshelf?avail=borrow&q=978-0-306-40615-7&genre=memoirs&condition=good&price_min=1&price_max=20', 'bookshelf?avail=buy&q=smoke',

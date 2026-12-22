@@ -103,7 +103,7 @@ render_header($l['title']);
                          alt="<?= e($photoAlts[0]) ?>" id="gallery-main">
                 </a>
             <?php else: ?>
-                <span aria-hidden="true"><?= e(mb_substr(category_name($l['category']), 0, 1)) ?></span>
+                <?= listing_placeholder((string) $l['category'], (string) $l['subcategory']) ?>
             <?php endif; ?>
             <?php if ($l['status'] === 'active'): ?><?= favourite_heart((int) $l['id'], (int) $l['owner_id']) ?><?php endif; ?>
         </div>

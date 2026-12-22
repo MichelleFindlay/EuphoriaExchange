@@ -299,7 +299,7 @@ if ($listingId && $withId) {
                     <button type="submit" class="tb-button" form="conversation-form" name="action" value="unarchive">
                         <?= $tbIcon('M4 7h16v13H4zM2 3h20v4H2zM12 11v6M9 14l3-3 3 3') ?><span class="tb-label">Move to inbox</span></button>
                 <?php elseif ($thread): ?>
-                    <button type="submit" class="tb-button" form="conversation-form" name="action" value="unread" title="Keep it in your inbox as unread, to come back to later">
+                    <button type="submit" class="tb-button tb-wide-only" form="conversation-form" name="action" value="unread" title="Keep it in your inbox as unread, to come back to later">
                         <?= $tbIcon('M3 6h18v12H3zM3 6l9 7 9-7') ?><span class="tb-label">Mark unread</span></button>
                     <button type="submit" class="tb-button<?= $isMuted ? ' is-on' : '' ?>" form="conversation-form" name="action" value="<?= $isMuted ? 'unmute' : 'mute' ?>"
                             aria-pressed="<?= $isMuted ? 'true' : 'false' ?>" title="<?= $isMuted ? 'Get notifications for this conversation again' : 'No notifications or unread badge for this conversation; messages still arrive' ?>">
@@ -330,7 +330,7 @@ if ($listingId && $withId) {
                     <?php endif; ?>
                 <?php endif; ?>
                 <?php if ($starCount || $starredOnly): // just the messages you've starred here, or back to all of them ?>
-                    <a class="tb-button<?= $starredOnly ? ' is-on' : '' ?>" href="<?= e($threadReturn) . ($starredOnly ? '#latest' : '&amp;starred=1') ?>"
+                    <a class="tb-button tb-wide-only<?= $starredOnly ? ' is-on' : '' ?>" href="<?= e($threadReturn) . ($starredOnly ? '#latest' : '&amp;starred=1') ?>"
                        aria-pressed="<?= $starredOnly ? 'true' : 'false' ?>" role="button" title="<?= $starredOnly ? 'Show all messages' : 'Show only the messages you\'ve starred' ?>">
                         <?= $tbIcon(MESSAGE_TOOL_ICONS['star']) ?><span class="tb-label">Starred<?= $starCount ? ' (' . $starCount . ')' : '' ?></span></a>
                 <?php endif; ?>
@@ -400,7 +400,7 @@ if ($listingId && $withId) {
                     <?php if ($listing['status'] === 'active'): $givenAway = $listing['kind'] === 'free'; // free items are given, not sold ?>
                         <details class="tb-menu tb-sold">
                             <summary class="tb-button tb-primary">
-                                <?= $tbIcon('M20 6 9 17l-5-5') ?><span class="tb-label"><?= $givenAway ? 'Given To' : 'Sold To' ?></span></summary>
+                                <?= $tbIcon('M20 6 9 17l-5-5') ?><span class="tb-label"><?= $givenAway ? 'Given' : 'Sold' ?><span class="tb-long"> to</span></span></summary>
                             <div class="tb-panel">
                                 <p><strong>Mark “<?= e($listing['title']) ?>” as <?= $givenAway ? 'given' : 'sold' ?> to <?= e($other['display_name']) ?>?</strong></p>
                                 <label class="check"><input type="checkbox" name="tell_others" value="1" form="item-form" checked> Send the others who asked a short “Sorry, it's gone” message</label>
@@ -415,6 +415,13 @@ if ($listingId && $withId) {
                     <summary class="tb-button" title="More actions">
                         <?= $tbIcon('M5 12h.01M12 12h.01M19 12h.01') ?><span class="tb-label">More</span></summary>
                     <div class="tb-panel tb-list">
+                        <?php // On phones, the toolbar is one row: these two move in here from it.
+                        if ($thread && !$isArchived): ?>
+                            <button type="submit" class="tb-phone-only" form="conversation-form" name="action" value="unread"><?= $tbIcon('M3 6h18v12H3zM3 6l9 7 9-7') ?>Mark unread</button>
+                        <?php endif; ?>
+                        <?php if ($starCount || $starredOnly): ?>
+                            <a class="tb-phone-only" href="<?= e($threadReturn) . ($starredOnly ? '#latest' : '&amp;starred=1') ?>"><?= $tbIcon(MESSAGE_TOOL_ICONS['star']) ?><?= $starredOnly ? 'Show all messages' : 'Show starred messages (' . $starCount . ')' ?></a>
+                        <?php endif; ?>
                         <?php if ($thread): ?>
                             <a href="messages?listing=<?= (int) $listingId ?>&amp;with=<?= (int) $withId ?>&amp;note=1#private-note" data-open-note><?= $tbIcon('M5 3h10l4 4v14H5zM14 3v5h5M8 12h8M8 16h5') ?><?= $privateNote !== '' ? 'Edit your private note' : 'Add a private note' ?></a>
                         <?php endif; ?>
@@ -1263,7 +1270,7 @@ function render_message_inbox(
         : 'messages' . (($q = http_build_query(array_filter(['view' => $folder, 'filter' => $filter]))) !== '' ? '?' . $q : '');
     ?>
     <?php // Shown while ticking conversations: act on all the ticked ones at once (conversation-action.php). ?>
-    <form method="post" action="conversation-action" class="inbox-bulk" id="inbox-bulk" <?= $selecting ? '' : 'hidden' ?>>
+    <form method="post" action="conversation-action" class="inbox-bulk bulk-dock" id="inbox-bulk" <?= $selecting ? '' : 'hidden' ?>>
         <?= csrf_field() ?>
         <input type="hidden" name="return" value="<?= e($returnTo) ?>">
         <span class="inbox-bulk-count" id="inbox-bulk-count" aria-live="polite">Tick conversations</span>

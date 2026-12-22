@@ -576,7 +576,8 @@
       var count = document.getElementById('inbox-bulk-count');
       if (!count || !messageInbox) return;
       var n = messageInbox.querySelectorAll('.inbox-check input:checked').length;
-      count.textContent = n === 0 ? 'Tick conversations' : n + ' selected';
+      count.textContent = n === 0 ? 'Tick conversations' : n + (n === 1 ? ' conversation' : ' conversations') + ' selected';
+      inboxBulkForm.classList.toggle('has-selection', n > 0);
       inboxBulkForm.querySelectorAll('button[name="action"]').forEach(function (b) { b.disabled = n === 0; });
     };
     if (messageInbox && inboxBulkForm) {
@@ -2916,7 +2917,8 @@
     var reviewUpdate = function () {
       var items = reviewItems();
       var ticked = items.filter(function (box) { return box.checked; }).length;
-      reviewCount.textContent = ticked ? '(' + ticked + ' ticked)' : '';
+      reviewCount.textContent = ticked ? ticked + (ticked === 1 ? ' listing' : ' listings') + ' selected' : '';
+      reviewBulk.classList.toggle('has-selection', ticked > 0);
       reviewAll.checked = ticked > 0 && ticked === items.length;
       reviewAll.indeterminate = ticked > 0 && ticked < items.length;
       reviewBulk.querySelectorAll('[data-review-needs]').forEach(function (button) { button.disabled = ticked === 0; });
@@ -6501,4 +6503,116 @@
   });
   new MutationObserver(addButtons).observe(box, { childList: true });
   addButtons();
+})();
+
+/* Browse: more listings as you scroll, until there are no more. The page links stay without
+   JavaScript. A "Show more" button does the same by keyboard (and is pressed for you as it comes
+   into view). Going back to Browse from a listing puts the loaded listings and the scroll back. */
+(function () {
+  var pager = document.querySelector('[data-more-pages]');
+  var grid = document.getElementById('browse-grid');
+  if (!pager || !grid || !window.fetch) return;
+  var status = document.getElementById('browse-more-status');
+  var total = parseInt(pager.getAttribute('data-total') || '0', 10);
+  var shown = parseInt(pager.getAttribute('data-shown') || '0', 10);
+  var next = pager.getAttribute('data-next');
+  var loading = false;
+  var KEY = 'ee-browse-more';
+  var here = location.pathname + location.search;
+  var serverCards = grid.children.length; // the ones that came with the page (not saved for "back")
+
+  pager.textContent = '';
+  pager.classList.add('more-pager');
+  var count = document.createElement('p');
+  count.className = 'meta more-count';
+  var button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'button ghost more-button';
+  pager.appendChild(count);
+  pager.appendChild(button);
+
+  var label = function (n) { return n + (n === 1 ? ' listing' : ' listings'); };
+  var update = function () {
+    count.textContent = next ? 'Showing ' + shown + ' of ' + label(total) : (total > 0 ? 'That\'s everything: ' + label(total) + '.' : '');
+    button.hidden = !next;
+    button.textContent = 'Show more listings';
+  };
+
+  var placeholders = function (n) {
+    var html = '';
+    for (var i = 0; i < n; i++) {
+      html += '<div class="card-wrap card-skeleton" aria-hidden="true" data-more-skeleton><span class="skeleton skeleton-photo"></span>'
+        + '<span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line short"></span></div>';
+    }
+    return html;
+  };
+
+  var load = function (byHand) {
+    if (!next || loading) return;
+    loading = true;
+    grid.setAttribute('aria-busy', 'true');
+    grid.insertAdjacentHTML('beforeend', placeholders(Math.min(6, total - shown)));
+    var url = next + (next.indexOf('?') === -1 ? '?' : '&') + 'format=cards';
+    fetch(url, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+      .then(function (response) { return response.ok ? response.json() : Promise.reject(); })
+      .then(function (data) {
+        grid.querySelectorAll('[data-more-skeleton]').forEach(function (s) { s.remove(); });
+        var before = grid.children.length;
+        grid.insertAdjacentHTML('beforeend', data.html || ''); // cards built by the site itself
+        shown = data.shown || grid.children.length;
+        total = data.total || total;
+        next = data.next || null;
+        update();
+        if (status) status.textContent = 'Showing ' + shown + ' of ' + label(total) + '.';
+        // By keyboard: on to the first new listing, so nobody has to tab back down.
+        if (byHand && grid.children[before]) {
+          var first = grid.children[before].querySelector('a.card');
+          if (first) first.focus();
+        }
+      })
+      .catch(function () {
+        grid.querySelectorAll('[data-more-skeleton]').forEach(function (s) { s.remove(); });
+        button.hidden = false;
+        button.textContent = 'Couldn\'t load more. Try again';
+        if (watcher) watcher.disconnect(); // offline: wait for a tap rather than trying again and again
+      })
+      .then(function () {
+        loading = false;
+        grid.removeAttribute('aria-busy');
+        // On a tall screen the new cards may not fill it: keep going while the end is still in view.
+        if (next && watcher && button.textContent.indexOf('Show') === 0 && pager.getBoundingClientRect().top < window.innerHeight + 800) load(false);
+      });
+  };
+
+  button.addEventListener('click', function () { load(true); });
+
+  // Back from a listing: the listings already loaded and the place on the page, from this tab.
+  try {
+    var saved = JSON.parse(sessionStorage.getItem(KEY) || 'null');
+    if (saved && saved.url === here && Date.now() - saved.at < 30 * 60 * 1000 && saved.html) {
+      grid.insertAdjacentHTML('beforeend', saved.html);
+      shown = saved.shown;
+      next = saved.next;
+      if (saved.y) requestAnimationFrame(function () { window.scrollTo(0, saved.y); });
+    }
+    sessionStorage.removeItem(KEY);
+  } catch (e) { /* storage unavailable */ }
+  window.addEventListener('pagehide', function () {
+    var cards = grid.querySelectorAll('.card-wrap:not([data-more-skeleton])');
+    var extra = Array.prototype.slice.call(cards, serverCards);
+    if (!extra.length) return;
+    try {
+      sessionStorage.setItem(KEY, JSON.stringify({ url: here, at: Date.now(), y: window.scrollY, shown: shown, next: next,
+        html: extra.map(function (c) { return c.outerHTML; }).join('') }));
+    } catch (e) { /* too big or unavailable: back starts at the top */ }
+  });
+
+  update();
+  var watcher = null;
+  if ('IntersectionObserver' in window) {
+    watcher = new IntersectionObserver(function (entries) {
+      if (entries.some(function (entry) { return entry.isIntersecting; })) load(false);
+    }, { rootMargin: '800px 0px' });
+    watcher.observe(pager);
+  }
 })();

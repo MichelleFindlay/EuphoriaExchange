@@ -433,6 +433,8 @@ html.a11y-targets .my-listing-status { top: calc(8px + (44px - 1.6rem) / 2); lef
    (.is-open, app.js). Closed, it takes no room, but screen readers still read it. Where a box
    around the label hides overflow (cards, "…" text), the tooltip is placed against an outer box. */
 .tipped { position: relative; cursor: help; }
+/* Labels that sit in a corner keep their place (these rules come after the labels' own). */
+.card-photo .my-listing-status, .pledge-chip { position: absolute; }
 .tip {
     position: absolute; bottom: calc(100% + 6px); left: 50%; z-index: 30; width: max-content; max-width: min(15rem, 80vw);
     padding: 8px 10px; border-radius: 6px; background: #111214; color: #f2f3f5; box-shadow: 0 4px 14px rgba(0, 0, 0, .35);
@@ -2367,6 +2369,7 @@ html.a11y-hidephotos .message-thumb img { visibility: hidden; }
 .tb-group { display: flex; align-items: center; gap: 2px; }
 .tb-group + .tb-group { border-left: 1px solid var(--border); padding-left: 4px; }
 .tb-end { margin-left: auto; }
+.tb-phone-only { display: none !important; }
 .tb-button {
     display: inline-flex; align-items: center; gap: 6px; min-height: 36px; margin: 0; padding: 6px 10px;
     border: 0; border-radius: 8px; background: transparent; color: var(--text);
@@ -2405,7 +2408,17 @@ html.a11y-targets .tb-button, html.a11y-targets .tb-list a, html.a11y-targets .t
     .tb-button:not(.tb-primary) .tb-label {
         position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
     }
-    .tb-button { padding: 8px; }
+    /* One row on phones: "Mark unread" and "Starred" move into More, "Sold to" shortens to "Sold"
+       (still read out in full), and More needs no divider as it sits at the far end. */
+    .thread-toolbar { flex-wrap: nowrap; gap: 2px; }
+    .tb-group { gap: 0; }
+    .tb-group + .tb-group { padding-left: 2px; }
+    .tb-group.tb-end { border-left: 0; padding-left: 0; }
+    .tb-wide-only { display: none !important; }
+    .tb-phone-only { display: flex !important; }
+    .tb-long { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    .tb-button { padding: 8px 7px; }
+    .tb-primary { padding: 8px 10px; }
     .tb-menu { position: static; } /* menus open the full width of the toolbar */
     .tb-panel, .tb-more .tb-panel { left: 4px; right: 4px; width: auto; max-width: none; }
 }
@@ -3235,7 +3248,7 @@ a.tb-button { text-decoration: none; }
 .inbox li:has(.inbox-pin) .when { min-width: 2.25em; text-align: right; }
 .inbox li:has(.inbox-pin) > a { min-height: calc(6.8em + 6px); }
 
-/* "Sold To" / "Given To": the last step for a seller, so it stands out as the finishing button:
+/* "Sold to" / "Given to": the last step for a seller, so it stands out as the finishing button:
    solid green (done), a thicker tick and a soft ring; not animated, unlike Meet up. */
 .tb-sold > summary.tb-button, .tb-sold > summary.tb-button:hover {
     font-weight: 700; /* same size and padding as the other toolbar buttons */
@@ -4257,3 +4270,90 @@ html.a11y-contrast .pledge-chip, html.a11y-contrast .my-listing-status, html.a11
 html.a11y-contrast .word-test { border-style: solid; border-width: 2px; }
 html.a11y-contrast .timeline { border-left-color: var(--text); }
 html.a11y-contrast .impact-tile::before { width: 8px; }
+
+/* Browse: more listings as you scroll (app.js). */
+.more-pager { flex-direction: column; gap: 10px; }
+.more-pager .more-count { margin: 0; }
+.more-pager .more-button[hidden] { display: none; }
+
+/* Listings without a photo (listing_placeholder()): the category's icon on a soft tint, one for each
+   part of the Browse menu, filling the photo's box. */
+.photo-placeholder {
+    position: absolute; inset: 0; display: grid; place-items: center;
+    --ph-bg: var(--surface-2); --ph-ink: var(--muted);
+    background: radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--surface) 55%, transparent) 0 28%, transparent 62%), var(--ph-bg);
+}
+.photo-placeholder svg { width: 38%; max-width: 6rem; min-width: 1.6rem; height: auto; fill: none; stroke: var(--ph-ink); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; opacity: .75; }
+.photo-placeholder.tone-wear { --ph-bg: var(--pink-soft); --ph-ink: var(--pink); }
+.photo-placeholder.tone-gear { --ph-bg: var(--blue-soft); --ph-ink: var(--blue-text); }
+.photo-placeholder.tone-home { --ph-bg: color-mix(in srgb, var(--accent) 12%, var(--surface)); --ph-ink: var(--accent); }
+.photo-placeholder.tone-skills { --ph-bg: color-mix(in srgb, var(--blue) 10%, var(--pink-soft)); --ph-ink: var(--text); }
+.review-photo.no-photo, .bundle-pick-photo.no-photo { position: relative; }
+html.a11y-contrast .photo-placeholder { background: var(--surface); --ph-ink: var(--text); outline: 1px solid var(--border); outline-offset: -1px; }
+@media (forced-colors: active) { .photo-placeholder svg { stroke: CanvasText; } }
+
+/* ---------- Pills: three looks, so they read at a glance ----------
+   Filled  = what kind of listing (.kind: For sale, Swap, Time-swap…; the solid colours above).
+   Outlined = its status (Live, Reserved, Sold, New, In review…): the card's colour with a coloured edge.
+   Soft    = something about you or the listing (Your size, a charity pledge): a pale tint, no edge.
+   All share one size, so a row of them lines up. */
+.kind, .card-flag, .my-listing-status, .fit-tag, .pledge-chip {
+    font-size: .75rem; font-weight: 700; line-height: 1.2; padding: 3px 9px; border-radius: 999px; letter-spacing: .01em;
+}
+/* Outlined: status */
+.card-flag, .my-listing-status {
+    --pill-ink: var(--text);
+    background: var(--surface); color: var(--pill-ink); border: 1.5px solid currentColor; box-shadow: 0 1px 3px rgba(0, 0, 0, .18);
+}
+.card-flag-new, .my-listing-status.status-active { --pill-ink: var(--success-text); }
+.card-flag-sold, .my-listing-status.status-done { --pill-ink: var(--muted); }
+.card-flag:not(.card-flag-new):not(.card-flag-sold), .my-listing-status.status-reserved,
+.my-listing-status.status-paused, .my-listing-status.status-draft { --pill-ink: var(--accent); }
+.my-listing-status.status-pending { --pill-ink: var(--blue-text); }
+.my-listing-status.status-rejected, .my-listing-status.status-stale { --pill-ink: var(--danger); }
+/* Soft: about you */
+.fit-tag { background: var(--blue-soft); color: var(--blue-text); border: 0; }
+.pledge-chip { background: var(--pink-soft); color: var(--text); border: 0; box-shadow: 0 1px 3px rgba(0, 0, 0, .18); }
+.pledge-chip svg { stroke: var(--pink); }
+html.a11y-contrast .card-flag, html.a11y-contrast .my-listing-status { border-width: 2px; box-shadow: none; }
+html.a11y-contrast .fit-tag, html.a11y-contrast .pledge-chip { outline: 2px solid var(--text); box-shadow: none; }
+@media (forced-colors: active) { .card-flag, .my-listing-status, .fit-tag, .pledge-chip { border: 1px solid CanvasText; } }
+
+/* Bulk bars (My Listings, Messages, Review): one look. A count, and buttons that wait until something
+   is ticked. With something ticked, the bar stays in view: at the top on wider screens, and on phones
+   docked above the tab bar, within thumb reach. */
+.bulk-dock {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 14px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+}
+.bulk-dock[hidden] { display: none; }
+.bulk-dock .button { margin: 0; }
+.bulk-dock button[disabled] { opacity: .45; cursor: default; }
+.bulk-dock.has-selection {
+    position: sticky; top: calc(env(safe-area-inset-top, 0px) + 8px); z-index: 5;
+    border-color: var(--accent); box-shadow: var(--shadow);
+}
+.review-bulk:not(.has-selection) { position: static; box-shadow: none; }
+@media (max-width: 600px) {
+    .bulk-dock.has-selection {
+        position: fixed; left: max(8px, env(safe-area-inset-left, 0px)); right: max(8px, env(safe-area-inset-right, 0px));
+        top: auto; bottom: calc(68px + 8px + env(safe-area-inset-bottom, 0px)); z-index: 45; margin: 0;
+        box-shadow: 0 6px 24px rgba(0, 0, 0, .25);
+        animation: bulk-dock-in .18s ease-out;
+    }
+    .bulk-dock.has-selection .bulk-count, .bulk-dock.has-selection .inbox-bulk-count, .bulk-dock.has-selection [data-review-count] { flex: 1 1 100%; }
+    .bulk-dock .bulk-buttons, .bulk-dock .inbox-bulk-actions { margin-left: 0; flex-wrap: wrap; }
+    /* Room at the end of the page, so the last items aren't hidden under the bar. */
+    body:has(.bulk-dock.has-selection) { padding-bottom: calc(68px + 150px + env(safe-area-inset-bottom, 0px)); }
+}
+@keyframes bulk-dock-in { from { transform: translateY(12px); opacity: 0; } to { transform: none; opacity: 1; } }
+html.a11y-motion .bulk-dock.has-selection { animation: none; }
+@media (prefers-reduced-motion: reduce) { .bulk-dock.has-selection { animation: none; } }
+@media (forced-colors: active) { .bulk-dock.has-selection { outline: 2px solid Highlight; } }
+/* On wider screens the Messages bar stays a strip across the top of the conversation list. */
+@media (min-width: 601px) {
+    .inbox-bulk.bulk-dock, .inbox-bulk.bulk-dock.has-selection {
+        position: sticky; top: 0; z-index: 3; padding: 8px 12px; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; box-shadow: none;
+    }
+    .inbox-bulk.bulk-dock.has-selection { border-bottom-color: var(--accent); }
+}

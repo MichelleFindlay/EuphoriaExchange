@@ -96,7 +96,7 @@ render_header($existing ? 'Edit bundle' : 'Make a bundle');
                     <label class="bundle-pick">
                         <input type="checkbox" name="listings[]" value="<?= (int) $l['id'] ?>" <?= in_array((int) $l['id'], $chosen, true) ? 'checked' : '' ?>>
                         <span class="bundle-pick-photo<?= $photo ? '' : ' no-photo' ?>" aria-hidden="true">
-                            <?php if ($photo): ?><img src="<?= e($photo) ?>" alt="" loading="lazy"><?php else: ?><?= e(mb_substr(category_name($l['category']), 0, 1)) ?><?php endif; ?>
+                            <?php if ($photo): ?><img src="<?= e($photo) ?>" alt="" loading="lazy"><?php else: ?><?= listing_placeholder((string) $l['category'], (string) ($l['subcategory'] ?? '')) ?><?php endif; ?>
                         </span>
                         <span><strong><?= e($l['title']) ?></strong> <span class="hint"><?= listing_card_price($l) ?></span></span>
                     </label>

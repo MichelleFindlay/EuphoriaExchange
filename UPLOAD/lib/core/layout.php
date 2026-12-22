@@ -1110,7 +1110,7 @@ function listing_card(array $l, string $href = 'listing?id='): string
                 <?php if ($photo): ?>
                     <img src="<?= e($photo) ?>" alt="" loading="lazy">
                 <?php else: ?>
-                    <span><?= e(mb_substr(category_name($l['category']), 0, 1)) ?></span>
+                    <?= listing_placeholder((string) $l['category'], (string) ($l['subcategory'] ?? '')) ?>
                 <?php endif; ?>
             </a>
             <?php if (($l['status'] ?? '') === 'done'): ?><span class="card-flag card-flag-sold">Sold</span><?php elseif (!empty($l['reserved'])): ?><span class="card-flag">Reserved</span><?php elseif (!empty($l['is_new'])): ?><span class="card-flag card-flag-new">New<span class="sr-only"> since your last visit</span></span><?php endif; ?>

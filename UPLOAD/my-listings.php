@@ -172,7 +172,7 @@ render_header('My Listings');
     </div>
 <?php else: ?>
     <?php // The tick boxes on each card belong to this form (form="bulk-form"), so the cards can keep their own forms. ?>
-    <form method="post" action="listing-action" id="bulk-form" class="bulk-bar" aria-labelledby="bulk-heading">
+    <form method="post" action="listing-action" id="bulk-form" class="bulk-bar bulk-dock" aria-labelledby="bulk-heading">
         <?= csrf_field() ?>
         <input type="hidden" name="filter" value="<?= e($filter) ?>">
         <h2 id="bulk-heading" class="sr-only">Change several listings</h2>
@@ -223,7 +223,7 @@ render_header('My Listings');
                         <?php if ($photo): ?>
                             <img src="<?= e($photo) ?>" alt="" loading="lazy">
                         <?php else: ?>
-                            <span aria-hidden="true"><?= e(mb_substr(category_name($listing['category']), 0, 1)) ?></span>
+                            <?= listing_placeholder((string) $listing['category'], (string) $listing['subcategory']) ?>
                         <?php endif; ?>
                         <?= $statusTip !== '' ? tip_label(e($statusLabel), e($statusTip), 'my-listing-status status-' . $statusKey) : '<span class="my-listing-status status-' . e($statusKey) . '">' . e($statusLabel) . '</span>' ?>
                         <span class="kind kind-<?= e($listing['kind']) ?>"><?= e(LISTING_KINDS[$listing['kind']]) ?></span>

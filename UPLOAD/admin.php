@@ -1918,7 +1918,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
         <div class="empty"><p>Nothing waiting for review.</p></div>
     <?php elseif (count($pending) > 1): ?>
         <?php // Tick several, then approve them all or reject them all with one reason (each lister gets their own message). ?>
-        <form method="post" id="review-bulk" class="review-bulk" data-review-bulk>
+        <form method="post" id="review-bulk" class="review-bulk bulk-dock" data-review-bulk>
             <?= csrf_field() ?>
             <input type="hidden" name="action" value="bulk_review">
             <label class="check"><input type="checkbox" data-review-all> Select all <span class="meta" data-review-count></span></label>
@@ -1932,7 +1932,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
         <article class="review-card">
             <div class="review-photo<?= $photo ? '' : ' no-photo' ?>">
                 <?php if ($photo): ?><a href="<?= e($photo) ?>" data-lightbox="review-<?= (int) $l['id'] ?>"><img src="<?= e(photo_thumb_url($l['photo'])) ?>" alt="Photo of <?= e($l['title']) ?>"></a>
-                <?php else: ?><span aria-hidden="true"><?= e(mb_substr(category_name($l['category']), 0, 1)) ?></span><?php endif; ?>
+                <?php else: ?><?= listing_placeholder((string) $l['category'], (string) $l['subcategory']) ?><?php endif; ?>
             </div>
             <div class="review-body">
                 <?php if (count($pending) > 1): ?>

@@ -374,6 +374,7 @@ On your own listing (only you see this), *Insights* shows how many people looked
 Browse by category (the menu along the top: pick a section, then a category and what kind of thing), search by keyword, and use the filters for type, condition, price, area and more.
 
 - *Fits me* (at the start of the filters, and under the header search) shows only listings in the sizes you've saved on Account → Sizes, or close to the measurements you've saved there. It stays on, on that device, until you tap it again. Listings in your sizes have a small *Your size* tag wherever you see them.
+- More listings appear as you scroll down, until you've seen them all. Going back from a listing returns you to the same place.
 - The heart saves a listing to your favourites.
 
 ### Swap matches
