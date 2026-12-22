@@ -6519,7 +6519,13 @@
   var loading = false;
   var KEY = 'ee-browse-more';
   var here = location.pathname + location.search;
-  var serverCards = grid.children.length; // the ones that came with the page (not saved for "back")
+  var pages = []; // the extra pages fetched so far, so "back" can fetch them again
+  // Only a path on this site (not "//elsewhere" or "javascript:") is ever fetched.
+  var ownPath = function (u) { return typeof u === 'string' && u.charAt(0) === '/' && u.charAt(1) !== '/' && u.charAt(1) !== '\\'; };
+  var fetchCards = function (u) {
+    return fetch(u + (u.indexOf('?') === -1 ? '?' : '&') + 'format=cards', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+      .then(function (response) { return response.ok ? response.json() : Promise.reject(); });
+  };
 
   pager.textContent = '';
   pager.classList.add('more-pager');
@@ -6552,10 +6558,10 @@
     loading = true;
     grid.setAttribute('aria-busy', 'true');
     grid.insertAdjacentHTML('beforeend', placeholders(Math.min(6, total - shown)));
-    var url = next + (next.indexOf('?') === -1 ? '?' : '&') + 'format=cards';
-    fetch(url, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
-      .then(function (response) { return response.ok ? response.json() : Promise.reject(); })
+    var url = next;
+    fetchCards(url)
       .then(function (data) {
+        pages.push(url);
         grid.querySelectorAll('[data-more-skeleton]').forEach(function (s) { s.remove(); });
         var before = grid.children.length;
         grid.insertAdjacentHTML('beforeend', data.html || ''); // cards built by the site itself
@@ -6587,24 +6593,41 @@
   button.addEventListener('click', function () { load(true); });
 
   // Back from a listing: the listings already loaded and the place on the page, from this tab.
+  // Only the page addresses are kept, never markup: the cards come from the site again.
+  var saved = null;
   try {
-    var saved = JSON.parse(sessionStorage.getItem(KEY) || 'null');
-    if (saved && saved.url === here && Date.now() - saved.at < 30 * 60 * 1000 && saved.html) {
-      grid.insertAdjacentHTML('beforeend', saved.html);
-      shown = saved.shown;
-      next = saved.next;
-      if (saved.y) requestAnimationFrame(function () { window.scrollTo(0, saved.y); });
-    }
+    saved = JSON.parse(sessionStorage.getItem(KEY) || 'null');
     sessionStorage.removeItem(KEY);
   } catch (e) { /* storage unavailable */ }
+  if (saved && saved.url === here && Date.now() - saved.at < 30 * 60 * 1000
+      && Array.isArray(saved.pages) && saved.pages.length && saved.pages.length <= 50 && saved.pages.every(ownPath)) {
+    loading = true;
+    grid.setAttribute('aria-busy', 'true');
+    saved.pages.reduce(function (chain, u) {
+      return chain.then(function () {
+        return fetchCards(u).then(function (data) {
+          pages.push(u);
+          grid.insertAdjacentHTML('beforeend', data.html || ''); // cards built by the site itself
+          shown = data.shown || grid.children.length;
+          total = data.total || total;
+          next = data.next || null;
+        });
+      });
+    }, Promise.resolve())
+      .catch(function () { /* stop at what came back: the button carries on from there */ })
+      .then(function () {
+        loading = false;
+        grid.removeAttribute('aria-busy');
+        update();
+        var y = parseInt(saved.y, 10);
+        if (y > 0) requestAnimationFrame(function () { window.scrollTo(0, y); });
+      });
+  }
   window.addEventListener('pagehide', function () {
-    var cards = grid.querySelectorAll('.card-wrap:not([data-more-skeleton])');
-    var extra = Array.prototype.slice.call(cards, serverCards);
-    if (!extra.length) return;
+    if (!pages.length) return;
     try {
-      sessionStorage.setItem(KEY, JSON.stringify({ url: here, at: Date.now(), y: window.scrollY, shown: shown, next: next,
-        html: extra.map(function (c) { return c.outerHTML; }).join('') }));
-    } catch (e) { /* too big or unavailable: back starts at the top */ }
+      sessionStorage.setItem(KEY, JSON.stringify({ url: here, at: Date.now(), y: window.scrollY, pages: pages }));
+    } catch (e) { /* unavailable: back starts at the top */ }
   });
 
   update();
