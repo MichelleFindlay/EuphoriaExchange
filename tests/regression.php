@@ -646,6 +646,66 @@ $dmText = discord_dm_text('New offer on *Dr Martens* [UK_7]', 'Sam offered £10'
 $assert($dmText === "**New offer on \\*Dr Martens\\* \\[UK\\_7\\]**\nSam offered £10\nhttps://swap.example/messages?listing=1&with=2"
     && mb_strlen(discord_dm_text('T', str_repeat('x', 5000), 'https://swap.example/')) <= 2000,
     'Discord DMs escape formatting, keep the link, and stay under Discord\'s length limit');
+// Discord and Matrix cards: rich posts that still show titles as typed, never ping anyone, and say nothing about the lister.
+$chatListing = ['id' => 12, 'title' => 'Black *ankle* boots', 'kind' => 'swap', 'price_pence' => null, 'category' => 'shoes',
+    'subcategory' => array_key_first(categories()['shoes']['subs']), 'size' => 'UK 7', 'item_condition' => 'like_new',
+    'details' => json_encode(['brand' => 'Dr. Martens']), 'swap_for' => '', 'area' => 'Kingsholm, Gloucester', 'user_id' => 5];
+$chatCard = chat_listing_card($chatListing, 'https://swap.example/listing?id=12');
+$chatDiscord = chat_discord_message($chatCard, 'Swap Shop');
+$chatPhoto = ['filename' => 'photo.jpg', 'type' => 'image/jpeg', 'data' => 'JPEGDATA', 'width' => 10, 'height' => 10, 'alt' => 'Boots from the side'];
+$chatWithPhoto = chat_discord_message($chatCard, 'Swap Shop', $chatPhoto);
+$chatJson = json_encode($chatDiscord);
+$assert(($chatCard['fields']['Type'] ?? '') === 'Open to swaps' && !isset($chatCard['fields']['Price'])
+    && chat_listing_card(['kind' => 'free'] + $chatListing, '')['fields']['Type'] === 'Free', 'a listing card shows its price or type');
+$assert(($chatCard['fields']['Condition'] ?? '') === 'Like new' && ($chatCard['fields']['Brand'] ?? '') === 'Dr. Martens' && ($chatCard['fields']['Size'] ?? '') === 'UK 7'
+    && str_ends_with($chatCard['url'], 'listing?id=12') && $chatCard['listing_id'] === 12,
+    'a listing card has its condition, brand, size and link');
+$assert($chatDiscord['embeds'][0]['title'] === 'Black \*ankle\* boots' && $chatDiscord['embeds'][0]['url'] === $chatCard['url']
+    && $chatDiscord['allowed_mentions'] === ['parse' => []] && !isset($chatDiscord['flags']) && !isset($chatDiscord['attachments'])
+    && $chatDiscord['embeds'][0]['color'] === CHAT_COLOURS['swap'] && $chatDiscord['embeds'][0]['footer'] === ['text' => 'Swap Shop'] && count($chatDiscord['embeds'][0]['fields']) === count($chatCard['fields']),
+    'a Discord post is an embed with the title escaped and linked, one field per detail, and no pings');
+$assert(!str_contains($chatJson, 'Kingsholm') && !str_contains(chat_card_text($chatCard), 'Kingsholm') && !str_contains(chat_matrix_html($chatCard), 'Kingsholm'),
+    'chat posts never include the lister\'s area');
+$assert($chatWithPhoto['embeds'][0]['image'] === ['url' => 'attachment://photo.jpg']
+    && $chatWithPhoto['attachments'] === [['id' => 0, 'filename' => 'photo.jpg', 'description' => 'Boots from the side']],
+    'a Discord post with the cover photo attaches it, with its description as alt text');
+[$multipartType, $multipartBody] = discord_multipart($chatWithPhoto, $chatPhoto);
+$assert(preg_match('/^multipart\/form-data; boundary=(ee-[a-f0-9]{32})$/', $multipartType, $boundaryMatch) === 1
+    && str_contains($multipartBody, 'name="payload_json"') && str_contains($multipartBody, 'name="files[0]"; filename="photo.jpg"')
+    && str_contains($multipartBody, "Content-Type: image/jpeg\r\n\r\nJPEGDATA\r\n") && str_ends_with($multipartBody, '--' . $boundaryMatch[1] . "--\r\n"),
+    'a post with a picture is sent as payload_json plus one file');
+$assert(chat_matrix_html(['label' => 'New event', 'title' => '<Swap & chat>', 'url' => 'https://swap.example/meetups#event-3',
+        'fields' => ['Where' => 'The "Hub"'], 'description' => "Line one\nLine two", 'colour' => 'event', 'listing_id' => 0])
+    === '<strong>New event:</strong> <a href="https://swap.example/meetups#event-3">&lt;Swap &amp; chat&gt;</a><br><em>Where:</em> The &quot;Hub&quot;<br>Line one<br>' . "\nLine two",
+    'Matrix posts are formatted HTML with everything escaped');
+$assert(chat_card_clean(json_decode(json_encode($chatCard), true)) === $chatCard
+    && chat_card_clean(['title' => ['x'], 'fields' => ['Size' => ['UK 7'], 'Brand' => 'Levi\'s', 3 => 'x'], 'listing_id' => '7'])
+        === ['label' => '', 'title' => '', 'url' => '', 'fields' => ['Brand' => 'Levi\'s'], 'description' => '', 'colour' => '', 'listing_id' => 7],
+    'a card read back from the outbox keeps only what it should');
+$assert(str_starts_with(chat_card_text($chatCard), 'New listing: Black *ankle* boots · ') && str_contains(chat_card_text($chatCard), 'Size UK 7')
+    && str_ends_with(chat_card_text($chatCard), "\n" . $chatCard['url']) && mb_strlen(chat_card_text(['description' => str_repeat('x', 5000)] + $chatCard)) <= 1900,
+    'the plain-text version of a card keeps the link whole at the end');
+// Discord DMs: a card for the page, with the listing when there is one, and nothing in discreet mode.
+$assert(discord_link_listing_id('https://swap.example/listing?id=12') === 12 && discord_link_listing_id('https://swap.example/messages?listing=7&with=2') === 7
+    && discord_link_listing_id('https://swap.example/organisation-messages?id=3&listing=9&with=2') === 9 && discord_link_listing_id('https://swap.example/listing.php?id=4') === 4
+    && discord_link_listing_id('https://swap.example/account?section=notifications') === 0 && discord_link_listing_id('https://swap.example/listing?id=12abc') === 0
+    && discord_link_listing_id('https://swap.example/listing?id[]=12') === 0,
+    'a DM finds the listing its link is about, and only from a plain listing id');
+$dmPreview = ['title' => 'Black boots', 'detail' => '£12 · Reserved', 'photo' => $chatPhoto];
+$dmRich = discord_dm_message('New offer', 'Sam offered £10', 'https://swap.example/messages?listing=12&with=2', $dmPreview, false, 'Swap Shop', 'messages');
+$dmPlain = discord_dm_message('Account approved', 'You can now browse.', 'https://swap.example/', null, false, 'Swap Shop');
+$dmDiscreet = discord_dm_message('New update', '', 'https://swap.example/messages?listing=12&with=2', $dmPreview, true, 'Swap Shop', 'messages');
+$assert($dmRich['content'] === "**New offer**\nSam offered £10" && $dmRich['embeds'][0]['title'] === 'Black boots'
+    && $dmRich['embeds'][0]['thumbnail'] === ['url' => 'attachment://photo.jpg'] && $dmRich['embeds'][0]['color'] === DISCORD_DM_COLOURS['messages']
+    && $dmRich['attachments'][0]['filename'] === 'photo.jpg' && $dmRich['allowed_mentions'] === ['parse' => []],
+    'a DM about a listing shows it in a card with a small photo');
+$assert($dmPlain['embeds'][0]['title'] === 'Open on Swap Shop' && !isset($dmPlain['attachments']) && $dmPlain['embeds'][0]['color'] === DISCORD_DM_COLOURS['']
+    && !isset(discord_dm_message('T', 'B', '', null, false, 'Swap Shop')['embeds']),
+    'other DMs link to the page, and DMs without a link have no card');
+$assert($dmDiscreet['embeds'][0]['title'] === 'Open' && !isset($dmDiscreet['attachments']) && !isset($dmDiscreet['embeds'][0]['footer'])
+    && !isset($dmDiscreet['embeds'][0]['thumbnail']) && $dmDiscreet['embeds'][0]['color'] === DISCORD_DM_DISCREET_COLOUR
+    && !str_contains(json_encode($dmDiscreet), 'boots') && !str_contains(json_encode($dmDiscreet), 'Swap Shop'),
+    'discreet mode DMs show no listing, picture, colour or site name');
 // GIFs: only GIPHY addresses built from a real-looking id and a known size, so nothing else can be fetched.
 $gifRefused = static function (string $id, string $size): bool {
     try {
@@ -1238,8 +1298,12 @@ $outfits = array_column(BOOKSHELF_CAT_SEASONS, 2);
 $assert(array_diff($outfits, ['santa', 'witch', 'ribbon'], array_keys(BOOKSHELF_CAT_FLAGS)) === []
     && str_contains(bookshelf_cat_flag_gradient('bi'), 'stop-color="#d60270"'), 'every outfit is a hat, the ribbon or a known flag');
 $assert(max(array_map('strlen', array_keys(BOOKSHELF_CAT_SEASONS))) <= 40, 'outfit settings have short names');
-$assert(str_contains(bookshelf_cat_outfit_preview('witch', 'black'), 'season-witch') && str_contains(bookshelf_cat_outfit_preview('bi'), 'flag-bi')
-    && str_contains(bookshelf_cat_outfit_preview('pride'), 'cat-outfit-preview') && !str_contains(bookshelf_cat('tabby', '', '', [], false, ''), 'season-'),
+// The drawing holds every outfit; only the classes on the <svg> itself say which one is worn.
+$catClasses = static fn (string $svg): string => preg_match('/<svg class="([^"]*)"/', $svg, $m) ? ' ' . $m[1] . ' ' : '';
+$assert(str_contains($catClasses(bookshelf_cat_outfit_preview('halloween', 'black')), ' season-witch ')
+    && str_contains($catClasses(bookshelf_cat_outfit_preview('bi')), ' flag-bi ')
+    && str_contains($catClasses(bookshelf_cat_outfit_preview('pride')), ' cat-outfit-preview ')
+    && !str_contains($catClasses(bookshelf_cat('tabby', '', '', [], false, '')), 'season-'),
     'admins see each outfit on the cat, and a cat can be shown wearing nothing');
 $assert(site_cat_caption('{Cat} is keeping the sofa warm.', 'Pages') === 'Pages is keeping the sofa warm.'
     && site_cat_caption('{Cat} looked for {cat}.', '') === 'The cat looked for the cat.' && site_cat_caption('{Cat}!', '<i>') === '&lt;i&gt;!',

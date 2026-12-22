@@ -66,7 +66,7 @@ const ADMIN_SETTINGS_FIND = [
     'trusted-links'         => ['moderation', 'Trusted websites', 'links trusted websites leaving warning urls'],
     'categories'            => ['categories', 'Categories and subcategories', 'category categories subcategory subcategories hide'],
     'connections-summary'   => ['connections', 'What\'s connected', 'connections on off'],
-    'community-chat'        => ['connections', 'Community chat', 'chat discord matrix webhook post channel room test message'],
+    'community-chat'        => ['connections', 'Community chat', 'chat discord matrix webhook post channel room test message photo picture embed card'],
     'discord-verification'  => ['connections', 'Discord verification', 'discord verify verification role roles bot server invite'],
     'wallet-passes'         => ['connections', 'Wallet passes', 'wallet apple google pass qr card certificate'],
     'backup'                => ['maintenance', 'Database backup', 'backup download sql export database'],
@@ -475,6 +475,7 @@ if (is_post()) {
             }
             set_setting('chat_post_listings', !empty($_POST['chat_post_listings']) ? '1' : '0');
             set_setting('chat_post_events', !empty($_POST['chat_post_events']) ? '1' : '0');
+            set_setting('chat_post_photos', !empty($_POST['chat_post_photos']) ? '1' : '0');
             $skip = is_array($_POST['chat_skip_categories'] ?? null)
                 ? array_values(array_intersect(array_keys(categories()), array_filter($_POST['chat_skip_categories'], 'is_string')))
                 : [];
@@ -507,8 +508,7 @@ if (is_post()) {
             }
             foreach (array_keys($targets) as $target) {
                 try {
-                    deliver_chat(['target' => $target, 'txn' => bin2hex(random_bytes(12)),
-                        'text' => 'Test message from ' . site_name() . '. New listings and events will appear here like this.' . "\n" . site_url()]);
+                    deliver_chat(['target' => $target, 'txn' => bin2hex(random_bytes(12)), 'card' => chat_test_card()]);
                     $notes[] = ['success', 'Test message sent to ' . CHAT_TARGET_NAMES[$target] . '. Check the ' . ($target === 'discord' ? 'channel' : 'room') . ' to see it.'];
                 } catch (Throwable $ex) {
                     $notes[] = ['error', 'The ' . CHAT_TARGET_NAMES[$target] . ' test message failed: ' . $ex->getMessage()];
@@ -2610,7 +2610,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
             <input type="hidden" name="action" value="save_chat">
             <h2>Community chat <span class="tag"><?= $chatTargets ? 'Posting to ' . e(implode(' and ', array_map(static fn (string $t): string => CHAT_TARGET_NAMES[$t], array_keys($chatTargets)))) : 'Off' ?></span></h2>
             <?= $panelNotes('community-chat') ?>
-            <p class="hint">Post new listings and events to a Discord channel or Matrix room your group already uses, so people there see what's new. Each post has the title, category, size, price or type, and a link. It never includes who listed it, their area or photos. Anyone in that channel sees the posts<?= members_only() ? ', but the links only open for signed-in members, because the site is members-only' : '' ?>.</p>
+            <p class="hint">Post new listings and events to a Discord channel or Matrix room your group already uses, so people there see what's new. Each post is a card with the title, price or type, category, size, condition and brand, and a link. It never includes who listed it or their area, and only includes a photo if you tick <em>Include the cover photo</em>. Anyone in that channel sees the posts<?= members_only() ? ', but the links only open for signed-in members, because the site is members-only' : '' ?>.</p>
 
             <fieldset>
                 <legend>What to post</legend>
@@ -2618,6 +2618,8 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                     <span><strong>New listings</strong><br><span class="hint">When a listing first goes live (after review, if review is on). Listings already live aren't posted.</span></span></label>
                 <label class="check"><input type="checkbox" name="chat_post_events" value="1" <?= setting('chat_post_events') === '1' ? 'checked' : '' ?>>
                     <span><strong>New events and places</strong><br><span class="hint">When you add one in Events &amp; places.<?= !public_meetups_enabled() ? ' Events are currently hidden from visitors on the site; posting shares their details with the channel.' : '' ?></span></span></label>
+                <label class="check"><input type="checkbox" name="chat_post_photos" value="1" <?= setting('chat_post_photos') === '1' ? 'checked' : '' ?>>
+                    <span><strong>Include the cover photo</strong> with new listings<br><span class="hint">The listing's first photo, made smaller and without its hidden details (such as where it was taken), is uploaded to Discord or Matrix with the post, so it's kept there even after the listing goes.<?= members_only() ? ' The site is members-only, so this shows the photo to everyone in the channel, including people who aren't members here.' : '' ?></span></span></label>
             </fieldset>
 
             <fieldset>

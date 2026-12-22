@@ -122,11 +122,73 @@ function discord_authorize_url(string $state): string
     ], '', '&', PHP_QUERY_RFC3986);
 }
 
+/** The biggest picture sent to Discord or Matrix (Discord takes up to 10 MB without Nitro). */
+const DISCORD_ATTACHMENT_MAX = 8 * 1024 * 1024;
+
+/**
+ * A stored photo ready to attach to a Discord or Matrix message, or null if it can't be.
+ * $size is 'small' (640px, for DM thumbnails) or 'medium' (1024px, for channel posts); until
+ * that copy is made, the full photo is sent. Every stored photo was recompressed, or had its
+ * metadata removed, when it was uploaded, so no location or camera details go with it.
+ * Callers decide who may see it first.
+ */
+function discord_image_file(string $name, string $size, string $alt): ?array
+{
+    if (!preg_match('/^[a-f0-9]{32}\.(jpg|png|webp|gif)$/', $name) || !is_file(config('upload_dir') . '/' . $name)) {
+        return null;
+    }
+    $path = photo_thumbnail_path($name, $size);
+    $info = @getimagesize($path);
+    $types = [IMAGETYPE_JPEG => ['image/jpeg', 'jpg'], IMAGETYPE_PNG => ['image/png', 'png'], IMAGETYPE_WEBP => ['image/webp', 'webp'], IMAGETYPE_GIF => ['image/gif', 'gif']];
+    $bytes = (int) @filesize($path);
+    if ($info === false || !isset($types[$info[2]]) || $bytes <= 0 || $bytes > DISCORD_ATTACHMENT_MAX) {
+        return null;
+    }
+    $data = @file_get_contents($path);
+    if (!is_string($data) || $data === '') {
+        return null;
+    }
+    [$type, $extension] = $types[$info[2]];
+    return [
+        'filename' => 'photo.' . $extension, // never the stored name
+        'type' => $type,
+        'data' => $data,
+        'width' => (int) $info[0],
+        'height' => (int) $info[1],
+        'alt' => mb_substr(trim($alt), 0, 1000),
+    ];
+}
+
+/** A message with one picture, as Discord takes it: [Content-Type, body] (payload_json and files[0]). */
+function discord_multipart(array $json, array $file): array
+{
+    $boundary = 'ee-' . bin2hex(random_bytes(16));
+    $body = "--{$boundary}\r\n"
+        . "Content-Disposition: form-data; name=\"payload_json\"\r\n"
+        . "Content-Type: application/json\r\n\r\n"
+        . json_encode($json, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\r\n"
+        . "--{$boundary}\r\n"
+        . 'Content-Disposition: form-data; name="files[0]"; filename="' . preg_replace('/[^A-Za-z0-9._-]/', '', $file['filename']) . "\"\r\n"
+        . 'Content-Type: ' . $file['type'] . "\r\n\r\n"
+        . $file['data'] . "\r\n"
+        . "--{$boundary}--\r\n";
+    return ['multipart/form-data; boundary=' . $boundary, $body];
+}
+
+/**
+ * Text with a backslash before Discord's formatting characters, so it shows as typed
+ * (mentions are switched off separately, with allowed_mentions).
+ */
+function discord_escape(string $text): string
+{
+    return (string) preg_replace('/([\\\\*_~`|>#\[\]()])/u', '\\\\$1', trim($text));
+}
+
 /**
  * A request to Discord's API. Returns [HTTP status (0 if none), decoded JSON (or []), retry-after seconds].
  * $auth is a full Authorization value ("Bearer …", "Bot …" or "Basic …").
  */
-function discord_http(string $method, string $path, string $auth, ?array $form = null, ?array $json = null): array
+function discord_http(string $method, string $path, string $auth, ?array $form = null, ?array $json = null, ?array $file = null): array
 {
     $headers = [
         'Authorization: ' . $auth,
@@ -139,6 +201,9 @@ function discord_http(string $method, string $path, string $auth, ?array $form =
     if ($form !== null) {
         $content = http_build_query($form, '', '&');
         $headers[] = 'Content-Type: application/x-www-form-urlencoded';
+    } elseif ($json !== null && $file !== null) { // a message with a picture (discord_image_file())
+        [$type, $content] = discord_multipart($json, $file);
+        $headers[] = 'Content-Type: ' . $type;
     } elseif ($json !== null) { // the bot's endpoints (direct messages) take JSON
         $content = json_encode($json, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
         $headers[] = 'Content-Type: application/json';
@@ -437,11 +502,125 @@ function discord_dm_member(int $userId): ?array
  */
 function discord_dm_text(string $title, string $body, string $url): string
 {
-    // A backslash before Discord's formatting characters shows them as typed (mentions are switched off separately).
-    $escape = static fn (string $text): string => (string) preg_replace('/([\\\\*_~`|>#\[\]()])/u', '\\\\$1', trim($text));
-    $text = '**' . $escape($title) . '**' . ($body !== '' ? "\n" . $escape($body) : '');
+    $text = '**' . discord_escape($title) . '**' . ($body !== '' ? "\n" . discord_escape($body) : '');
     $text = mb_strimwidth($text, 0, DISCORD_DM_MAX - mb_strlen($url) - 2, '…');
     return $url !== '' ? $text . "\n" . $url : $text;
+}
+
+/** DM card colours, by the kind of notification (account and safety notices have none, so amber). */
+const DISCORD_DM_COLOURS = [
+    'messages' => 0xD6336C, 'checkins' => 0x2B8A3E, 'reminders' => 0x7048E8, 'listings' => 0x1C7ED6, 'wanted' => 0x0C8599,
+    'searches' => 0x1C7ED6, 'favourites' => 0xD6336C, 'digest' => 0x868E96, 'announcements' => 0x7048E8, '' => 0xF08C00,
+];
+
+/** A neutral grey for discreet mode, so not even the colour says what it's about. */
+const DISCORD_DM_DISCREET_COLOUR = 0x868E96;
+
+/** The listing a notification link is about (listing?id=12, messages?listing=12&with=3), or 0. */
+function discord_link_listing_id(string $url): int
+{
+    $parts = parse_url($url);
+    if (!is_array($parts)) {
+        return 0;
+    }
+    $page = preg_replace('/\.php$/', '', basename((string) ($parts['path'] ?? '')));
+    parse_str((string) ($parts['query'] ?? ''), $query);
+    $id = match ($page) {
+        'listing' => $query['id'] ?? '',
+        'messages', 'organisation-messages' => $query['listing'] ?? '',
+        default => '',
+    };
+    return is_string($id) && ctype_digit($id) && strlen($id) < 10 ? (int) $id : 0;
+}
+
+/**
+ * What a DM's card shows about the listing its link is about: title, price or status, and a small
+ * photo. Null in discreet mode, for links elsewhere, and for listings the member couldn't open
+ * on the site (the same rules as photo.php).
+ */
+function discord_dm_listing_preview(int $userId, string $url): ?array
+{
+    if ($url === '' || !str_starts_with($url, site_url()) || (function_exists('discreet_by_user_id') && discreet_by_user_id($userId))) {
+        return null;
+    }
+    $listingId = discord_link_listing_id($url);
+    if ($listingId === 0) {
+        return null;
+    }
+    try {
+        $viewer = db()->prepare('SELECT * FROM users WHERE id = ?');
+        $viewer->execute([$userId]);
+        $viewer = $viewer->fetch() ?: null;
+        $stmt = db()->prepare(
+            'SELECT l.*, l.user_id AS owner_id, u.is_banned AS owner_banned, u.listings_paused_at AS owner_paused
+             FROM listings l JOIN users u ON u.id = l.user_id WHERE l.id = ?'
+        );
+        $stmt->execute([$listingId]);
+        $listing = $stmt->fetch() ?: null;
+        if ($viewer === null || $listing === null || (members_only() && !is_approved($viewer))) {
+            return null;
+        }
+        $blocked = !can_moderate($viewer) && (int) $viewer['id'] !== (int) $listing['owner_id']
+            && member_blocked_between((int) $viewer['id'], (int) $listing['owner_id']);
+        if (!listing_visible_to($listing, $viewer, $blocked)) {
+            return null;
+        }
+        $status = match (true) {
+            $listing['status'] === 'done' => 'Sold',
+            !empty($listing['reserved']) => 'Reserved',
+            default => '',
+        };
+        $photo = null;
+        if (!empty($listing['photo'])) {
+            $alt = db()->prepare('SELECT alt_text FROM listing_photos WHERE listing_id = ? AND file = ? LIMIT 1');
+            $alt->execute([$listingId, $listing['photo']]);
+            $description = trim((string) $alt->fetchColumn());
+            $photo = discord_image_file((string) $listing['photo'], 'small', $description !== '' ? $description : 'Photo of ' . $listing['title']);
+        }
+        return [
+            'title' => (string) $listing['title'],
+            'detail' => implode(' · ', array_filter([chat_listing_price($listing), $status], static fn (string $part): bool => $part !== '')),
+            'photo' => $photo,
+        ];
+    } catch (Throwable $ex) {
+        error_log('Euphoria Exchange: the listing for a Discord direct message could not be read: ' . $ex->getMessage());
+        return null;
+    }
+}
+
+/**
+ * A notification as a Discord message: the title in bold and the text (what Discord shows in its
+ * own alerts), then a card linking to the page. When the notification is about a listing
+ * ($preview, from discord_dm_listing_preview()) the card shows it with a small photo; otherwise
+ * it says "Open on <site>". In discreet mode it's just "Open", grey, with no site name.
+ */
+function discord_dm_message(string $title, string $body, string $url, ?array $preview, bool $discreet, string $siteName, ?string $category = null): array
+{
+    $message = ['content' => discord_dm_text($title, $body, ''), 'allowed_mentions' => ['parse' => []]]; // never pings anyone
+    if ($url === '') {
+        return $message;
+    }
+    $embed = [
+        'url' => $url,
+        'color' => $discreet ? DISCORD_DM_DISCREET_COLOUR : (DISCORD_DM_COLOURS[$category ?? ''] ?? DISCORD_DM_COLOURS['']),
+    ];
+    if ($preview !== null && !$discreet) {
+        $embed['title'] = mb_strimwidth(discord_escape($preview['title']), 0, 256, '…');
+        if ($preview['detail'] !== '') {
+            $embed['description'] = mb_strimwidth(discord_escape($preview['detail']), 0, 500, '…');
+        }
+        if ($preview['photo'] !== null) {
+            $embed['thumbnail'] = ['url' => 'attachment://' . $preview['photo']['filename']];
+            $message['attachments'] = [['id' => 0, 'filename' => $preview['photo']['filename'], 'description' => $preview['photo']['alt']]];
+        }
+    } else {
+        $embed['title'] = $discreet ? 'Open' : mb_strimwidth('Open on ' . discord_escape($siteName), 0, 256, '…');
+    }
+    if (!$discreet) {
+        $embed['footer'] = ['text' => mb_strimwidth($siteName, 0, 100, '…')];
+    }
+    $message['embeds'] = [$embed];
+    return $message;
 }
 
 /**
@@ -459,10 +638,10 @@ function send_discord_dm(int $userId, string $title, string $body, string $url, 
     }
     $url = $url === '' || preg_match('#^https?://#i', $url) ? $url : site_url($url);
     if (function_exists('should_queue') && should_queue()) {
-        return queue_job('discord', ['user_id' => $userId, 'title' => $title, 'body' => $body, 'url' => $url]);
+        return queue_job('discord', ['user_id' => $userId, 'title' => $title, 'body' => $body, 'url' => $url, 'category' => $category]);
     }
     try {
-        return deliver_discord_dm($userId, $title, $body, $url);
+        return deliver_discord_dm($userId, $title, $body, $url, $category);
     } catch (DomainException) {
         return false; // their Discord settings refuse DMs from the server: not an error on our side
     } catch (Throwable $ex) {
@@ -476,7 +655,7 @@ function send_discord_dm(int $userId, string $title, string $body, string $url, 
  * or their Discord settings refuse DMs from the server). Throws RuntimeException when it's worth
  * trying again later (Discord busy, rate limited or unreachable).
  */
-function deliver_discord_dm(int $userId, string $title, string $body, string $url, bool $retried = false): bool
+function deliver_discord_dm(int $userId, string $title, string $body, string $url, ?string $category = null, bool $retried = false): bool
 {
     $member = discord_dm_member($userId);
     if (!$member || !discord_dm_ready()) {
@@ -495,10 +674,16 @@ function deliver_discord_dm(int $userId, string $title, string $body, string $ur
         }
         db()->prepare('UPDATE users SET discord_dm_channel = ? WHERE id = ?')->execute([$channel, $userId]);
     }
-    [$status, $data, $retryAfter] = discord_http('POST', '/channels/' . $channel . '/messages', $auth, null, [
-        'content' => discord_dm_text($title, $body, $url),
-        'allowed_mentions' => ['parse' => []], // never pings anyone
-    ]);
+    // Checked as it's sent, so a queued DM follows the member's discreet mode and what they can see now.
+    $discreet = function_exists('discreet_by_user_id') && discreet_by_user_id($userId);
+    $preview = $discreet ? null : discord_dm_listing_preview($userId, $url);
+    $message = discord_dm_message($title, $body, $url, $preview, $discreet, site_name(), $category);
+    $photo = isset($message['attachments']) ? $preview['photo'] : null;
+    [$status, $data, $retryAfter] = discord_http('POST', '/channels/' . $channel . '/messages', $auth, null, $message, $photo);
+    if (($status === 400 || $status === 413) && $photo !== null) { // Discord refused the picture: send the DM without it
+        unset($message['attachments'], $message['embeds'][0]['thumbnail']);
+        [$status, $data, $retryAfter] = discord_http('POST', '/channels/' . $channel . '/messages', $auth, null, $message);
+    }
     if ($status === 200) {
         return true;
     }
@@ -507,7 +692,7 @@ function deliver_discord_dm(int $userId, string $title, string $body, string $ur
     }
     if ($status === 404 && !$retried) { // the remembered channel has gone: open a new one, once
         db()->prepare('UPDATE users SET discord_dm_channel = NULL WHERE id = ?')->execute([$userId]);
-        return deliver_discord_dm($userId, $title, $body, $url, true);
+        return deliver_discord_dm($userId, $title, $body, $url, $category, true);
     }
     if ((int) ($data['code'] ?? 0) === DISCORD_CANNOT_DM) {
         throw new DomainException('cannot_dm'); // their Discord privacy settings; only the test button reports it

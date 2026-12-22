@@ -6,9 +6,11 @@ declare(strict_types=1);
  * events and places can be posted to a Discord channel (through a webhook) and/or a Matrix
  * room (through a bot account's access token), so groups that organise there see them.
  *
- * Posts say what the item is, its category, price or type and a link. They never include the
- * lister's name, photos or area. Posts go through the outbox (see jobs_lib.php), so failed ones
- * are retried while cron is running; without cron they're sent straight away.
+ * Posts are cards (a Discord embed, Matrix formatted text): what the item is, its price or
+ * type, category, size, condition and brand, and a link. They never include the lister's name or
+ * area. The cover photo goes with them only when an admin ticks *Include the cover photo*
+ * (chat_post_photos). Posts go through the outbox (see jobs_lib.php), so failed ones are retried
+ * while cron is running; without cron they're sent straight away.
  */
 
 /** A Discord webhook address, as Discord shows it under Channel settings → Integrations → Webhooks. */
@@ -60,47 +62,199 @@ function chat_skipped_categories(): array
     return array_values(array_filter(explode(',', setting('chat_skip_categories') ?? '')));
 }
 
-/** The text posted for a new listing. Nothing about who listed it. */
-function chat_listing_text(array $listing): string
+/** Embed colours, by what's posted (Discord shows a stripe of it down the card's side). */
+const CHAT_COLOURS = [
+    'sell' => 0xD6336C, 'free' => 0x2B8A3E, 'swap' => 0x1C7ED6, 'time' => 0xF08C00, 'lend' => 0x0C8599,
+    'event' => 0x7048E8, 'place' => 0x7048E8, 'test' => 0x868E96,
+];
+
+/** A listing's price or terms as plain text: "£12", "Free", "Swap for: a skirt", "Free lift". */
+function chat_listing_price(array $listing): string
+{
+    $listing += ['swap_for' => '', 'loan_max_days' => null, 'lendable' => 0, 'price_pence' => null];
+    return html_entity_decode(strip_tags(listing_price_label($listing)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+}
+
+/**
+ * What's posted about a new listing, as a card: its title, price, category, size, condition and
+ * brand, and a link. Nothing about who listed it or where. Each target turns the card into its
+ * own format (chat_discord_message(), chat_matrix_html(), chat_card_text()).
+ */
+function chat_listing_card(array $listing, ?string $url = null): array
 {
     $categories = categories();
     $category = $categories[$listing['category']]['name'] ?? '';
     $sub = $categories[$listing['category']]['subs'][$listing['subcategory']]['name'] ?? '';
-    $price = match ($listing['kind']) {
-        'sell' => money($listing['price_pence'] !== null ? (int) $listing['price_pence'] : null),
-        'free' => 'Free',
-        'swap' => 'To swap',
-        'time' => 'Time-swap',
-        'lend' => 'To borrow',
-        default => '',
-    };
-    $parts = array_filter([
-        $listing['title'],
-        trim($category . ($sub !== '' ? ' › ' . $sub : '')),
-        $listing['size'] !== '' ? 'Size ' . $listing['size'] : '',
-        $price,
-    ], static fn (string $part): bool => $part !== '');
-    return 'New listing: ' . implode(' · ', $parts) . "\n" . site_url('listing?id=' . (int) $listing['id']);
+    $details = json_decode((string) ($listing['details'] ?? ''), true);
+    $brand = is_array($details) && is_string($details['brand'] ?? null) ? trim($details['brand']) : '';
+    $price = chat_listing_price($listing);
+    $fields = array_filter([
+        ($listing['kind'] === 'sell' && $price !== 'Free lift' ? 'Price' : 'Type') => $price,
+        'Category' => trim($category . ($sub !== '' ? ' › ' . $sub : '')),
+        'Size' => trim((string) ($listing['size'] ?? '')),
+        'Condition' => CONDITIONS_SHORT[(string) ($listing['item_condition'] ?? '')] ?? '',
+        'Brand' => $brand,
+    ], static fn (string $value): bool => $value !== '');
+    return [
+        'label' => 'New listing',
+        'title' => (string) $listing['title'],
+        'url' => $url ?? site_url('listing?id=' . (int) $listing['id']),
+        'fields' => $fields,
+        'description' => '',
+        'colour' => (string) $listing['kind'],
+        'listing_id' => (int) $listing['id'],
+    ];
 }
 
-/** The text posted for a new event or place. */
-function chat_meetup_text(array $meetup): string
+/** What's posted about a new event or place: when, where and the start of its description. */
+function chat_meetup_card(array $meetup): array
 {
-    $when = meetup_when($meetup);
-    $parts = array_filter([
-        $meetup['name'],
-        $when,
-        $meetup['location'],
-    ], static fn (string $part): bool => trim($part) !== '');
-    $label = $meetup['kind'] === 'event' ? 'New event' : 'New meeting place';
-    return $label . ': ' . implode(' · ', $parts) . "\n" . site_url('meetups#event-' . (int) $meetup['id']);
+    $fields = array_filter([
+        'When' => trim(meetup_when($meetup)),
+        'Where' => trim((string) $meetup['location']),
+    ], static fn (string $value): bool => $value !== '');
+    return [
+        'label' => $meetup['kind'] === 'event' ? 'New event' : 'New meeting place',
+        'title' => (string) $meetup['name'],
+        'url' => site_url('meetups#event-' . (int) $meetup['id']),
+        'fields' => $fields,
+        'description' => mb_strimwidth(trim((string) ($meetup['description'] ?? '')), 0, 300, '…'),
+        'colour' => $meetup['kind'] === 'event' ? 'event' : 'place',
+        'listing_id' => 0,
+    ];
+}
+
+/** The test message from Settings → Community chat. */
+function chat_test_card(): array
+{
+    return [
+        'label' => 'Test message',
+        'title' => site_name(),
+        'url' => site_url(),
+        'fields' => [],
+        'description' => 'New listings and events will appear here like this.',
+        'colour' => 'test',
+        'listing_id' => 0,
+    ];
+}
+
+/** A card read back from the outbox, with every part the type it should be. */
+function chat_card_clean(array $card): array
+{
+    $fields = [];
+    foreach (is_array($card['fields'] ?? null) ? $card['fields'] : [] as $name => $value) {
+        if (is_string($name) && is_scalar($value) && trim((string) $value) !== '') {
+            $fields[$name] = (string) $value;
+        }
+    }
+    $text = static fn (string $key): string => is_scalar($card[$key] ?? null) ? (string) $card[$key] : '';
+    return [
+        'label' => $text('label'),
+        'title' => $text('title'),
+        'url' => $text('url'),
+        'fields' => $fields,
+        'description' => $text('description'),
+        'colour' => $text('colour'),
+        'listing_id' => (int) $text('listing_id'),
+    ];
+}
+
+/** A card as plain text: "New listing: Boots · £12 · Shoes · Size UK 7", the description, then the link. */
+function chat_card_text(array $card): string
+{
+    $details = [];
+    foreach ($card['fields'] as $name => $value) {
+        $details[] = $name === 'Size' || $name === 'Brand' ? $name . ' ' . $value : $value;
+    }
+    $text = $card['label'] . ': ' . implode(' · ', [$card['title'], ...$details]);
+    if ($card['description'] !== '') {
+        $text .= "\n" . $card['description'];
+    }
+    return mb_strimwidth($text, 0, 1900 - mb_strlen($card['url']) - 1, '…') . "\n" . $card['url'];
 }
 
 /**
- * Posts this text to every chat that's set up: queued while cron is running (so failures are
+ * A card as a Discord message: a short bold line (what shows in notifications) and an embed with
+ * the title linked to the site, the details as fields, and the photo if one is attached.
+ * Discord's formatting characters are escaped, so titles show as typed, and nobody is ever pinged.
+ */
+function chat_discord_message(array $card, string $siteName, ?array $photo = null): array
+{
+    $embed = [
+        'title' => mb_strimwidth(discord_escape($card['title']), 0, 256, '…'),
+        'url' => $card['url'],
+        'color' => CHAT_COLOURS[$card['colour']] ?? CHAT_COLOURS['test'],
+        'footer' => ['text' => mb_strimwidth($siteName, 0, 100, '…')],
+    ];
+    if ($card['description'] !== '') {
+        $embed['description'] = mb_strimwidth(discord_escape($card['description']), 0, 1000, '…');
+    }
+    foreach (array_slice($card['fields'], 0, 10, true) as $name => $value) {
+        $embed['fields'][] = ['name' => mb_strimwidth($name, 0, 100, '…'), 'value' => mb_strimwidth(discord_escape($value), 0, 500, '…'), 'inline' => true];
+    }
+    $message = [
+        'content' => '**' . discord_escape($card['label']) . '**',
+        'embeds' => [$embed],
+        'allowed_mentions' => ['parse' => []], // a title can never ping @everyone
+    ];
+    if ($photo !== null) {
+        $embed['image'] = ['url' => 'attachment://' . $photo['filename']];
+        $message['embeds'] = [$embed];
+        $message['attachments'] = [['id' => 0, 'filename' => $photo['filename'], 'description' => mb_substr($photo['alt'], 0, 1000)]];
+    }
+    return $message;
+}
+
+/** A card as Matrix HTML (formatted_body): the label in bold, the title linked, a line per detail. */
+function chat_matrix_html(array $card): string
+{
+    $h = static fn (string $text): string => htmlspecialchars($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $html = '<strong>' . $h($card['label']) . ':</strong> <a href="' . $h($card['url']) . '">' . $h($card['title']) . '</a>';
+    foreach ($card['fields'] as $name => $value) {
+        $html .= '<br><em>' . $h($name) . ':</em> ' . $h($value);
+    }
+    if ($card['description'] !== '') {
+        $html .= '<br>' . nl2br($h($card['description']), false);
+    }
+    return $html;
+}
+
+/**
+ * The cover photo to send with a listing's post, or null. Only when an admin has ticked
+ * *Include the cover photo*, and only while the listing is still live and its lister can be seen,
+ * checked as it's sent (a queued post whose listing was taken down since goes without it).
+ */
+function chat_listing_photo(int $listingId): ?array
+{
+    if ($listingId <= 0 || setting('chat_post_photos') !== '1') {
+        return null;
+    }
+    try {
+        $stmt = db()->prepare(
+            "SELECT l.photo, l.title, l.paused_at, u.is_banned, u.listings_paused_at, u.approval
+             FROM listings l JOIN users u ON u.id = l.user_id WHERE l.id = ? AND l.status = 'active'"
+        );
+        $stmt->execute([$listingId]);
+        $row = $stmt->fetch();
+        if (!$row || empty($row['photo']) || $row['is_banned'] || $row['listings_paused_at'] !== null
+            || $row['approval'] !== 'approved' || ($row['paused_at'] ?? null) !== null) {
+            return null;
+        }
+        $alt = db()->prepare('SELECT alt_text FROM listing_photos WHERE listing_id = ? AND file = ? LIMIT 1');
+        $alt->execute([$listingId, $row['photo']]);
+        $description = trim((string) $alt->fetchColumn());
+        return discord_image_file((string) $row['photo'], 'medium', $description !== '' ? $description : 'Photo of ' . $row['title']);
+    } catch (Throwable $ex) {
+        error_log('Euphoria Exchange: the photo for listing ' . $listingId . ' could not be added to its chat post: ' . $ex->getMessage());
+        return null;
+    }
+}
+
+/**
+ * Posts this card to every chat that's set up: queued while cron is running (so failures are
  * retried), otherwise straight away. Returns how many chats it went (or will go) to.
  */
-function chat_post(string $text): int
+function chat_post(array $card): int
 {
     if (function_exists('demo_active') && demo_active()) {
         return 0;
@@ -108,7 +262,8 @@ function chat_post(string $text): int
     $count = 0;
     foreach (array_keys(chat_targets()) as $target) {
         // The transaction ID makes a retried Matrix post replace, not repeat, the first attempt.
-        $payload = ['target' => $target, 'text' => $text, 'txn' => bin2hex(random_bytes(12))];
+        // The text is kept too, for anything that reads the outbox.
+        $payload = ['target' => $target, 'card' => $card, 'text' => chat_card_text($card), 'txn' => bin2hex(random_bytes(12))];
         if (should_queue() && queue_job('chat', $payload)) {
             $count++;
             continue;
@@ -123,7 +278,10 @@ function chat_post(string $text): int
     return $count;
 }
 
-/** Sends one chat post. Throws RuntimeException with the reason if it failed. */
+/**
+ * Sends one chat post. Throws RuntimeException with the reason if it failed. Posts queued before
+ * cards existed have only text, and are sent as plain text as before.
+ */
 function deliver_chat(array $payload): void
 {
     $target = (string) ($payload['target'] ?? '');
@@ -131,25 +289,63 @@ function deliver_chat(array $payload): void
     if ($settings === null) {
         throw new RuntimeException((CHAT_TARGET_NAMES[$target] ?? 'Chat') . ' posting is no longer set up in admin → Settings');
     }
-    $text = mb_substr((string) ($payload['text'] ?? ''), 0, 1900);
+    $card = is_array($payload['card'] ?? null) ? chat_card_clean($payload['card']) : null;
+    $text = $card !== null ? chat_card_text($card) : mb_substr((string) ($payload['text'] ?? ''), 0, 1900);
+    $photo = $card !== null ? chat_listing_photo($card['listing_id']) : null;
+    $json = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE;
     if ($target === 'discord') {
-        $body = json_encode([
+        $message = $card !== null ? chat_discord_message($card, site_name(), $photo) : [
             'content' => $text,
-            'allowed_mentions' => ['parse' => []], // a title can never ping @everyone
-            'flags' => 4,                          // no link preview: Discord doesn't fetch the page
-        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
-        [$status, $reply] = chat_http('POST', $settings['url'], ['Content-Type: application/json'], (string) $body);
-    } else {
-        $txn = preg_replace('/[^A-Za-z0-9]/', '', (string) ($payload['txn'] ?? '')) ?: bin2hex(random_bytes(12));
-        $url = $settings['homeserver'] . '/_matrix/client/v3/rooms/' . rawurlencode($settings['room'])
-            . '/send/m.room.message/' . $txn;
-        $body = json_encode(['msgtype' => 'm.notice', 'body' => $text],
-            JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
-        [$status, $reply] = chat_http('PUT', $url, [
-            'Content-Type: application/json',
-            'Authorization: Bearer ' . $settings['token'],
-        ], (string) $body);
+            'allowed_mentions' => ['parse' => []],
+            'flags' => 4, // no link preview: Discord doesn't fetch the page
+        ];
+        if ($photo !== null) {
+            [$type, $body] = discord_multipart($message, $photo);
+        } else {
+            [$type, $body] = ['application/json', (string) json_encode($message, $json)];
+        }
+        [$status, $reply] = chat_http('POST', $settings['url'], ['Content-Type: ' . $type], $body);
+        if (($status === 400 || $status === 413) && $photo !== null) { // Discord refused the photo: post without it
+            [$status, $reply] = chat_http('POST', $settings['url'], ['Content-Type: application/json'],
+                (string) json_encode(chat_discord_message($card, site_name()), $json));
+        }
+        chat_check_reply($target, $status, $reply);
+        return;
     }
+    $txn = preg_replace('/[^A-Za-z0-9]/', '', (string) ($payload['txn'] ?? '')) ?: bin2hex(random_bytes(12));
+    $auth = 'Authorization: Bearer ' . $settings['token'];
+    $room = $settings['homeserver'] . '/_matrix/client/v3/rooms/' . rawurlencode($settings['room']) . '/send/m.room.message/';
+    $event = ['msgtype' => 'm.notice', 'body' => $text];
+    if ($card !== null) {
+        $event += ['format' => 'org.matrix.custom.html', 'formatted_body' => chat_matrix_html($card)];
+    }
+    [$status, $reply] = chat_http('PUT', $room . $txn, ['Content-Type: application/json', $auth], (string) json_encode($event, $json));
+    chat_check_reply($target, $status, $reply);
+    if ($photo === null) {
+        return;
+    }
+    // The photo follows as an image in the room: uploaded to the homeserver, then posted.
+    [$status, $reply] = chat_http('POST', $settings['homeserver'] . '/_matrix/media/v3/upload?filename=' . rawurlencode($photo['filename']),
+        ['Content-Type: ' . $photo['type'], $auth], $photo['data']);
+    chat_check_reply($target, $status, $reply);
+    $uploaded = json_decode($reply, true);
+    $uri = is_array($uploaded) ? ($uploaded['content_uri'] ?? '') : '';
+    if (!is_string($uri) || !str_starts_with($uri, 'mxc://')) {
+        throw new RuntimeException('Matrix didn\'t say where it stored the photo');
+    }
+    $image = [
+        'msgtype' => 'm.image',
+        'body' => $photo['alt'],
+        'url' => $uri,
+        'info' => ['mimetype' => $photo['type'], 'w' => $photo['width'], 'h' => $photo['height'], 'size' => strlen($photo['data'])],
+    ];
+    [$status, $reply] = chat_http('PUT', $room . $txn . 'p', ['Content-Type: application/json', $auth], (string) json_encode($image, $json));
+    chat_check_reply($target, $status, $reply);
+}
+
+/** Throws RuntimeException with the chat's answer unless it said yes. */
+function chat_check_reply(string $target, int $status, string $reply): void
+{
     if ($status < 200 || $status >= 300) {
         throw new RuntimeException(CHAT_TARGET_NAMES[$target] . ' answered ' . ($status ?: 'nothing')
             . ($reply !== '' ? ': ' . mb_strimwidth($reply, 0, 200, '…') : ''));
@@ -211,7 +407,7 @@ function chat_announce_listing(int $listingId): void
         // Marked first, so two saves at once can't post it twice.
         $mark->execute([$listingId]);
         if ($mark->rowCount() === 1) {
-            chat_post(chat_listing_text($listing));
+            chat_post(chat_listing_card($listing));
         }
     } catch (Throwable $ex) {
         // Never stop a listing being saved because the chat couldn't be reached.
@@ -229,7 +425,7 @@ function chat_announce_meetup(int $meetupId): void
         $stmt = db()->prepare('SELECT * FROM meetups WHERE id = ? AND active = 1');
         $stmt->execute([$meetupId]);
         if ($meetup = $stmt->fetch()) {
-            chat_post(chat_meetup_text($meetup));
+            chat_post(chat_meetup_card($meetup));
         }
     } catch (Throwable $ex) {
         error_log('Euphoria Exchange: could not post event ' . $meetupId . ' to the community chat: ' . $ex->getMessage());

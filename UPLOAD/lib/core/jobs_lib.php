@@ -74,7 +74,8 @@ function deliver_job(array $job): void
     if ($job['kind'] === 'discord') {
         // A member whose Discord settings refuse DMs counts as done, not as something to retry.
         try {
-            deliver_discord_dm((int) $p['user_id'], (string) $p['title'], (string) $p['body'], (string) $p['url']);
+            deliver_discord_dm((int) $p['user_id'], (string) $p['title'], (string) $p['body'], (string) $p['url'],
+                is_string($p['category'] ?? null) ? $p['category'] : null);
         } catch (DomainException) {
             // can't be sent to them; nothing to retry
         }
