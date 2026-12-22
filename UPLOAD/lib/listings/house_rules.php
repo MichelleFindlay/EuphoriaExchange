@@ -137,6 +137,22 @@ function find_terms_in(string $text, array $list): array
     return array_values(array_filter($list, static fn (string $term): bool => isset($hits[mb_strtolower($term)])));
 }
 
+/**
+ * For testing word lists before saving them (Admin → Settings → Word lists): which words in each
+ * list would catch $text, and which appear only inside longer words, so don't (as whole words
+ * are matched: "spiro" doesn't catch "spirograph").
+ */
+function word_list_test(string $text, array $banned, array $review): array
+{
+    $result = ['banned' => find_terms_in($text, $banned), 'review' => find_terms_in($text, $review), 'partial' => []];
+    foreach (array_unique([...$banned, ...$review]) as $term) {
+        if (!in_array($term, $result['banned'], true) && !in_array($term, $result['review'], true) && mb_stripos($text, $term) !== false) {
+            $result['partial'][] = $term;
+        }
+    }
+    return $result;
+}
+
 /** Review words found in the text (see review_terms()). */
 function find_review_terms(string $text): array
 {
@@ -309,6 +325,15 @@ function validate_listing(array $in): array
     [$charityId, $charityPercent, $donationErrors] = validate_donation($in, $kind);
     $errors += $donationErrors;
 
+    // Clothing measurements (measure_lib.php): only the ones for this kind of item are kept.
+    $measured = [];
+    if (function_exists('measurements_for')) {
+        [$measured, $measureErrors] = submitted_measurements($in, measurements_for($cat, $sub));
+        if ($measureErrors) {
+            $errors['measurements'] = implode(' ', $measureErrors);
+        }
+    }
+
     $banned = find_banned_terms($title . ' ' . $description . ' ' . $swapFor . ' ' . implode(' ', $detailValues));
     if ($banned) {
         $errors['rules'] = 'Listings can\'t include hormones, prescription medication, needles or sharps (flagged: '
@@ -336,6 +361,11 @@ function validate_listing(array $in): array
         'lendable'       => $lendable,
         'loan_max_days'  => $loanDays,
     ];
+    if (defined('MEASUREMENTS')) {
+        foreach (MEASUREMENTS as $measureKey => [, , $measureColumn]) {
+            $data[$measureColumn] = $measured[$measureKey] ?? null;
+        }
+    }
     return [$data, $errors];
 }
 

@@ -14,6 +14,9 @@ if ($wantsJson && ($user === null || !is_approved($user))) {
 }
 $user = require_login();
 $uid = (int) $user['id'];
+if ((int) ($user['quiet_held'] ?? 0) > 0) {
+    quiet_held_seen($uid); // they're looking: no need to sum up what was held in quiet hours
+}
 if ($wantsJson) {
     session_write_close(); // the dropdown's requests don't change the session, so don't hold it up
 }

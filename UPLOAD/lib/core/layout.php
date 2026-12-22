@@ -421,6 +421,8 @@ function render_header(string $title): void
                                     <?php endforeach; ?>
                                     <li><a href="organisations"<?= in_array($page, ['organisations', 'organisation', 'organisation-form'], true) ? ' aria-current="page"' : '' ?>>Organisations</a></li>
                                     <?php if (bookshelf_enabled()): ?><li><a href="loans"<?= $page === 'loans' ? ' aria-current="page"' : '' ?>>Borrowing and lending</a></li><?php endif; ?>
+                                    <?php if (function_exists('swap_matches_enabled') && swap_matches_enabled() && is_approved($user)): ?><li><a href="swap-matches"<?= $page === 'swap-matches' ? ' aria-current="page"' : '' ?>>Swap matches</a></li><?php endif; ?>
+                                    <?php if (function_exists('time_hours_enabled') && time_hours_enabled()): ?><li><a href="time-swaps"<?= $page === 'time-swaps' ? ' aria-current="page"' : '' ?>>Time-swap hours</a></li><?php endif; ?>
                                 </ul>
                                 <form method="post" action="logout" class="account-panel-logout">
                                     <?= csrf_field() ?>
@@ -522,7 +524,7 @@ function render_footer(): void
     <div class="wrap">
         <div class="footer-inner">
             <p>Buy, sell and swap in person. Be kind, be honest, stay safe, and give back.<br>
-                <a href="help">Help</a><?php if ($user || !members_only()): ?> · <a href="organisations">Organisations</a><?php if (bookshelf_enabled()): ?> · <a href="bookshelf">Booknook</a><?php endif; ?><?php endif; ?> · <a href="accessibility">Accessibility</a> · <a href="rules">House rules and safety tips</a> · <a href="terms">Terms and conditions</a> · <a href="privacy">Privacy policy</a><?php if (!$user && setting('demo_enabled') === '1'): ?> · <a href="demo">Demo</a><?php endif; ?></p>
+                <a href="help">Help</a><?php if ($user || !members_only()): ?> · <a href="organisations">Organisations</a><?php if (bookshelf_enabled()): ?> · <a href="bookshelf">Booknook</a><?php endif; ?><?php if (function_exists('impact_page_enabled') && impact_page_enabled()): ?> · <a href="impact">Our impact</a><?php endif; ?><?php endif; ?> · <a href="accessibility">Accessibility</a> · <a href="rules">House rules and safety tips</a> · <a href="terms">Terms and conditions</a> · <a href="privacy">Privacy policy</a><?php if (!$user && setting('demo_enabled') === '1'): ?> · <a href="demo">Demo</a><?php endif; ?></p>
             <div class="footer-actions">
                 <?php if ($user && can_moderate($user)): $isModerator = is_moderator($user) && !is_admin($user); $pendingReview = pending_count() + ($isModerator ? 0 : pending_member_count()) + (moderator_can($user, 'organisations') ? pending_organisation_count() : 0); ?>
                     <a class="button small" href="admin"<?= basename($_SERVER['SCRIPT_NAME'] ?? '', '.php') === 'admin' ? ' aria-current="page"' : '' ?>><?= $isModerator ? 'Moderation' : 'Admin' ?><?= $pendingReview ? ' <span class="badge" title="Items waiting for review">' . $pendingReview . '</span>' : '' ?></a>
@@ -858,7 +860,7 @@ function nav_icon(string $href): string
 function search_fits_me_option(): string
 {
     $user = current_user();
-    if ($user === null || !is_approved($user) || !size_profile_terms($user)) {
+    if ($user === null || !is_approved($user) || !has_fit_profile($user)) {
         return '';
     }
     $on = ($_COOKIE[FITS_ME_COOKIE] ?? '') === '1';
@@ -1049,7 +1051,7 @@ function card_size_viewer(): ?array
     static $viewer = false;
     if ($viewer === false) {
         $user = current_user();
-        $viewer = $user !== null && is_approved($user) && size_profile_terms($user) ? $user : null;
+        $viewer = $user !== null && is_approved($user) && has_fit_profile($user) ? $user : null;
     }
     return $viewer;
 }

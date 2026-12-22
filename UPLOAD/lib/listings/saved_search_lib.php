@@ -425,9 +425,10 @@ function saved_search_without(array $criteria, string $key): array
 
 /**
  * Returns a parameterized query for recent active listings matching saved criteria.
- * Pass the member's row as $member to leave out listings they've muted.
+ * Pass the member's row as $member to leave out listings they've muted, and $ownerId for only
+ * one member's listings (swap matches, swap_match_lib.php).
  */
-function saved_search_query(array $criteria, int $userId, ?string $createdAfter = null, ?array $member = null): array
+function saved_search_query(array $criteria, int $userId, ?string $createdAfter = null, ?array $member = null, ?int $ownerId = null): array
 {
     [$blockSql, $blockParams] = member_listing_visibility_filter($userId);
     $where = [
@@ -496,8 +497,12 @@ function saved_search_query(array $criteria, int $userId, ?string $createdAfter 
         $where[] = 'l.created_at > ?';
         $params[] = $createdAfter;
     }
+    if ($ownerId !== null) {
+        $where[] = 'l.user_id = ?';
+        $params[] = $ownerId;
+    }
     return [
-        'SELECT l.id, l.title, l.area_shown, l.show_area, l.price_pence, l.kind, l.created_at
+        'SELECT l.id, l.title, l.area_shown, l.show_area, l.price_pence, l.kind, l.created_at, l.user_id
          FROM listings l JOIN users u ON u.id = l.user_id
          WHERE ' . implode(' AND ', $where) . '
          ORDER BY l.created_at DESC, l.id DESC LIMIT 20',
@@ -520,7 +525,7 @@ function saved_search_alert_scan(): int
     $now = gmdate('Y-m-d H:i:s');
     $searches = db()->query(
         "SELECT s.id AS search_id, s.user_id, s.name, s.criteria, s.alert_checked_at,
-                u.muted_words, u.muted_categories, u.size_clothing, u.size_shoes, u.size_gear
+                u.muted_words, u.muted_categories, u.size_clothing, u.size_shoes, u.size_gear, u.measurements
          FROM saved_searches s JOIN users u ON u.id = s.user_id
          WHERE s.alert_now = 1 AND u.approval = 'approved' AND u.is_banned = 0
          ORDER BY s.alert_checked_at IS NOT NULL, s.alert_checked_at LIMIT 500"

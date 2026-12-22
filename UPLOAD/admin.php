@@ -63,6 +63,7 @@ const ADMIN_SETTINGS_FIND = [
     'moderator-permissions' => ['moderation', 'What moderators can do', 'moderator permissions team mods'],
     'listing-review'        => ['moderation', 'Review new listings before they go live', 'review approve approval listings'],
     'word-lists'            => ['moderation', 'Word lists', 'words banned blocked terms filter swear review'],
+    'report-notes-settings' => ['moderation', 'Quick notes for reports', 'reports notes templates replies canned outcome dismiss reviewed'],
     'trusted-links'         => ['moderation', 'Trusted websites', 'links trusted websites leaving warning urls'],
     'categories'            => ['categories', 'Categories and subcategories', 'category categories subcategory subcategories hide'],
     'connections-summary'   => ['connections', 'What\'s connected', 'connections on off'],
@@ -185,7 +186,8 @@ if (is_post()) {
         http_response_code(403);
         exit('Moderators can only use the parts of moderation an admin has given them.');
     }
-    $back = 'admin?tab=' . $tab . ($tab === 'settings' ? '&section=' . $section : '') . ($q !== '' ? '&q=' . urlencode($q) : '');
+    $back = 'admin?tab=' . $tab . ($tab === 'settings' ? '&section=' . $section : '') . ($q !== '' ? '&q=' . urlencode($q) : '')
+        . ($tab === 'users' && (int) ($_GET['member'] ?? 0) > 0 ? '&member=' . (int) $_GET['member'] : '');
     $postId = (int) ($_POST['id'] ?? 0);
 
     if ($action === 'reauth') {
@@ -216,6 +218,22 @@ if (is_post()) {
     }
 
     switch ($action) {
+        /* --- The weekly summary email (admin_digest_lib.php), per admin --- */
+        case 'admin_digest_pref':
+            $wantsDigest = !empty($_POST['admin_digest']);
+            db()->prepare('UPDATE users SET admin_digest = ? WHERE id = ?')->execute([$wantsDigest ? 1 : 0, $adminId]);
+            flash('success', $wantsDigest ? 'You\'ll get the weekly summary email on Monday mornings.' : 'You won\'t get the weekly summary email.');
+            redirect('admin#overview-digest');
+
+        case 'admin_digest_send':
+            if (!mail_enabled()) {
+                flash('error', 'Email isn\'t set up yet, so the summary can\'t be sent.');
+            } else {
+                $digestSent = send_admin_digest($adminId);
+                flash($digestSent ? 'success' : 'error', $digestSent ? 'This week\'s summary is on its way to ' . $admin['email'] . '.' : 'The summary couldn\'t be sent. Check the email settings.');
+            }
+            redirect('admin#overview-digest');
+
         /* --- Background tasks (cron) --- */
         case 'cron_run_now':
             $report = run_cron(!empty($_POST['daily']));
@@ -419,6 +437,20 @@ if (is_post()) {
             redirect($back);
 
         case 'save_word_lists':
+            // "Test": check some text against the lists as typed, without saving them.
+            if (!empty($_POST['test_words'])) {
+                $testText = input($_POST, 'word_test_text', 5000);
+                $testBanned = parse_word_list(input($_POST, 'banned_terms', 20000));
+                $testReview = parse_word_list(input($_POST, 'review_terms', 20000));
+                $_SESSION['word_test'] = [
+                    'text' => $testText,
+                    'banned_raw' => input($_POST, 'banned_terms', 20000),
+                    'review_raw' => input($_POST, 'review_terms', 20000),
+                    'result' => word_list_test($testText, $testBanned, $testReview),
+                ];
+                $settingsDone('word-lists');
+            }
+            unset($_SESSION['word_test']);
             if (!empty($_POST['reset_banned'])) {
                 db()->prepare("DELETE FROM settings WHERE name = 'banned_terms'")->execute();
                 setting('');
@@ -431,6 +463,18 @@ if (is_post()) {
             record_admin_action($adminId, 'save_word_lists', 'settings', null, 'Word lists');
             flash('success', $message . ' They apply to new and edited listings, bundles and wanted posts.');
             $settingsDone('word-lists');
+
+        case 'save_report_notes':
+            if (!empty($_POST['reset_report_notes'])) {
+                db()->prepare("DELETE FROM settings WHERE name = 'report_note_templates'")->execute();
+                setting('');
+                flash('success', 'The quick notes are back to the built-in ones.');
+            } else {
+                set_setting('report_note_templates', implode("\n", parse_report_note_templates(input($_POST, 'report_note_templates', 5000))));
+                flash('success', 'Quick notes saved.');
+            }
+            record_admin_action($adminId, 'save_report_notes', 'settings', null, 'Quick notes for reports');
+            $settingsDone('report-notes-settings');
 
         case 'save_trusted_links':
             // Websites whose links open straight away, without the "You're leaving" page.
@@ -1041,6 +1085,7 @@ if (is_post()) {
                     $formValues[$k] = input($_POST, $k, 3000);
                 }
             }
+            [$formValues['dropoff_days'], $formValues['dropoff_opens'], $formValues['dropoff_closes']] = dropoff_hours_from_input($_POST);
             break;
 
         case 'toggle_meetup':
@@ -1527,7 +1572,13 @@ if ($tab === 'overview') {
     $sql = "SELECT u.*, (SELECT COUNT(*) FROM listings l WHERE l.user_id = u.id AND l.status <> 'removed') AS listing_count,
                 (SELECT COUNT(*) FROM member_warnings w WHERE w.user_id = u.id) AS warning_count FROM users u WHERE u.is_system = 0"; // not the site's own account
     $params = [];
-    if ($q !== '') {
+    // One member's history with the team (?member=ID): their row, with every action, and the timeline below it.
+    $memberView = max(0, (int) ($_GET['member'] ?? 0));
+    if ($memberView) {
+        $sql .= ' AND u.id = ?';
+        $params[] = $memberView;
+    }
+    if ($q !== '' && !$memberView) {
         // Searching by email would show whose address it is, so only for those allowed to see emails.
         $sql .= $can('see_emails') ? ' AND (u.username LIKE ? OR u.display_name LIKE ? OR u.email LIKE ?)' : ' AND (u.username LIKE ? OR u.display_name LIKE ?)';
         $params = $can('see_emails') ? [$like, $like, $like] : [$like, $like];
@@ -1536,6 +1587,7 @@ if ($tab === 'overview') {
     $stmt->execute($params);
     $users = $stmt->fetchAll();
     $memberNotes = member_notes_for(array_column($users, 'id'));
+    $timeline = $memberView && $users ? member_timeline($memberView) : [];
 } elseif ($tab === 'listings') {
     $sql = "SELECT l.id, l.title, l.status, l.category, l.subcategory, l.created_at, u.username, u.is_banned
             FROM listings l JOIN users u ON u.id = l.user_id WHERE l.status NOT IN ('removed', 'draft')";
@@ -1561,6 +1613,16 @@ if ($tab === 'overview') {
             ?? ['id' => 0, 'name' => '', 'number' => '', 'website' => '', 'description' => ''];
     }
 } elseif ($tab === 'reports') {
+    // Open reports first by default; "Mine" is what this member of the team has claimed.
+    $reportShow = in_array($_GET['show'] ?? '', ['open', 'mine', 'all'], true) ? (string) $_GET['show'] : 'open';
+    $reportCounts = db()->prepare("SELECT SUM(status = 'open') AS open, SUM(status = 'open' AND claimed_by = ?) AS mine, COUNT(*) AS `all` FROM member_reports");
+    $reportCounts->execute([$adminId]);
+    $reportCounts = array_map('intval', $reportCounts->fetch() ?: []);
+    $reportWhere = match ($reportShow) {
+        'open' => "WHERE r.status = 'open'",
+        'mine' => "WHERE r.status = 'open' AND r.claimed_by = " . $adminId,
+        default => '',
+    };
     $reports = db()->query(
         'SELECT r.*, reporter.username AS reporter_username, reporter.display_name AS reporter_name,
                 target.username AS target_username, target.display_name AS target_name,
@@ -1574,7 +1636,8 @@ if ($tab === 'overview') {
          LEFT JOIN listings l ON l.id = r.listing_id
          LEFT JOIN messages m ON m.id = r.message_id
          LEFT JOIN bundles b ON b.id = r.bundle_id
-         ORDER BY FIELD(r.status, \'open\', \'reviewed\', \'dismissed\'), r.created_at DESC
+         ' . $reportWhere . '
+         ORDER BY FIELD(r.status, \'open\', \'reviewed\', \'dismissed\'), ' . ($reportShow === 'all' ? 'r.created_at DESC' : 'r.created_at') . '
          LIMIT 200'
     )->fetchAll();
     // Photos in reported messages (photo.php lets moderators see these once reported).
@@ -1664,9 +1727,25 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                 <p class="flash flash-success" role="status">All clear: cron is running, email is set up, no update is waiting and Site health has nothing to report.</p>
             <?php endif; ?>
         </section>
+        <section class="admin-panel wide-panel overview-panel" aria-labelledby="overview-digest-title" id="overview-digest">
+            <h2 id="overview-digest-title">Weekly summary email</h2>
+            <p class="hint">On Monday mornings: new members and listings, what's waiting for the team, open reports, Site health problems and whether an update is available. Just for you: each admin chooses for themselves.</p>
+            <form method="post" class="digest-pref">
+                <?= csrf_field() ?>
+                <input type="hidden" name="action" value="admin_digest_pref">
+                <label class="check"><input type="checkbox" name="admin_digest" value="1"<?= !empty($admin['admin_digest']) ? ' checked' : '' ?>> Send me the weekly summary</label>
+                <button type="submit" class="button small ghost">Save</button>
+            </form>
+            <?php if (mail_enabled()): ?>
+                <?= $button('admin_digest_send', [], 'Send me this week\'s summary now', 'ghost') ?>
+            <?php else: ?>
+                <p class="hint">Email isn't set up yet, so nothing is sent.</p>
+            <?php endif; ?>
+        </section>
     <?php endif; ?>
 
 <?php elseif ($tab === 'review'): ?>
+    <p class="hint mod-keys-hint" hidden>Keyboard: <kbd>j</kbd>/<kbd>k</kbd> next and previous, <kbd>a</kbd> approve, <kbd>x</kbd> write a reason to reject (then <kbd>Enter</kbd>), <kbd>?</kbd> show these.</p>
     <?= render_reason_list('listing-reasons', REVIEW_REASONS_LISTING) ?>
     <?= render_reason_list('member-reasons', REVIEW_REASONS_MEMBER) ?>
     <?php // Members' replies to messages from the site (approved, not approved): answered as the site. ?>
@@ -1931,7 +2010,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
 <?php elseif ($tab === 'stats'): $s = $communityStats; ?>
     <h2>Community stats</h2>
     <p class="hint">Monthly totals for the last <?= STATS_MONTHS ?> months, counted from what the site already records. Nothing extra is collected, and no figure identifies a member. Months run in UTC.</p>
-    <p><a class="button small ghost" href="admin?tab=stats&amp;format=csv">Download as a spreadsheet (CSV)</a></p>
+    <p><a class="button small ghost" href="admin?tab=stats&amp;format=csv">Download as a spreadsheet (CSV)</a><?php if (impact_page_enabled()): ?> <a class="button small ghost" href="impact">The public impact page</a><?php endif; ?></p>
     <div class="table-wrap stats-table-wrap" tabindex="0" role="region" aria-label="Community stats by month">
         <table class="stats-table">
             <caption class="sr-only">Community activity by month</caption>
@@ -2023,11 +2102,18 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
         </div>
     <?php endif; ?>
 
-<?php elseif ($tab === 'reports'): ?>
+<?php elseif ($tab === 'reports'): $noteTemplates = report_note_templates(); ?>
     <h2>Member reports</h2>
-    <?php if (!$reports): ?><div class="empty"><p>No reports yet.</p></div><?php endif; ?>
+    <nav class="filter-tabs report-filters" aria-label="Which reports">
+        <?php foreach (['open' => 'Open', 'mine' => 'Claimed by me', 'all' => 'All'] as $showKey => $showLabel): ?>
+            <a href="admin?tab=reports<?= $showKey === 'open' ? '' : '&amp;show=' . $showKey ?>"<?= $reportShow === $showKey ? ' aria-current="page"' : '' ?>><?= e($showLabel) ?> <span class="count"><?= (int) ($reportCounts[$showKey] ?? 0) ?></span></a>
+        <?php endforeach; ?>
+    </nav>
+    <p class="hint mod-keys-hint" hidden>Keyboard: <kbd>j</kbd>/<kbd>k</kbd> next and previous report, <kbd>c</kbd> claim, <kbd>n</kbd> write a note, <kbd>r</kbd> mark reviewed, <kbd>d</kbd> dismiss, <kbd>?</kbd> show these. Oldest open reports come first.</p>
+    <?= render_reason_list('report-notes', $noteTemplates) ?>
+    <?php if (!$reports): ?><div class="empty"><p><?= $reportShow === 'all' ? 'No reports yet.' : ($reportShow === 'mine' ? 'You haven\'t claimed any open reports.' : 'No open reports. Nice.') ?></p></div><?php endif; ?>
     <?php foreach ($reports as $report): $rid = (int) $report['id']; ?>
-        <article class="review-card member-card" id="report-<?= $rid ?>">
+        <article class="review-card member-card" id="report-<?= $rid ?>" tabindex="-1">
             <div class="review-body">
                 <p class="meta"><?= e(ucfirst($report['status'])) ?> · reported <?= e(nice_date($report['created_at'])) ?>
                     <?php if ($report['reporter_username']): ?> · by @<?= e($report['reporter_username']) ?><?php endif; ?></p>
@@ -2046,7 +2132,8 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                 <?php if ($report['details'] !== ''): ?><div class="description"><?= nl2br(e($report['details'])) ?></div><?php endif; ?>
                 <?php if ($report['target_name']): $targetWarnings = (int) $report['target_warnings']; ?>
                     <p>Member: <?= e($report['target_name']) ?> (@<?= e($report['target_username']) ?>)
-                        <?php if ($targetWarnings): ?><span class="tag tag-warning"><?= $targetWarnings ?> earlier <?= $targetWarnings === 1 ? 'warning' : 'warnings' ?></span><?php endif; ?></p>
+                        <?php if ($targetWarnings): ?><span class="tag tag-warning"><?= $targetWarnings ?> earlier <?= $targetWarnings === 1 ? 'warning' : 'warnings' ?></span><?php endif; ?>
+                        <?php if ($can('members')): ?><a href="admin?tab=users&amp;member=<?= (int) $report['target_user_id'] ?>">Their history</a><?php endif; ?></p>
                 <?php endif; ?>
                 <?php if ($report['listing_title']): ?><p>Listing: <a href="listing?id=<?= (int) $report['listing_id'] ?>"><?= e($report['listing_title']) ?></a></p><?php endif; ?>
                 <?php if ($report['bundle_title']): ?><p>Bundle: <a href="bundle?id=<?= (int) $report['bundle_id'] ?>"><?= e($report['bundle_title']) ?></a></p><?php endif; ?>
@@ -2096,7 +2183,8 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                         <?= csrf_field() ?>
                         <input type="hidden" name="id" value="<?= (int) $report['id'] ?>">
                         <label class="sr-only" for="report-note-<?= (int) $report['id'] ?>">Admin note</label>
-                        <input id="report-note-<?= (int) $report['id'] ?>" name="admin_note" maxlength="500" placeholder="Optional admin note">
+                        <input id="report-note-<?= (int) $report['id'] ?>" name="admin_note" maxlength="500" list="report-notes" placeholder="Optional admin note" data-mod-note>
+                        <?= render_reason_chips('report-note-' . (int) $report['id'], $noteTemplates) ?>
                         <label class="check report-tell"><input type="checkbox" name="tell_reporter" value="1" checked> Let the person who reported it know it was looked at <span class="hint">(no details about anyone else are shared)</span></label>
                         <button class="button small" name="action" value="resolve_report">Mark reviewed</button>
                         <button class="button small danger" name="action" value="dismiss_report">Dismiss</button>
@@ -2115,6 +2203,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
             </div>
         </article>
     <?php endforeach; ?>
+    <?php if ($isSiteAdmin): ?><p class="hint">Change the quick notes in <a href="admin?tab=settings&amp;section=moderation#report-notes-settings">Settings → Moderation</a>.</p><?php endif; ?>
 
 <?php elseif ($tab === 'activity'): ?>
     <h2>Moderation history</h2>
@@ -2125,54 +2214,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                 <thead><tr><th>When</th><th>Reviewed by</th><th>Action</th><th>Target</th><th>Note</th></tr></thead>
                 <tbody>
                 <?php foreach ($activity as $entry):
-                    $actionLabel = match ($entry['action']) {
-                        'resolve_report' => 'Reviewed report',
-                        'dismiss_report' => 'Dismissed report',
-                        'approve_member' => 'Approved member',
-                        'discord_approve_member' => 'Approved member (has the Discord role)',
-                        'discord_unapprove_member' => 'Sent back for approval (Discord)',
-                        'discord_link_refused' => 'Refused a Discord link',
-                        'save_discord_settings' => 'Changed Discord verification settings',
-                        'save_wallet_settings' => 'Changed wallet pass settings',
-                        'reject_member' => 'Rejected member',
-                        'approve_listing' => 'Approved listing',
-                        'reject_listing' => 'Rejected listing',
-                        'site_reply' => 'Replied as the site',
-                        'give_badge' => 'Gave a badge',
-                        'take_badge' => 'Took away a badge',
-                        'remove_listing' => 'Removed listing',
-                        'approve_bundle' => 'Approved bundle',
-                        'approve_org' => 'Approved organisation',
-                        'reject_org' => 'Rejected organisation',
-                        'approve_org_name' => 'Approved organisation\'s new name',
-                        'reject_org_name' => 'Rejected organisation\'s new name',
-                        'hide_org' => 'Hid organisation',
-                        'show_org' => 'Showed organisation again',
-                        'delete_org' => 'Deleted organisation',
-                        'reject_bundle' => 'Rejected bundle',
-                        'remove_bundle' => 'Removed bundle',
-                        'post_announcement' => 'Posted announcement',
-                        'warn_member' => 'Warned member',
-                        'save_word_lists' => 'Changed the word lists',
-                        'save_trusted_links' => 'Changed the trusted websites',
-                        'make_admin_member' => 'Made member admin',
-                        'remove_admin_member' => 'Removed admin rights',
-                        'make_moderator_member' => 'Made member moderator',
-                        'remove_moderator_member' => 'Removed moderator rights',
-                        'ban_member' => 'Suspended member',
-                        'unban_member' => 'Unsuspended member',
-                        'delete_member' => 'Deleted member',
-                        'reset_2fa' => 'Turned off two-factor sign-in',
-                        'mark_verified' => 'Marked email confirmed',
-                        'save_settings' => 'Changed site settings',
-                        'save_email_settings' => 'Changed email settings',
-                        'new_cron_key' => 'Made a new cron secret',
-                        'auto_updates_on' => 'Turned on automatic updates',
-                        'auto_updates_off' => 'Turned off automatic updates',
-                        'install_update' => 'Installed update',
-                        'download_backup' => 'Downloaded database backup',
-                        default => ucfirst(str_replace('_', ' ', $entry['action'])),
-                    };
+                    $actionLabel = admin_action_label((string) $entry['action']);
                     ?>
                     <tr>
                         <td><?= e(nice_date($entry['created_at'])) ?></td>
@@ -2509,15 +2551,54 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
             <h2>Word lists</h2>
             <?= $panelNotes('word-lists') ?>
             <p class="hint">Checked whenever a listing, bundle or wanted post is saved, as whole words, ignoring capitals. One word or phrase per line.</p>
+            <?php $wordTest = $_SESSION['word_test'] ?? null; unset($_SESSION['word_test']); ?>
+            <?php if ($wordTest): ?><p class="flash flash-info" role="status">These lists are as you left them for the test, and <strong>aren't saved yet</strong>.</p><?php endif; ?>
             <label for="banned_terms">Words that stop it being saved <span class="hint">the member is asked to reword it</span></label>
-            <textarea id="banned_terms" name="banned_terms" rows="8"><?= e(implode("\n", banned_terms())) ?></textarea>
+            <textarea id="banned_terms" name="banned_terms" rows="8"><?= e($wordTest ? $wordTest['banned_raw'] : implode("\n", banned_terms())) ?></textarea>
             <p class="hint"><?= setting('banned_terms') === null ? 'This is the built-in list (hormones, prescription medication, needles and sharps).' : 'You\'ve changed this from the built-in list.' ?></p>
             <label for="review_terms">Words that send it for review first <span class="hint">it waits in the Review tab, even when review is off</span></label>
-            <textarea id="review_terms" name="review_terms" rows="5" placeholder="e.g. a brand name that's often counterfeit"><?= e(implode("\n", review_terms())) ?></textarea>
+            <textarea id="review_terms" name="review_terms" rows="5" placeholder="e.g. a brand name that's often counterfeit"><?= e($wordTest ? $wordTest['review_raw'] : implode("\n", review_terms())) ?></textarea>
             <p class="hint">Admins' own listings aren't held back.</p>
+            <div class="word-test" id="word-test">
+                <label for="word_test_text">Try it out <span class="hint">paste a listing title or description to see which words would catch it, using the lists above as they are now, before saving</span></label>
+                <textarea id="word_test_text" name="word_test_text" rows="3" maxlength="5000" placeholder="e.g. Spirograph set, unused, plus a sharps-free craft kit"><?= e($wordTest['text'] ?? '') ?></textarea>
+                <button type="submit" class="button small ghost" name="test_words" value="1" formnovalidate>Test these lists</button>
+                <?php if ($wordTest): $wr = $wordTest['result']; ?>
+                    <div class="word-test-result" role="status">
+                        <?php if ($wordTest['text'] === ''): ?>
+                            <p>Type or paste some text to test.</p>
+                        <?php elseif (!$wr['banned'] && !$wr['review']): ?>
+                            <p class="flash flash-success">Nothing would stop this or send it for review.</p>
+                        <?php endif; ?>
+                        <?php if ($wr['banned']): ?>
+                            <p class="flash flash-error"><strong>Stopped:</strong> it couldn't be saved, because of <?= e(implode(', ', array_map(static fn (string $t): string => '“' . $t . '”', $wr['banned']))) ?>.</p>
+                        <?php endif; ?>
+                        <?php if ($wr['review']): ?>
+                            <p class="flash flash-info"><strong>Sent for review</strong>, because of <?= e(implode(', ', array_map(static fn (string $t): string => '“' . $t . '”', $wr['review']))) ?>.</p>
+                        <?php endif; ?>
+                        <?php if ($wr['partial']): ?>
+                            <p class="hint">Not caught, because they're only part of a longer word here: <?= e(implode(', ', array_map(static fn (string $t): string => '“' . $t . '”', $wr['partial']))) ?>. Words are matched whole, so “spiro” doesn't catch “spirograph”. Add the longer word to a list if it should be caught.</p>
+                        <?php endif; ?>
+                    </div>
+                <?php endif; ?>
+            </div>
             <button type="submit" class="button">Save word lists</button>
             <?php if (setting('banned_terms') !== null): ?>
                 <label class="check"><input type="checkbox" name="reset_banned" value="1"> Put the blocked words back to the built-in list when saving</label>
+            <?php endif; ?>
+        </form>
+
+        <form method="post" class="admin-panel" id="report-notes-settings" action="admin?tab=settings&amp;section=moderation" data-unsaved-warn>
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="save_report_notes">
+            <h2>Quick notes for reports</h2>
+            <?= $panelNotes('report-notes-settings') ?>
+            <p class="hint">Offered as buttons beside the admin note when the team closes a report, so common outcomes take one click. One per line, up to <?= REPORT_NOTE_TEMPLATES_MAX ?>. The person who reported it never sees the note.</p>
+            <label for="report_note_templates">Quick notes</label>
+            <textarea id="report_note_templates" name="report_note_templates" rows="8" maxlength="5000"><?= e(implode("\n", report_note_templates())) ?></textarea>
+            <button type="submit" class="button">Save quick notes</button>
+            <?php if (setting('report_note_templates') !== null): ?>
+                <label class="check"><input type="checkbox" name="reset_report_notes" value="1"> Put back the built-in notes when saving</label>
             <?php endif; ?>
         </form>
 
@@ -2988,7 +3069,8 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
             <?php foreach ($users as $u): $self = (int) $u['id'] === $adminId;
                 $givenBadges = array_values(array_intersect(array_keys(giveable_badges()), array_filter(explode(',', (string) ($u['manual_badges'] ?? ''))))); ?>
                 <tr class="<?= $u['is_banned'] ? 'is-done' : '' ?>" id="member-<?= (int) $u['id'] ?>">
-                    <td><strong><?= e($u['display_name']) ?></strong><br><span class="meta">@<?= e($u['username']) ?></span></td>
+                    <td><strong><?= e($u['display_name']) ?></strong><br><span class="meta">@<?= e($u['username']) ?></span>
+                        <?php if (!$memberView): ?><br><a class="member-history-link" href="admin?tab=users&amp;member=<?= (int) $u['id'] ?>">History<span class="sr-only"> of <?= e($u['username']) ?></span></a><?php endif; ?></td>
                     <td><?= $can('see_emails') ? e($u['email']) : '<span class="meta">hidden</span>' ?></td>
                     <td><?= e(nice_date($u['created_at'])) ?></td>
                     <td><?= (int) $u['listing_count'] ?></td>
@@ -3122,6 +3204,28 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
             </tbody>
         </table>
     </div>
+    <?php if ($memberView && $users): $timelineMember = $users[0]; $reportsMade = member_reports_made($memberView); ?>
+        <section class="admin-panel wide-panel member-timeline" aria-labelledby="timeline-title">
+            <h2 id="timeline-title">History with the team: <?= e($timelineMember['display_name']) ?></h2>
+            <p class="hint">Warnings, team notes, actions on them or anything of theirs, and reports about them, newest first. Only the team sees this.
+                <?= $reportsMade ? 'They\'ve made ' . $reportsMade . ' ' . ($reportsMade === 1 ? 'report' : 'reports') . ' themselves.' : '' ?>
+                <a href="admin?tab=users">All members</a></p>
+            <?php if (count($timeline) <= 1): ?>
+                <p class="empty">Nothing recorded apart from joining. Add a team note above if there's something to remember.</p>
+            <?php endif; ?>
+            <ol class="timeline">
+                <?php foreach ($timeline as $event): ?>
+                    <li class="timeline-<?= e($event['kind']) ?>">
+                        <p class="timeline-head"><span class="timeline-kind"><?= e(match ($event['kind']) { 'warning' => 'Warning', 'note' => 'Note', 'report' => 'Report', 'joined' => 'Joined', default => 'Action' }) ?></span>
+                            <strong><?= e($event['title']) ?></strong>
+                            <span class="meta"><time datetime="<?= e(str_replace(' ', 'T', $event['at'])) ?>Z"><?= e(nice_date($event['at'])) ?></time><?= $event['by'] !== '' ? ' · ' . e($event['by']) : '' ?></span></p>
+                        <?php if ($event['text'] !== ''): ?><p class="timeline-text"><?= nl2br(e($event['text'])) ?></p><?php endif; ?>
+                        <?php if ($event['link'] !== ''): ?><p class="timeline-link"><a href="<?= e($event['link']) ?>">See it</a></p><?php endif; ?>
+                    </li>
+                <?php endforeach; ?>
+            </ol>
+        </section>
+    <?php endif; ?>
 
 <?php elseif ($tab === 'listings'): ?>
     <div class="table-wrap">
@@ -3164,7 +3268,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
             ?>
                 <tr class="<?= $m['is_current'] ? '' : 'is-done' ?>">
                     <td><strong><?= e($m['name']) ?></strong></td>
-                    <td><?= e(MEETUP_KINDS[$m['kind']]) ?></td>
+                    <td><?= e(MEETUP_KINDS[$m['kind']]) ?><?= $m['kind'] === 'place' && !empty($m['dropoff']) ? '<br><span class="tag">Drop-offs</span>' . (($dropHours = dropoff_hours_label($m + ['days' => $m['dropoff_days'] ?? DROPOFF_EVERY_DAY, 'opens' => $m['dropoff_opens'] ?? null, 'closes' => $m['dropoff_closes'] ?? null])) !== '' ? ' <span class="meta">' . e($dropHours) . '</span>' : '') : '' ?></td>
                     <td><?php if ($m['kind'] === 'event'): ?><?= e(meetup_when($m)) ?><br><?php endif; ?><span class="meta"><?= e($m['location']) ?></span></td>
                     <td><?= (int) $m['listing_count'] ?></td>
                     <td>
@@ -3281,6 +3385,16 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
 
         <label for="m-desc">Details <span class="hint">optional: opening times, access, what to bring</span></label>
         <textarea id="m-desc" name="description" rows="4" maxlength="3000"><?= e($f['description']) ?></textarea>
+
+        <fieldset class="meetup-dropoff">
+            <legend>Drop-offs <span class="hint">regular places only</span></legend>
+            <label class="check"><input type="checkbox" name="dropoff" value="1" <?= $f['dropoff'] !== '' ? 'checked' : '' ?>> Members can leave items here for someone to collect</label>
+            <p class="hint">For members who can't meet in person: the lister leaves it here, and the other member collects it with a code. Only tick this if the place has agreed to look after items.<?= dropoffs_enabled() ? '' : ' Drop-offs are switched off in Settings → Features, so this has no effect until they\'re on.' ?></p>
+            <label for="m-dropoff-notes">How to leave and collect things <span class="hint">optional, shown to both members, e.g. "Hand it to the front desk"</span></label>
+            <input id="m-dropoff-notes" name="dropoff_notes" maxlength="500" value="<?= e($f['dropoff_notes']) ?>">
+            <?= dropoff_hours_fields('m-dropoff', (int) $f['dropoff_days'], $f['dropoff_opens'], $f['dropoff_closes']) ?>
+            <?= field_error($formErrors, 'dropoff_hours') ?>
+        </fieldset>
 
         <button type="submit" class="button"><?= $f['id'] ? 'Save changes' : 'Add' ?></button>
         <?php if ($f['id']): ?><a class="button ghost" href="admin?tab=meetups">Cancel</a><?php endif; ?>

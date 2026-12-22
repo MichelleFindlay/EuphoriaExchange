@@ -324,6 +324,12 @@ render_header($l['title']);
             <?php if ($l['size'] !== ''): ?>
                 <dt>Size</dt><dd><?= e($l['size']) ?></dd>
             <?php endif; ?>
+            <?php foreach (listing_measurements($l) as $measureKey => $measureMm): ?>
+                <dt><?= e(MEASUREMENTS[$measureKey][0]) ?></dt><dd><?= e(measurement_label($measureMm)) ?> <span class="meta"><?= e(lcfirst(MEASUREMENTS[$measureKey][1])) ?></span></dd>
+            <?php endforeach; ?>
+            <?php if ($viewer && (int) $viewer['id'] !== (int) $l['owner_id'] && listing_fits_measurements($l, $viewer)): ?>
+                <dt>Fit</dt><dd><span class="fit-tag">Close to your measurements</span></dd>
+            <?php endif; ?>
             <?php foreach ($detailFields as $key => $field): ?>
                 <?php if (($value = $detailValues[$key] ?? '') !== ''): ?>
                     <dt><?= e($field['label']) ?></dt><dd><?= nl2br(e($value)) ?></dd>
@@ -442,6 +448,31 @@ render_header($l['title']);
                         <button class="button" name="action" value="done">Mark as sold</button>
                     </form>
                 </details>
+            <?php endif; ?>
+            <?php if (listing_insights_enabled() && in_array($l['status'], ['active', 'stale', 'done'], true)): // only the lister sees these (insights_lib.php) ?>
+                <?php $insights = listing_insights($l);
+                $insightTips = $l['status'] === 'done' ? [] : listing_insight_tips($l, $insights, insights_photo_benchmark(), isset(CATEGORY_SIZE_TYPES[$l['category']])); ?>
+                <section class="listing-insights" aria-labelledby="insights-title">
+                    <h2 id="insights-title">Insights <span class="hint">only you can see these</span></h2>
+                    <dl class="stat-tiles">
+                        <div class="stat-tile"><dt>Views this week</dt><dd><?= e(insights_number($insights['views_week'])) ?></dd><dd class="stat-tile-note"><?= e(insights_number($insights['views'])) ?> in all</dd></div>
+                        <div class="stat-tile"><dt>Saved by</dt><dd><?= e(insights_number($insights['saves'])) ?></dd><dd class="stat-tile-note"><?= $insights['saves'] === 1 ? 'member' : 'members' ?></dd></div>
+                        <div class="stat-tile"><dt>Messaged you</dt><dd><?= e(insights_number($insights['enquirers'])) ?></dd><dd class="stat-tile-note"><?= $insights['enquirers'] === 1 ? 'person' : 'people' ?></dd></div>
+                        <?php if ($l['kind'] === 'sell'): ?>
+                            <div class="stat-tile"><dt>Made an offer</dt><dd><?= e(insights_number($insights['offers'])) ?></dd><dd class="stat-tile-note"><?= $insights['offers'] === 1 ? 'person' : 'people' ?></dd></div>
+                        <?php endif; ?>
+                    </dl>
+                    <p class="hint">Views are counted once per visit, never your own, and nobody is told you looked at theirs. Listed <?= $insights['days_live'] === 0 ? 'today' : $insights['days_live'] . ($insights['days_live'] === 1 ? ' day' : ' days') . ' ago' ?>.</p>
+                    <?php if ($insightTips): ?>
+                        <h3>Tips</h3>
+                        <ul class="insight-tips">
+                            <?php foreach ($insightTips as $tip): ?><li><?= e($tip) ?></li><?php endforeach; ?>
+                        </ul>
+                    <?php endif; ?>
+                    <?php if ($l['kind'] === 'swap' && $l['status'] === 'active' && swap_matches_enabled()): ?>
+                        <p><a href="swap-matches">See who might swap with you</a>: members who have something you're looking for and want something you have.</p>
+                    <?php endif; ?>
+                </section>
             <?php endif; ?>
         <?php elseif ($user && $l['status'] === 'active' && (!$l['reserved'] || (int) $l['reserved_for'] === (int) $user['id'])): ?>
             <form class="contact" method="post" action="messages?listing=<?= (int) $l['id'] ?>&amp;with=<?= (int) $l['owner_id'] ?>">

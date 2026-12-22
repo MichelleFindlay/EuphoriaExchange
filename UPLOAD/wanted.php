@@ -56,17 +56,26 @@ if ($id) {
         $myListings = $stmt->fetchAll();
     }
     $catLabel = category_name($w['category']) . ($w['subcategory'] !== '' ? ' › ' . subcategory_name($w['category'], $w['subcategory']) : '');
+    // A help request (Skills and services): who offers that skill, so the poster can ask them.
+    $isHelp = is_help_request($w);
+    $helpers = $isHelp && $w['status'] === 'open' ? help_request_helpers($w, $uid) : [];
+    if ($helpers && $uid) {
+        $helpers = array_values(array_filter($helpers, static fn (array $l): bool => !listing_is_muted($l, $user)));
+    }
+    if ($helpers) {
+        favourite_counts(array_column($helpers, 'id'));
+    }
     $action = fn (string $a, string $label, string $class = 'ghost', string $confirm = ''): string =>
         '<form method="post" action="wanted-action" class="inline"' . ($confirm !== '' ? ' data-confirm="' . e($confirm) . '"' : '') . '>'
         . csrf_field() . '<input type="hidden" name="id" value="' . $id . '"><button class="button small ' . e($class)
         . '" name="action" value="' . e($a) . '">' . e($label) . '</button></form>';
 
-    render_header('Wanted: ' . $w['title']);
+    render_header(($isHelp ? 'Help wanted: ' : 'Wanted: ') . $w['title']);
     ?>
     <p class="breadcrumbs"><a href="wanted">Wanted</a> › <?= e($catLabel) ?></p>
     <article class="wanted-post">
         <p>
-            <span class="kind kind-wanted">Wanted</span>
+            <?php if ($isHelp): ?><span class="kind kind-help">Help wanted</span><?php else: ?><span class="kind kind-wanted">Wanted</span><?php endif; ?>
             <?php if ($w['status'] !== 'open'): ?><span class="tag"><?= e(WANTED_STATUSES[$w['status']]) ?></span><?php endif; ?>
             <?php if ($w['needed_by']): ?><span class="tag needed-by"><?= e(wanted_needed_by($w['needed_by'])) ?></span><?php endif; ?>
         </p>
@@ -96,6 +105,13 @@ if ($id) {
                 <?php endif; ?>
                 <?= $action('delete', 'Delete', 'danger', 'Delete this wanted post for good?') ?>
             </div>
+            <?php if ($helpers): ?>
+                <section class="help-helpers" aria-labelledby="help-helpers-title">
+                    <h2 id="help-helpers-title">Members who offer this</h2>
+                    <p class="hint">They list this skill as a time-swap. Open one to message them about your request.</p>
+                    <div class="grid"><?php foreach ($helpers as $l): ?><?= listing_card($l) ?><?php endforeach; ?></div>
+                </section>
+            <?php endif; ?>
             <h2>Offers <span class="count"><?= count($offers) ?></span></h2>
             <?php if (!$offers): ?>
                 <p class="empty">No offers yet. We'll let you know when someone offers something, or when a matching item is listed.</p>
@@ -109,7 +125,7 @@ if ($id) {
                 <?php if (!$uid): ?>
                     <p><a class="button" href="login?next=<?= e(urlencode('wanted?id=' . $id)) ?>">Log in to offer something</a></p>
                 <?php else: ?>
-                    <p>Offer one of your listings, or list something new for this. <?= e($w['display_name']) ?> will be told and can message you about it.</p>
+                    <p><?= $isHelp ? 'Offer one of your skills listings, or list your skill as a time-swap for this.' : 'Offer one of your listings, or list something new for this.' ?> <?= e($w['display_name']) ?> will be told and can message you about it.</p>
                     <?php if ($myListings): ?>
                         <form method="post" action="wanted-action" class="code-form">
                             <?= csrf_field() ?>
@@ -121,7 +137,7 @@ if ($id) {
                             <button class="button small" name="action" value="offer">Offer this listing</button>
                         </form>
                     <?php endif; ?>
-                    <p><a class="button small ghost" href="listing-form?cat=<?= e(urlencode($w['category'] . '/' . $w['subcategory'])) ?>&amp;wanted=<?= $id ?>">+ List something for this</a></p>
+                    <p><a class="button small ghost" href="listing-form?cat=<?= e(urlencode($w['category'] . '/' . $w['subcategory'])) ?>&amp;wanted=<?= $id ?>"><?= $isHelp ? '+ List your skill for this' : '+ List something for this' ?></a></p>
                     <?php if ($offers): ?><p class="meta"><?= count($offers) ?> <?= count($offers) === 1 ? 'offer' : 'offers' ?> so far.</p><?php endif; ?>
                 <?php endif; ?>
             </section>
@@ -182,9 +198,10 @@ render_header('Wanted');
 ?>
 <div class="page-head">
     <h1>Wanted</h1>
-    <?php if ($uid): ?><a class="button" href="wanted-form">+ Post a wanted ask</a><?php endif; ?>
+    <?php if ($uid): ?><span><a class="button" href="wanted-form">+ Post a wanted ask</a> <a class="button ghost" href="wanted-form?help=1">Ask for help</a></span><?php endif; ?>
 </div>
 <p class="lede">Looking for something specific, like a binder in your size, a lift to an appointment or help with a form? Ask here. Members who can help offer a listing, and you'll be told when a matching item is listed.</p>
+<p class="hint">Need a hand with something, like taking in some trousers or doing your makeup for an event? <strong>Ask for help</strong>, and members who offer that skill are told.</p>
 
 <?php if ($mine): ?>
     <section class="admin-panel wide-panel">
@@ -222,7 +239,7 @@ render_header('Wanted');
         <?php foreach ($posts as $w): ?>
             <li>
                 <a class="wanted-item" href="wanted?id=<?= (int) $w['id'] ?>">
-                    <span class="wanted-title"><span class="kind kind-wanted">Wanted</span> <?= e($w['title']) ?></span>
+                    <span class="wanted-title"><?= is_help_request($w) ? '<span class="kind kind-help">Help wanted</span>' : '<span class="kind kind-wanted">Wanted</span>' ?> <?= e($w['title']) ?></span>
                     <span class="meta">
                         <?= e(category_name($w['category'])) ?><?= $w['size'] !== '' ? ' · size ' . e($w['size']) : '' ?>
                         <?= $w['area'] !== '' ? ' · ' . e($w['area']) : '' ?> · <?= e($w['display_name']) ?> · <?= e(nice_date($w['created_at'])) ?>

@@ -93,6 +93,7 @@ render_header($org['name']);
     $manageLinks = array_filter([
         'Edit profile' => $canEdit ? 'organisation-form?id=' . $orgId : null,
         'Activity' => !$preview && can_see_organisation_log($membership, (bool) $siteAdmin) ? 'organisation-log?id=' . $orgId : null,
+        'Impact' => !$preview && ($running || $siteAdmin) && impact_page_enabled() ? 'impact?org=' . $orgId : null,
         'View public profile' => $canPreview && !$preview ? 'organisation?id=' . $orgId . '&preview=1' : null,
     ]);
     ?>
@@ -180,6 +181,66 @@ render_header($org['name']);
         </div>
     <?php endif; ?>
 </section>
+
+<?php if (dropoffs_enabled() && ($canEdit || $running) && $org['status'] === 'approved'): // drop-offs (dropoff_lib.php) ?>
+    <?php $orgDropoffs = organisation_dropoffs($orgId); ?>
+    <section class="admin-panel wide-panel" id="org-dropoffs" aria-labelledby="org-dropoffs-title">
+        <h2 id="org-dropoffs-title">Drop-offs</h2>
+        <p class="hint">For members who can't meet in person: one leaves an item with you, and the other collects it with a code. You'll get a notification when something is left.</p>
+        <?php if (!empty($org['dropoff']) && ($orgHours = dropoff_hours_label(['days' => $org['dropoff_days'] ?? DROPOFF_EVERY_DAY, 'opens' => $org['dropoff_opens'] ?? null, 'closes' => $org['dropoff_closes'] ?? null])) !== ''): ?>
+            <p class="meta"><?= e($orgHours) ?>. Members can only choose a day you're open.</p>
+        <?php endif; ?>
+        <?php if ($orgDropoffs): ?>
+            <div class="table-wrap">
+                <table class="list-table">
+                    <thead><tr><th>Item</th><th>Where it's got to</th><th>Code</th><th>Hand it over</th></tr></thead>
+                    <tbody>
+                        <?php foreach ($orgDropoffs as $d): ?>
+                            <tr>
+                                <td><?= e($d['title']) ?></td>
+                                <td><?= $d['status'] === 'completed' ? 'Collected ' . e(nice_date((string) $d['recipient_completed_at']))
+                                    : ($d['proposer_completed_at'] !== null ? 'Left ' . e(nice_date((string) $d['proposer_completed_at'])) . ', waiting to be collected'
+                                    : 'On its way, by ' . e(dropoff_by_label((string) $d['starts_at']))) ?></td>
+                                <td><?= $d['status'] === 'completed' ? '—' : '<strong>' . e(dropoff_code_display((string) $d['dropoff_code'])) . '</strong>' ?></td>
+                                <td>
+                                    <?php if ($d['status'] === 'accepted' && $d['proposer_completed_at'] !== null): ?>
+                                        <form method="post" action="organisation-action" class="code-form">
+                                            <?= csrf_field() ?>
+                                            <input type="hidden" name="id" value="<?= $orgId ?>">
+                                            <input type="hidden" name="proposal_id" value="<?= (int) $d['id'] ?>">
+                                            <label class="sr-only" for="dropoff-code-<?= (int) $d['id'] ?>">The code they give you</label>
+                                            <input id="dropoff-code-<?= (int) $d['id'] ?>" name="code" maxlength="10" autocomplete="off" placeholder="Their code" required>
+                                            <button class="button small" name="action" value="dropoff_collected">Collected</button>
+                                        </form>
+                                    <?php else: ?>—<?php endif; ?>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+            <p class="hint">Ask for the code before handing anything over, and check it matches. The person collecting it can also mark it collected themselves.</p>
+        <?php else: ?>
+            <p class="meta"><?= !empty($org['dropoff']) ? 'Nothing on its way or waiting to be collected.' : 'Drop-offs are off.' ?></p>
+        <?php endif; ?>
+        <?php if ($canEdit): ?>
+            <details>
+                <summary><?= !empty($org['dropoff']) ? 'Change drop-off details' : 'Take drop-offs' ?></summary>
+                <form method="post" action="organisation-action">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="id" value="<?= $orgId ?>">
+                    <label class="check"><input type="checkbox" name="dropoff" value="1" <?= !empty($org['dropoff']) ? 'checked' : '' ?>> Members can leave items with us for someone to collect</label>
+                    <label for="org-dropoff-address">Where to leave them <span class="hint">needed: a venue name and address, shown only to the two members</span></label>
+                    <input id="org-dropoff-address" name="dropoff_address" maxlength="200" value="<?= e((string) ($org['dropoff_address'] ?? '')) ?>" placeholder="e.g. The Hub, 12 High Street, Gloucester">
+                    <label for="org-dropoff-notes">How it works <span class="hint">optional: who to ask, where to go</span></label>
+                    <input id="org-dropoff-notes" name="dropoff_notes" maxlength="500" value="<?= e((string) ($org['dropoff_notes'] ?? '')) ?>" placeholder="e.g. Ask at the front desk">
+                    <?= dropoff_hours_fields('org-dropoff', (int) ($org['dropoff_days'] ?? DROPOFF_EVERY_DAY), $org['dropoff_opens'] ?? null, $org['dropoff_closes'] ?? null) ?>
+                    <button class="button small" name="action" value="dropoff_settings">Save</button>
+                </form>
+            </details>
+        <?php endif; ?>
+    </section>
+<?php endif; ?>
 
 <?php if ($shownPeople || $canPeople): ?>
     <section class="organisation-people" aria-labelledby="org-people">

@@ -14,10 +14,10 @@ require __DIR__ . '/bootstrap.php';
 const ACCOUNT_ACTION_SECTIONS = [
     'profile' => 'profile', 'email' => 'profile',
     'privacy' => 'privacy', 'delete' => 'privacy',
-    'sizes' => 'sizes',
+    'sizes' => 'sizes', 'measurements' => 'sizes',
     'pause' => 'away', 'unpause' => 'away', 'away_message' => 'away',
     'muted' => 'muted',
-    'push_preferences' => 'notifications', 'email_preferences' => 'notifications', 'discreet' => 'notifications',
+    'push_preferences' => 'notifications', 'email_preferences' => 'notifications', 'discreet' => 'notifications', 'help_alerts' => 'notifications', 'quiet_hours' => 'notifications',
     'discord_dm' => 'notifications', 'discord_dm_test' => 'notifications',
     'password' => 'password',
     'signout_device' => 'security', 'signout_others' => 'security',
@@ -52,6 +52,7 @@ $profile = [
     'profile_area_visible' => (int) $user['profile_area_visible'],
     'show_last_seen' => (int) $user['show_last_seen'],
     'read_receipts' => (int) ($user['read_receipts'] ?? 0),
+    'swap_match_searches' => (int) ($user['swap_match_searches'] ?? 0),
     'size_clothing' => $user['size_clothing'] ?? '',
     'size_shoes' => $user['size_shoes'] ?? '',
     'size_gear' => $user['size_gear'] ?? '',
@@ -132,6 +133,7 @@ if (is_post()) {
                 'profile_area_visible' => !empty($_POST['profile_area_visible']) ? 1 : 0,
                 'show_last_seen' => !empty($_POST['show_last_seen']) ? 1 : 0,
                 'read_receipts' => feature_on('read_receipts') ? (!empty($_POST['read_receipts']) ? 1 : 0) : (int) ($user['read_receipts'] ?? 0),
+                'swap_match_searches' => swap_matches_enabled() ? (!empty($_POST['swap_match_searches']) ? 1 : 0) : (int) ($user['swap_match_searches'] ?? 0),
             ] + $profile;
             // Badges: the ones on the form that aren't ticked are hidden; ones not on the form keep
             // their setting (they weren't earned then). "Hide all" hides every badge, now and later.
@@ -145,11 +147,11 @@ if (is_post()) {
                 $hiddenBadges = (string) ($user['hidden_badges'] ?? ''); // not on the form: keep what they chose
             }
             db()->prepare(
-                'UPDATE users SET profile_area_visible = ?, show_last_seen = ?, read_receipts = ?, hidden_badges = ?,
+                'UPDATE users SET profile_area_visible = ?, show_last_seen = ?, read_receipts = ?, hidden_badges = ?, swap_match_searches = ?,
                     last_seen_at = CASE WHEN ? = 1 THEN UTC_TIMESTAMP() ELSE NULL END WHERE id = ?'
             )->execute([
                 $profile['profile_area_visible'], $profile['show_last_seen'], $profile['read_receipts'], mb_substr($hiddenBadges, 0, 255),
-                $profile['show_last_seen'], $uid,
+                $profile['swap_match_searches'], $profile['show_last_seen'], $uid,
             ]);
             flash('success', 'Your privacy choices are saved.');
             redirect(account_url('privacy', 'privacy-choices'));
@@ -164,6 +166,19 @@ if (is_post()) {
                 ->execute([...array_values($sizes), $uid]);
             flash('success', array_filter($sizes) ? 'Your sizes are saved. “Fits me” on the browse page uses them.' : 'Saved. You haven\'t chosen any sizes.');
             redirect(account_url('sizes'));
+
+        case 'measurements':
+            // A well-fitting garment's measurements, for "Fits me" (measure_lib.php).
+            [$measured, $measureErrors] = submitted_measurements($_POST, ['chest', 'waist', 'inside_leg']);
+            if ($measureErrors) {
+                flash('error', implode(' ', $measureErrors));
+                redirect(account_url('sizes', 'measurements'));
+            }
+            $_SESSION['measure_unit'] = ($_POST['meas_unit'] ?? '') === 'in' ? 'in' : 'cm';
+            $measuredJson = encode_member_measurements($measured);
+            db()->prepare('UPDATE users SET measurements = ? WHERE id = ?')->execute([$measuredJson, $uid]);
+            flash('success', $measuredJson !== '' ? 'Your measurements are saved. “Fits me” also shows clothing with measurements close to these.' : 'Your measurements are cleared.');
+            redirect(account_url('sizes', 'measurements'));
 
         case 'email':
             $newEmail = input($_POST, 'email', 254);
@@ -199,6 +214,30 @@ if (is_post()) {
                 redirect(email_verification_required() && $verifyAgain ? 'account-status' : account_url('profile', 'email'));
             }
             break;
+
+        case 'help_alerts':
+            // "Someone needs help with a skill you offer" (help requests, wanted_lib.php).
+            $on = !empty($_POST['help_alerts']);
+            db()->prepare('UPDATE users SET help_alerts = ? WHERE id = ?')->execute([$on ? 1 : 0, $uid]);
+            flash('success', $on ? 'You\'ll be told when someone asks for help with a skill you offer.' : 'You won\'t be told about new help requests.');
+            redirect(account_url('notifications', 'help-alerts'));
+
+        case 'quiet_hours':
+            // No push alerts or Discord messages between two times (quiet_lib.php).
+            $quietOn = !empty($_POST['quiet_on']);
+            $quietFrom = input($_POST, 'quiet_from', 5);
+            $quietUntil = input($_POST, 'quiet_until', 5);
+            $validTime = static fn (string $t): bool => (bool) preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $t);
+            if ($quietOn && (!$validTime($quietFrom) || !$validTime($quietUntil) || $quietFrom === $quietUntil)) {
+                flash('error', 'Choose when quiet hours start and end (two different times).');
+                redirect(account_url('notifications', 'quiet-hours'));
+            }
+            db()->prepare('UPDATE users SET quiet_from = ?, quiet_until = ?, quiet_held = 0 WHERE id = ?')
+                ->execute([$quietOn ? $quietFrom : null, $quietOn ? $quietUntil : null, $uid]);
+            flash('success', $quietOn
+                ? 'Quiet hours are on, from ' . quiet_hours_label($quietFrom, $quietUntil) . '. You\'ll get one alert afterwards summing up what arrived.'
+                : 'Quiet hours are off.');
+            redirect(account_url('notifications', 'quiet-hours'));
 
         case 'discreet':
             $on = !empty($_POST['discreet_mode']);
@@ -536,6 +575,15 @@ render_header($section === 'profile' ? 'Your account' : ACCOUNT_SECTIONS[$sectio
         <button type="submit" class="button" data-size-save>Save my sizes</button>
     </form>
 
+    <form method="post" class="admin-panel" id="measurements">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="measurements">
+        <h2>My measurements <?= help_tip('My measurements', 'Optional and private. Measure something that fits you well, laid flat. “Fits me” then also shows clothing whose measurements are within about 2.5 cm of these, whatever size is on the label.', 'sizes') ?></h2>
+        <p class="hint">Sizes vary between brands. Lay a top and a pair of trousers that fit you well on a flat surface and measure them. Listings with measurements within about 2.5 cm (an inch) of yours count as fitting you. Leave any blank.</p>
+        <?= measurement_fields(['chest', 'waist', 'inside_leg'], member_measurements($user), (string) ($_SESSION['measure_unit'] ?? 'cm'), 'my-meas') ?>
+        <button type="submit" class="button">Save my measurements</button>
+    </form>
+
     <?php
     // Saved searches that use these sizes ("In my sizes").
     $sizeAlerts = [];
@@ -750,6 +798,38 @@ render_header($section === 'profile' ? 'Your account' : ACCOUNT_SECTIONS[$sectio
         <?php endforeach; ?>
         <button type="submit" class="button">Save email preferences</button>
     </form>
+
+    <?php if (quiet_hours_enabled()): $quietSet = !empty($user['quiet_from']) && !empty($user['quiet_until']); ?>
+        <form method="post" class="admin-panel" id="quiet-hours">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="quiet_hours">
+            <h2>Quiet hours <?= $quietSet ? '<span class="tag">' . e(quiet_hours_label((string) $user['quiet_from'], (string) $user['quiet_until'])) . '</span>' : '' ?></h2>
+            <p class="hint">No push alerts or Discord messages between these times. Notifications still arrive here as usual, and when quiet hours end you get one alert saying how many came in. Emails aren't affected.</p>
+            <label class="check"><input type="checkbox" name="quiet_on" value="1" <?= $quietSet ? 'checked' : '' ?>> Use quiet hours</label>
+            <div class="quiet-times">
+                <div>
+                    <label for="quiet-from">From</label>
+                    <select id="quiet-from" name="quiet_from"><?= quiet_time_options($quietSet ? (string) $user['quiet_from'] : '22:00') ?></select>
+                </div>
+                <div>
+                    <label for="quiet-until">Until</label>
+                    <select id="quiet-until" name="quiet_until"><?= quiet_time_options($quietSet ? (string) $user['quiet_until'] : '07:00') ?></select>
+                </div>
+            </div>
+            <button type="submit" class="button small">Save</button>
+        </form>
+    <?php endif; ?>
+
+    <?php if (wanted_enabled()): ?>
+        <form method="post" class="admin-panel" id="help-alerts">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="help_alerts">
+            <h2>Help requests</h2>
+            <p class="hint">When someone asks for help with a skill, such as alterations or makeup, members who list that skill as a time-swap get a notification here, at most one a day.</p>
+            <label class="check"><input type="checkbox" name="help_alerts" value="1" <?= !empty($user['help_alerts']) ? 'checked' : '' ?>> Tell me when someone asks for help with a skill I offer</label>
+            <button type="submit" class="button small">Save</button>
+        </form>
+    <?php endif; ?>
 
     <?php if (discord_dm_ready() && !empty($user['discord_id']) && !empty($user['discord_role_ok'])): ?>
         <section class="admin-panel" id="discord-messages">
@@ -1015,6 +1095,13 @@ render_header($section === 'profile' ? 'Your account' : ACCOUNT_SECTIONS[$sectio
         </label>
         <p class="hint">Off unless you switch it on. When both you and the person you're talking to have it on, you each see “Seen” under your latest message once the other has read it. If either of you has it off, neither sees it.</p>
         <?php else: ?><input type="hidden" name="read_receipts" value="<?= $profile['read_receipts'] ? '1' : '' ?>"><?php endif; ?>
+        <?php if (swap_matches_enabled()): ?>
+        <label class="check">
+            <input type="checkbox" name="swap_match_searches" value="1" <?= $profile['swap_match_searches'] ? 'checked' : '' ?>>
+            Let my saved searches suggest swaps
+        </label>
+        <p class="hint">Off unless you switch it on. When it's on, a member whose swap listing matches one of your saved searches may see you as a <a href="swap-matches">swap match</a>, if you also have something they're looking for. They're told you're “looking for something like this”, never what your search is. Your wanted posts are public, so they always count.</p>
+        <?php endif; ?>
 
         <?php if (feature_on('badges')): $earnedBadges = array_diff_key(badge_rules(badge_facts($user)), array_flip(site_disabled_badges())); $hiddenNow = hidden_badges($user); ?>
         <fieldset class="badge-settings">

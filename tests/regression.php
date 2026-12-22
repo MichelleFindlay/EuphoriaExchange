@@ -46,6 +46,16 @@ require __DIR__ . '/../UPLOAD/lib/members/trust_lib.php';
 require __DIR__ . '/../UPLOAD/lib/members/badges_lib.php';
 require __DIR__ . '/../UPLOAD/lib/demo/demo_lib.php';
 require __DIR__ . '/../UPLOAD/lib/community/organisation_lib.php';
+require __DIR__ . '/../UPLOAD/lib/community/dropoff_lib.php';
+require __DIR__ . '/../UPLOAD/lib/community/timeswap_lib.php';
+require __DIR__ . '/../UPLOAD/lib/community/impact_lib.php';
+require __DIR__ . '/../UPLOAD/lib/listings/insights_lib.php';
+require __DIR__ . '/../UPLOAD/lib/core/jobs_lib.php';
+require __DIR__ . '/../UPLOAD/lib/core/admin_digest_lib.php';
+require_once __DIR__ . '/../UPLOAD/lib/core/audit_lib.php';
+require __DIR__ . '/../UPLOAD/lib/listings/measure_lib.php';
+require __DIR__ . '/../UPLOAD/lib/listings/swap_match_lib.php';
+require __DIR__ . '/../UPLOAD/lib/notify/quiet_lib.php';
 
 $checks = 0;
 $assert = static function (bool $condition, string $message) use (&$checks): void {
@@ -1315,5 +1325,157 @@ $assert(str_contains($twoCats, 'prop-box mood-peek') && !str_contains($twoCats, 
     && !str_contains(bookshelf_cat('tabby', '', 'rocket'), 'prop-rocket'), 'only known props and moods reach the cat\'s classes');
 $assert(isset(FEATURE_SWITCHES['site_cat']) && str_contains((string) file_get_contents(dirname(__DIR__) . '/UPLOAD/offline.html'), 'id="offline-cat"'),
     'admins can switch off the cat around the site, and the offline page has one');
+
+// Drop-offs: collection codes are easy to read out and type back.
+$dropCode = dropoff_new_code();
+$assert(strlen($dropCode) === DROPOFF_CODE_LENGTH && dropoff_code_valid($dropCode) && strpbrk($dropCode, '01OIL') === false,
+    'drop-off codes use only letters and numbers that can\'t be mixed up');
+$assert(dropoff_code_valid('k7q m4t') && dropoff_code_valid('K7Q-M4T') && !dropoff_code_valid('K7QM4') && !dropoff_code_valid('K7QM40'),
+    'a typed drop-off code can be in lower case, with a space or dash, but must be the right letters');
+$assert(dropoff_code_display('K7QM4T') === 'K7Q M4T' && dropoff_code_display(null) === '', 'drop-off codes show in two halves');
+$dropNow = (new DateTimeImmutable('2026-12-14 10:00', site_tz()))->getTimestamp();
+$dropBy = dropoff_by_from_input('2026-12-15', $dropNow);
+$assert($dropBy !== null && (new DateTimeImmutable($dropBy, new DateTimeZone('UTC')))->setTimezone(site_tz())->format('Y-m-d H:i') === '2026-12-15 20:00'
+    && dropoff_by_from_input('2026-12-14', $dropNow) !== null && dropoff_by_from_input('2026-12-13', $dropNow) === null
+    && dropoff_by_from_input('2027-03-01', $dropNow) === null && dropoff_by_from_input('2026-02-30', $dropNow) === null
+    && dropoff_by_from_input('tomorrow', $dropNow) === null, 'a drop-off is left by 8pm on a real day from today to 60 days ahead');
+$assert(is_dropoff(['handover' => 'dropoff']) && !is_dropoff(['handover' => 'meet']) && !is_dropoff([]),
+    'plans from before drop-offs are meet-ups');
+
+// Time-swap hours: forgiving input, tidy labels.
+$assert(time_minutes_from_input('1.5') === 90 && time_minutes_from_input('1,5') === 90 && time_minutes_from_input('.5') === 30
+    && time_minutes_from_input('1:30') === 90 && time_minutes_from_input(' 2 ') === 120 && time_minutes_from_input('0.33') === 20
+    && time_minutes_from_input('10') === 600, 'time-swap hours take 1.5, 1,5, .5 or 1:30, rounded to 5 minutes');
+$assert(time_minutes_from_input('0.1') === null && time_minutes_from_input('11') === null && time_minutes_from_input('') === null
+    && time_minutes_from_input('.') === null && time_minutes_from_input('an hour') === null && time_minutes_from_input('1:75') === null,
+    'time-swap hours under 15 minutes, over 10 hours or not a number are refused');
+$assert(time_hours_label(90) === '1h 30m' && time_hours_label(45) === '45m' && time_hours_label(360) === '6h' && time_hours_label(0) === '0h',
+    'time-swap hours read as 1h 30m, 45m or 6h');
+$assert(time_balance_text(['gave' => 360, 'received' => 240]) === 'gave 6h · received 4h', 'the time-swap balance reads "gave 6h · received 4h"');
+
+// Report outcome templates.
+$assert(parse_report_note_templates("  Warned them \n\nWarned them\r\nNo   rule broken\n") === ['Warned them', 'No rule broken']
+    && count(parse_report_note_templates(implode("\n", range(1, 30)))) === REPORT_NOTE_TEMPLATES_MAX
+    && count(REPORT_NOTE_TEMPLATES) <= REPORT_NOTE_TEMPLATES_MAX, 'report note templates are tidied, kept unique and capped');
+
+// Listing insights: tips only where they help, and at most three.
+$noBench = ['more' => 0.0, 'fewer' => 0.0, 'more_n' => 0, 'fewer_n' => 0];
+$insightStats = ['views' => 30, 'views_week' => 5, 'saves' => 0, 'enquirers' => 0, 'offers' => 0, 'photos' => 1, 'days_live' => 5];
+$weakTips = listing_insight_tips(['kind' => 'sell', 'size' => '', 'description' => 'Top'], $insightStats, $noBench, true);
+$assert(count($weakTips) === 3 && str_contains($weakTips[0], '3 or more photos') && str_contains($weakTips[0], 'Yours has 1.'),
+    'a listing with one photo, no size and a short description gets three tips, photos first');
+$goodTips = listing_insight_tips(['kind' => 'sell', 'size' => 'UK_12', 'description' => str_repeat('Lovely soft jumper. ', 6)],
+    ['photos' => 4, 'enquirers' => 2] + $insightStats, $noBench, true);
+$assert($goodTips === [], 'a full listing that people message gets no tips');
+$benchTips = listing_insight_tips(['kind' => 'swap', 'size' => 'UK_12', 'description' => str_repeat('x', 100)],
+    ['photos' => 2, 'enquirers' => 1] + $insightStats, ['more' => 0.6, 'fewer' => 0.3, 'more_n' => 40, 'fewer_n' => 40], false);
+$assert(count($benchTips) === 1 && str_contains($benchTips[0], 'about 2.0 times as many'), 'the photo tip quotes the site\'s own figures when there are enough');
+$assert(listing_insight_tips(['kind' => 'swap', 'size' => '', 'description' => str_repeat('x', 100)],
+    ['photos' => 2, 'enquirers' => 1] + $insightStats, ['more' => 0.3, 'fewer' => 0.3, 'more_n' => 40, 'fewer_n' => 40], false) === [],
+    'no photo tip when photos made no difference here');
+
+// The impact page never shows small numbers that could pick someone out.
+$impactTotals = ['rehomed' => 3, 'free' => 0, 'swapped' => 12, 'donated' => 2500, 'donations' => 2, 'hours' => 600, 'sessions' => 7];
+$assert(impact_value('rehomed', $impactTotals) === 'Fewer than 5' && impact_value('free', $impactTotals) === '0'
+    && impact_value('swapped', $impactTotals) === '12' && impact_value('rehomed', $impactTotals, true) === '3',
+    'impact figures from 1 to 4 show as "Fewer than 5", except to the organisation itself');
+$assert(impact_value('donated', $impactTotals) === 'Fewer than 5 donations' && impact_value('hours', $impactTotals) === '10',
+    'impact money and hours are hidden by how many donations or sessions are behind them');
+$assert(!array_key_exists('members', impact_measures(true)) && array_key_exists('members', impact_measures(false)),
+    'an organisation\'s impact leaves out site-wide measures');
+
+// The weekly admin summary.
+$mondayMorning = (new DateTimeImmutable('2026-12-21 ' . sprintf('%02d', DAILY_JOB_HOUR) . ':05', site_tz()));
+$thisWeek = $mondayMorning->format('o-W');
+$assert(admin_digest_due($mondayMorning->getTimestamp(), '') && !admin_digest_due($mondayMorning->getTimestamp(), $thisWeek)
+    && !admin_digest_due($mondayMorning->modify('-2 hours')->getTimestamp(), '2026-51')
+    && admin_digest_due($mondayMorning->modify('+2 days')->getTimestamp(), '2026-51')
+    && !admin_digest_due($mondayMorning->modify('-1 day')->getTimestamp(), '2026-51'),
+    'the admin summary goes once a week, from Monday\'s daily-job hour, catching up later in the week if missed');
+$digestSummary = ['new_members' => 1, 'new_listings' => 4, 'exchanges' => 0, 'members_waiting' => 2, 'listings_waiting' => 0,
+    'organisations_waiting' => 0, 'open_reports' => 3, 'unclaimed_reports' => 1, 'oldest_report_days' => 5, 'failed_messages' => 0,
+    'cron_running' => 1, 'health' => ['Worth a look: HTTPS'], 'update' => 'v9.9.9'];
+$digest = admin_digest_text($digestSummary, 'Sam', 'Test Exchange', 'https://example.org/admin');
+$assert(str_contains($digest, '- 1 new member') && str_contains($digest, '- 4 new listings') && str_contains($digest, '- 2 members to approve')
+    && str_contains($digest, '3 open reports (1 not claimed by anyone), the oldest from 5 days ago') && !str_contains($digest, 'listings to review')
+    && str_contains($digest, 'An update is available: v9.9.9.') && str_contains($digest, 'Worth a look: HTTPS')
+    && !str_contains($digest, 'Cron isn') && str_contains($digest, 'https://example.org/admin'), 'the admin summary lists the week and only what needs doing');
+$quiet = admin_digest_text(['members_waiting' => 0, 'open_reports' => 0, 'update' => '', 'health' => []] + $digestSummary, 'Sam', 'Test Exchange', 'x');
+$assert(str_contains($quiet, 'Nothing is waiting for the team.') && str_contains($quiet, 'all clear'), 'a quiet week says so');
+
+$assert(isset(FEATURE_SWITCHES['dropoffs'], FEATURE_SWITCHES['time_hours'], FEATURE_SWITCHES['listing_insights'], FEATURE_SWITCHES['impact_page'])
+    && in_array('dropoff', MEMBER_NOTIFICATION_TYPES, true) && in_array('help_request', MEMBER_NOTIFICATION_TYPES, true)
+    && in_array('time_hours', MEMBER_NOTIFICATION_TYPES, true), 'the new features have switches and notification types');
+
+// Drop-off opening hours.
+$assert(dropoff_days_label(DROPOFF_EVERY_DAY) === 'every day' && dropoff_days_label(0) === 'no days'
+    && dropoff_days_label(31) === 'Mon–Fri' && dropoff_days_label(2 | 8 | 32) === 'Tue, Thu and Sat'
+    && dropoff_days_label(1 | 2 | 4 | 64) === 'Mon–Wed and Sun', 'opening days read as "Mon–Fri" or a list');
+$assert(dropoff_hours_label(['days' => DROPOFF_EVERY_DAY]) === ''
+    && dropoff_hours_label(['days' => 31, 'opens' => '10:00:00', 'closes' => '16:00:00']) === 'Open Mon–Fri, 10:00–16:00'
+    && dropoff_hours_label(['days' => DROPOFF_EVERY_DAY, 'closes' => '17:30']) === 'Open every day, until 17:30',
+    'opening hours show only when they say something');
+[$hDays, $hOpens, $hCloses, $hError] = dropoff_hours_from_input(['open_days' => ['1', '3', '9', 'x'], 'opens' => '09:30', 'closes' => '']);
+$assert($hDays === (1 | 4) && $hOpens === '09:30' && $hCloses === null && $hError === '', 'opening hours are read from the form, ignoring junk days');
+$assert(dropoff_hours_from_input(['opens' => '09:00'])[3] !== ''
+    && dropoff_hours_from_input(['open_days' => ['1'], 'opens' => '9am'])[3] !== ''
+    && dropoff_hours_from_input(['open_days' => ['1'], 'opens' => '16:00', 'closes' => '10:00'])[3] !== '',
+    'opening hours need a day, real times, and closing after opening');
+$weekdays = ['days' => 31];
+$assert(dropoff_point_open_on($weekdays, '2026-12-14') && !dropoff_point_open_on($weekdays, '2026-12-19')
+    && dropoff_point_open_on(['days' => DROPOFF_EVERY_DAY], '2026-12-20') && !dropoff_point_open_on($weekdays, 'soon'),
+    'a weekday drop-off point is closed at the weekend');
+$assert(dropoff_open_day_before($weekdays, '2026-12-20') === '2026-12-18' && dropoff_open_day_before($weekdays, '2026-12-16') === '2026-12-16'
+    && dropoff_open_day_before(['days' => 0], '2026-12-16') === null, 'a closed day suggests the last open day before it');
+$dropClose = dropoff_by_from_input('2026-12-15', $dropNow, '16:00:00');
+$assert($dropClose !== null && (new DateTimeImmutable($dropClose, new DateTimeZone('UTC')))->setTimezone(site_tz())->format('H:i') === '16:00',
+    'a drop-off is left by the point\'s closing time');
+
+// Measurements.
+$assert(measurement_mm('52') === 520 && measurement_mm('52,5') === 525 && measurement_mm('20.5', 'in') === 521
+    && measurement_mm('20"') === 508 && measurement_mm('52cm', 'in') === 520 && measurement_mm('') === null
+    && measurement_mm('about 50') === false && measurement_mm('-5') === false, 'measurements are read in cm or inches');
+$assert(measurement_label(520) === '52 cm (20½ in)' && measurement_label(508) === '51 cm (20 in)', 'measurements show in both units');
+[$mValues, $mErrors] = submitted_measurements(['meas_unit' => 'in', 'meas_chest' => '20', 'meas_waist' => 'wide', 'meas_inside_leg' => '2', 'meas_length' => ''], ['chest', 'waist', 'inside_leg', 'length', 'nonsense']);
+$assert($mValues === ['chest' => 508, 'waist' => null, 'inside_leg' => null, 'length' => null]
+    && isset($mErrors['waist'], $mErrors['inside_leg']) && !isset($mErrors['chest'], $mErrors['length']),
+    'submitted measurements are checked for numbers and sensible sizes');
+$assert(measurements_for('clothing', 'trousers') === ['waist', 'inside_leg', 'length'] && measurements_for('home', 'kitchen') === [],
+    'each kind of clothing has its own measurements');
+$memberMeas = member_measurements(['measurements' => encode_member_measurements(['chest' => 510, 'waist' => null, 'length' => 700])]);
+$assert($memberMeas === ['chest' => 510] && member_measurements(['measurements' => '{bad']) === [] && member_measurements(null) === [],
+    'only matchable saved measurements are kept');
+$assert(measurements_fit(['chest' => 530, 'length' => 900], ['chest' => 510]) && !measurements_fit(['chest' => 540], ['chest' => 510])
+    && !measurements_fit(['waist' => 400], ['chest' => 510]) && !measurements_fit(['chest' => 510, 'waist' => 300], ['chest' => 510, 'waist' => 400]),
+    'a listing fits when every shared measurement is close, and it shares at least one');
+$assert(listing_fits_measurements(['category' => 'clothing', 'meas_chest' => 520], ['measurements' => '{"chest":510}'])
+    && !listing_fits_measurements(['category' => 'home', 'meas_chest' => 520], ['measurements' => '{"chest":510}']),
+    'measurements only count for clothing and gear');
+[$mSql, $mParams] = measurement_fit_filter(['measurements' => '{"chest":510}']);
+$assert(str_contains($mSql, 'l.meas_chest BETWEEN ? AND ?') && $mParams === ['clothing', 'gear', 485, 535]
+    && measurement_fit_filter([]) === ['', []], 'Fits me can search by measurements');
+
+// Quiet hours.
+$assert(quiet_time_inside('23:00', '22:00', '07:00') && quiet_time_inside('06:59:00', '22:00:00', '07:00:00')
+    && !quiet_time_inside('07:00', '22:00', '07:00') && !quiet_time_inside('12:00', '22:00', '07:00')
+    && quiet_time_inside('13:30', '13:00', '14:00') && !quiet_time_inside('14:00', '13:00', '14:00')
+    && !quiet_time_inside('10:00', '10:00', '10:00'), 'quiet hours can cross midnight');
+$assert(quiet_hours_label('22:00:00', '07:00:00') === '10pm to 7am' && quiet_hours_label('00:30', '12:45') === '12:30am to 12:45pm',
+    'quiet hours read like "10pm to 7am"');
+$assert(quiet_summary_text(1)[0] === '1 notification while it was quiet' && quiet_summary_text(4)[0] === '4 notifications while it was quiet',
+    'the quiet hours summary counts what arrived');
+
+// Word list testing.
+$wordTest = word_list_test('Selling my spare syringes and a binder, plus some sparkly leggings', ['syringes', 'spa'], ['binder', 'legging']);
+$assert($wordTest['banned'] === ['syringes'] && $wordTest['review'] === ['binder'] && in_array('spa', $wordTest['partial'], true)
+    && in_array('legging', $wordTest['partial'], true) && !in_array('syringes', $wordTest['partial'], true),
+    'the word list tester shows what would stop a listing, hold it for review, or only appears inside a longer word');
+
+// Admin history labels, swap matches and the new switches.
+$assert(admin_action_label('approve_member') === 'Approved member' && admin_action_label('something_new') === 'Something new',
+    'staff actions have readable names');
+$assert(swap_match_reasons([]) === '' && swap_match_reasons(['a']) === 'a' && swap_match_reasons(['a', 'b', 'c']) === 'a, b and c',
+    'swap match reasons read as a list');
+$assert(isset(FEATURE_SWITCHES['swap_matches'], FEATURE_SWITCHES['quiet_hours']), 'swap matches and quiet hours have switches');
 
 fwrite(STDOUT, "Passed {$checks} regression checks.\n");

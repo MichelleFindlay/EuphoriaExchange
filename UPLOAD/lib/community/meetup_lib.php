@@ -144,6 +144,9 @@ function thread_meetup_proposals(int $listingId, int $firstUser, int $secondUser
  */
 function render_proposal_card(array $proposal, array $view): string
 {
+    if (is_dropoff($proposal)) {
+        return render_dropoff_card($proposal, $view);
+    }
     $id = (int) $proposal['id'];
     $status = (string) $proposal['status'];
     $byMe = (int) $proposal['proposer_id'] === (int) $view['me'];
@@ -174,6 +177,76 @@ function render_proposal_card(array $proposal, array $view): string
         }
     } elseif ($status === 'accepted') {
         $html .= '<p class="offer-card-actions"><a class="button small ghost" href="meetup-plan-calendar?id=' . $id . '">Add to calendar</a></p>';
+    }
+    return $html . '</div>';
+}
+
+/**
+ * A drop-off as a card in the conversation (see lib/community/dropoff_lib.php): where and by when,
+ * then "I've left it" for the lister, and the collection code with "I've collected it" for the
+ * other member once it's been left. $view as for render_proposal_card().
+ */
+function render_dropoff_card(array $proposal, array $view): string
+{
+    $id = (int) $proposal['id'];
+    $status = (string) $proposal['status'];
+    $byMe = (int) $proposal['proposer_id'] === (int) $view['me'];
+    $left = $proposal['proposer_completed_at'] !== null;
+    $other = (string) $view['other_name'];
+    $statusLabel = match (true) {
+        $status === 'pending' => 'Waiting for an answer',
+        $status === 'accepted' && $left => 'Left, waiting to be collected',
+        $status === 'accepted' => 'Agreed',
+        $status === 'completed' => 'Collected',
+        $status === 'declined' => 'Declined',
+        default => 'Cancelled',
+    };
+    $point = $status === 'accepted' || $status === 'pending' ? dropoff_point_for($proposal) : null;
+    $hours = $point ? dropoff_hours_label($point) : '';
+    $html = '<div class="offer-card proposal-card dropoff-card proposal-card-' . e($status) . '" id="proposal-' . $id . '" data-proposal-id="' . $id . '" data-proposal-status="' . e($status) . '">'
+        . '<div class="offer-card-head"><span class="proposal-card-icon" aria-hidden="true">📦</span><div class="offer-card-text">'
+        . '<p class="offer-card-who"><strong>' . e($byMe ? 'You' : $other) . '</strong> offered to leave it for ' . ($byMe ? e($other) : 'you') . ' to collect</p>'
+        . '<p class="proposal-card-when"><strong>By ' . e(dropoff_by_label((string) $proposal['starts_at'])) . '</strong></p>'
+        . '<p class="offer-card-item">' . e((string) $proposal['meetup_name']) . ', ' . e((string) $proposal['location']) . '</p>'
+        . ($hours !== '' ? '<p class="meta dropoff-card-hours">' . e($hours) . '</p>' : '')
+        . ($point && trim($point['notes']) !== '' ? '<p class="meta">' . e(trim($point['notes'])) . '</p>' : '')
+        . ((string) ($proposal['note'] ?? '') !== '' ? '<p class="proposal-card-note">' . nl2br(e((string) $proposal['note'])) . '</p>' : '')
+        . '<p class="offer-card-status"><span class="tag offer-status-tag">' . e($statusLabel) . '</span></p>';
+    // The code: the collector needs it once it's there; the lister can see it to pass on if asked.
+    if ($status === 'accepted' && ($left || $byMe)) {
+        $html .= '<p class="dropoff-code">Collection code <strong>' . e(dropoff_code_display((string) $proposal['dropoff_code'])) . '</strong></p>';
+    }
+    $html .= '</div></div>';
+    $hidden = $view['csrf']
+        . '<input type="hidden" name="listing_id" value="' . (int) $view['listing_id'] . '">'
+        . '<input type="hidden" name="with_id" value="' . (int) $view['with_id'] . '">'
+        . '<input type="hidden" name="proposal_id" value="' . $id . '">'
+        . '<input type="hidden" name="from_card" value="1">';
+    if (!empty($view['blocked'])) {
+        return $html . '</div>';
+    }
+    if ($status === 'pending') {
+        $html .= $byMe
+            ? '<form method="post" action="meetup-proposal" class="offer-card-actions">' . $hidden
+                . '<button class="button small ghost" name="action" value="cancel">Cancel</button></form>'
+                . '<p class="offer-card-note">Waiting for ' . e($other) . ' to answer.</p>'
+            : '<form method="post" action="meetup-proposal" class="offer-card-actions">' . $hidden
+                . '<button class="button small ghost" name="action" value="decline">Decline<span class="sr-only"> the drop-off</span></button>'
+                . '<button class="button small" name="action" value="accept">Accept<span class="sr-only"> the drop-off</span></button></form>';
+    } elseif ($status === 'accepted') {
+        if ($byMe && !$left) {
+            $html .= '<form method="post" action="meetup-proposal" class="offer-card-actions">' . $hidden
+                . '<button class="button small ghost" name="action" value="cancel">Cancel</button>'
+                . '<button class="button small" name="action" value="complete">I\'ve left it</button></form>'
+                . '<p class="offer-card-note">' . e($other) . ' gets the collection code once you\'ve left it.</p>';
+        } elseif ($byMe) {
+            $html .= '<p class="offer-card-note">Waiting for ' . e($other) . ' to collect it.</p>';
+        } elseif ($left) {
+            $html .= '<form method="post" action="meetup-proposal" class="offer-card-actions">' . $hidden
+                . '<button class="button small" name="action" value="complete">I\'ve collected it</button></form>';
+        } else {
+            $html .= '<p class="offer-card-note">Waiting for ' . e($other) . ' to leave it. You\'ll get the collection code then.</p>';
+        }
     }
     return $html . '</div>';
 }
@@ -588,7 +661,19 @@ function validate_meetup(array $in): array
         'end_time'       => null,
         'repeat_from'    => null,
         'repeat_until'   => null,
+        // Only a place can take drop-offs (dropoff_lib.php).
+        'dropoff'        => $kind === 'place' && !empty($in['dropoff']) ? 1 : 0,
+        'dropoff_notes'  => $kind === 'place' ? input($in, 'dropoff_notes', 500) : '',
+        'dropoff_days'   => DROPOFF_EVERY_DAY,
+        'dropoff_opens'  => null,
+        'dropoff_closes' => null,
     ];
+    if ($kind === 'place' && $data['dropoff']) {
+        [$data['dropoff_days'], $data['dropoff_opens'], $data['dropoff_closes'], $hoursError] = dropoff_hours_from_input($in);
+        if ($hoursError !== '') {
+            $errors['dropoff_hours'] = $hoursError;
+        }
+    }
     if (!isset(MEETUP_KINDS[$kind])) {
         $errors['kind'] = 'Choose an event or a place.';
     }
@@ -680,7 +765,8 @@ function meetup_form_values(?array $m): array
         return [
             'id' => 0, 'kind' => 'event', 'name' => '', 'location' => '', 'description' => '', 'schedule_note' => '',
             'repeat_rule' => 'none', 'starts_at' => '', 'ends_at' => '', 'repeat_weekday' => '', 'repeat_week' => '',
-            'start_time' => '', 'end_time' => '', 'repeat_from' => '', 'repeat_until' => '',
+            'start_time' => '', 'end_time' => '', 'repeat_from' => '', 'repeat_until' => '', 'dropoff' => '', 'dropoff_notes' => '',
+            'dropoff_days' => DROPOFF_EVERY_DAY, 'dropoff_opens' => null, 'dropoff_closes' => null,
         ];
     }
     return [
@@ -690,5 +776,8 @@ function meetup_form_values(?array $m): array
         'repeat_weekday' => (string) ($m['repeat_weekday'] ?? ''), 'repeat_week' => (string) ($m['repeat_week'] ?? ''),
         'start_time' => hm($m['start_time']), 'end_time' => hm($m['end_time']),
         'repeat_from' => (string) ($m['repeat_from'] ?? ''), 'repeat_until' => (string) ($m['repeat_until'] ?? ''),
+        'dropoff' => !empty($m['dropoff']) ? '1' : '', 'dropoff_notes' => (string) ($m['dropoff_notes'] ?? ''),
+        'dropoff_days' => (int) ($m['dropoff_days'] ?? DROPOFF_EVERY_DAY), 'dropoff_opens' => $m['dropoff_opens'] ?? null,
+        'dropoff_closes' => $m['dropoff_closes'] ?? null,
     ];
 }

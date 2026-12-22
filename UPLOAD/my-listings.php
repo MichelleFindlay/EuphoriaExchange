@@ -9,6 +9,7 @@ $stmt = db()->prepare(
         (SELECT COUNT(*) FROM messages m WHERE m.listing_id = l.id AND m.recipient_id = l.user_id AND m.read_at IS NULL) AS unread,
         (SELECT d.amount_pence FROM charity_donations d WHERE d.listing_id = l.id LIMIT 1) AS donation_amount_pence,
         (SELECT COUNT(*) FROM saved_listings s WHERE s.listing_id = l.id) AS favourite_total,
+        (SELECT COUNT(DISTINCT m.sender_id) FROM messages m WHERE m.listing_id = l.id AND m.recipient_id = l.user_id AND m.sender_id <> l.user_id) AS enquirer_total,
         (SELECT b.display_name FROM users b WHERE b.id = l.sold_to) AS sold_to_name
      FROM listings l WHERE l.user_id = ? AND l.status <> 'removed'
      ORDER BY FIELD(l.status, 'draft', 'stale', 'rejected', 'pending', 'active', 'done'), l.created_at DESC"
@@ -221,6 +222,8 @@ render_header('My Listings');
                         <p class="my-listing-stats">
                             <span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><?= $views ?> view<?= $views === 1 ? '' : 's' ?></span>
                             <span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8Z"/></svg><?= $favs ?> favourite<?= $favs === 1 ? '' : 's' ?></span>
+                            <?php $asked = (int) $listing['enquirer_total']; ?>
+                            <span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg><?= $asked ?> messaged</span>
                         </p>
                         <?php if ($listing['unread']): ?>
                             <p class="my-listing-unread"><?= (int) $listing['unread'] ?> new message<?= (int) $listing['unread'] === 1 ? '' : 's' ?></p>

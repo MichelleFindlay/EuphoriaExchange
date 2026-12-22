@@ -10,15 +10,15 @@ It runs on ordinary shared hosting (PHP and MySQL), needs no Composer packages o
 
 This is a short overview. **[docs/FEATURES.md](docs/FEATURES.md) describes every feature in detail.**
 
-- **Listings**: for sale, to swap, free or a time-swap, with photos (resized and stripped of hidden location data), standard UK/US sizes, category details, drafts that save themselves, bundles, and area privacy that shows only the town.
-- **Browsing**: categories, keyword search with suggestions, filters with counts, *Fits me* (only your private sizes), saved searches with instant alerts, and price-drop alerts on favourites.
+- **Listings**: for sale, to swap, free or a time-swap, with photos (resized and stripped of hidden location data), standard UK/US sizes, category details, garment measurements, an on-device photo tidy-up, drafts that save themselves, bundles, area privacy that shows only the town, and private insights with tips for each listing.
+- **Browsing**: categories, keyword search with suggestions, filters with counts, *Fits me* (your private sizes and measurements), swap matches, saved searches with instant alerts, and price-drop alerts on favourites.
 - **Booknook**: books shown as spines on shelves, lending with waitlists and due-date reminders, ISBN lookup, and a cat.
-- **Messages**: private conversations so nobody shares contact details, with photos, GIFs, reactions, quick replies, offers, reservations, meet-up plans with reminders and check-ins, and a full inbox (pin, snooze, archive, filters, search).
-- **Community**: profiles with earned badges, "good swaps" without ratings, organisations run by several members, events and places, wanted posts and charity donations.
-- **Notifications**: in the site, by email, browser and phone push, and Discord DMs, with a discreet mode for members who aren't out to everyone.
+- **Messages**: private conversations so nobody shares contact details, with photos, GIFs, reactions, quick replies, offers, reservations, meet-up plans with reminders and check-ins, drop-offs for people who can't meet (with opening hours), private time-swap hours, and a full inbox (pin, snooze, archive, filters, search).
+- **Community**: profiles with earned badges, "good swaps" without ratings, organisations run by several members, events and places, wanted posts and help requests, charity donations, and a public impact page of community totals.
+- **Notifications**: in the site, by email, browser and phone push, and Discord DMs, with quiet hours and a discreet mode for members who aren't out to everyone.
 - **Safety and privacy**: reports, blocks, muted words, scam warnings, limits on new accounts, a warning page before leaving the site, a quick-exit button, two-factor sign-in and passkeys, and *Download my data*.
 - **Accessibility**: an accessibility panel (larger text, high contrast, easier font, reduced motion and more), working without JavaScript, an Easy Read guide and a Help page. See [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md).
-- **Running the site**: an admin overview, listing and member review, moderators with chosen permissions, house rules enforced on saving, announcements, stats, a site health check, backups, a look-only demo and one-click updates.
+- **Running the site**: an admin overview and weekly summary email, listing and member review with keyboard shortcuts and note templates, a history page per member, a word-list tester, moderators with chosen permissions, house rules enforced on saving, announcements, stats, a site health check, backups, a look-only demo and one-click updates.
 
 ## Requirements
 

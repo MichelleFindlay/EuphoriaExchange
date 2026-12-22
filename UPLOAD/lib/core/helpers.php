@@ -192,6 +192,12 @@ function size_profile_terms(array $user, bool $convert = false): array
     return $groups;
 }
 
+/** True when the member has saved sizes or measurements, so "Fits me" has something to go on. */
+function has_fit_profile(array $user): bool
+{
+    return size_profile_terms($user) !== [] || (function_exists('member_measurements') && member_measurements($user) !== []);
+}
+
 function size_profile_filter(array $user): array
 {
     $clauses = [];
@@ -207,16 +213,27 @@ function size_profile_filter(array $user): array
         $params[] = '(^|[^[:alnum:].])(' . implode('|', $quotedTerms) . ')([^[:alnum:].]|$)';
         $clauses[] = '(l.category IN (' . implode(', ', array_fill(0, count($categories), '?')) . ') AND l.size REGEXP ?)';
     }
+    // Clothing whose measurements are close to the member's saved ones fits too (measure_lib.php).
+    if (function_exists('measurement_fit_filter')) {
+        [$measureSql, $measureParams] = measurement_fit_filter($user);
+        if ($measureSql !== '') {
+            $clauses[] = $measureSql;
+            array_push($params, ...$measureParams);
+        }
+    }
     return [$clauses ? '(' . implode(' OR ', $clauses) . ')' : '', $params];
 }
 
 /**
  * Whether a listing is in one of the member's saved sizes: the same test as "Fits me" on
- * Browse (a whole size within the listing's size, capital letters ignored), for the
- * "Your size" tag on cards.
+ * Browse (a whole size within the listing's size, capital letters ignored, or measurements
+ * close to the member's), for the "Your size" tag on cards.
  */
 function listing_fits_sizes(array $listing, array $user): bool
 {
+    if (function_exists('listing_fits_measurements') && listing_fits_measurements($listing, $user)) {
+        return true;
+    }
     $size = (string) ($listing['size'] ?? '');
     if ($size === '') {
         return false;

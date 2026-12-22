@@ -197,6 +197,7 @@ if ($listingId && $withId) {
                      'blocked' => $blocked, 'csrf' => csrf_field()];
     $proposalsById = array_column($meetupProposals, null, 'id');
     $proposalMeetups = proposal_meetup_options();
+    $dropoffPoints = $blocked ? [] : dropoff_points(); // handing it over without meeting (dropoff_lib.php)
     $proposalSnapshot = implode('|', array_map(
         static fn (array $proposal): string => (int) $proposal['id'] . ':' . $proposal['status'] . ':'
             . (int) ($proposal['proposer_completed_at'] !== null) . ':' . (int) ($proposal['recipient_completed_at'] !== null)
@@ -728,13 +729,19 @@ if ($listingId && $withId) {
         <div class="meetup-proposal-list" id="meetup-proposal-list" aria-live="polite">
             <?php foreach ($meetupProposals as $proposal): ?>
                 <article class="meetup-proposal">
+                    <?php if (is_dropoff($proposal)): // a drop-off: answered and followed on its card in the chat ?>
+                    <p><strong><?= e($proposal['proposer_name']) ?></strong> offered to leave it by
+                        <?= e(dropoff_by_label((string) $proposal['starts_at'])) ?> at <strong><?= e($proposal['meetup_name'] . ', ' . $proposal['location']) ?></strong>
+                        <span class="tag"><?= e(ucfirst($proposal['status'])) ?></span></p>
+                    <?php else: ?>
                     <p><strong><?= e($proposal['proposer_name']) ?></strong> proposed
                         <?= e(meetup_proposal_when($proposal['starts_at'])) ?> at <strong><?= e($proposal['location']) ?></strong>
                         <span class="tag"><?= e(ucfirst($proposal['status'])) ?></span></p>
                     <?php if ($proposal['meetup_name'] !== ''): ?><p class="meta">Official site event: <strong><?= e($proposal['meetup_name']) ?></strong></p><?php endif; ?>
+                    <?php endif; ?>
                     <?php if ($proposal['note'] !== ''): ?><p><?= nl2br(e($proposal['note'])) ?></p><?php endif; ?>
-                    <?php if ($proposal['status'] === 'pending' && !empty($proposal['has_card'])): // answered on its card in the chat ?>
-                        <p class="meta"><a href="#proposal-<?= (int) $proposal['id'] ?>"><?= (int) $proposal['recipient_id'] === $me ? 'Accept or decline it in the conversation' : 'See it in the conversation' ?></a></p>
+                    <?php if (!empty($proposal['has_card']) && ($proposal['status'] === 'pending' || (is_dropoff($proposal) && $proposal['status'] === 'accepted'))): // answered on its card in the chat ?>
+                        <p class="meta"><a href="#proposal-<?= (int) $proposal['id'] ?>"><?= $proposal['status'] === 'pending' && (int) $proposal['recipient_id'] === $me ? 'Accept or decline it in the conversation' : 'See it in the conversation' ?></a></p>
                     <?php elseif ($proposal['status'] === 'pending'): ?>
                         <?php if (!$blocked && (int) $proposal['recipient_id'] === $me): ?>
                             <?php foreach (['accept' => 'Accept', 'decline' => 'Decline'] as $proposalAction => $label): ?>
@@ -866,10 +873,104 @@ if ($listingId && $withId) {
                 </fieldset>
             </form>
             <?php endif; ?>
+            <?php if ($dropoffPoints && (int) $listing['user_id'] === $me): // the lister can offer to leave it somewhere instead (dropoff_lib.php) ?>
+                <details class="dropoff-offer" id="dropoff-offer">
+                    <summary class="button small ghost">Can't meet? Leave it at a drop-off point</summary>
+                    <form method="post" action="meetup-proposal" class="dropoff-form">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="listing_id" value="<?= (int) $listingId ?>">
+                        <input type="hidden" name="with_id" value="<?= (int) $withId ?>">
+                        <p class="hint">You leave it there, and <?= e($other['display_name']) ?> collects it with a code, so you don't need to meet.</p>
+                        <fieldset>
+                            <legend>Where will you leave it?</legend>
+                            <div class="meetup-choices">
+                                <?php foreach ($dropoffPoints as $point): ?>
+                                    <?php $pointHours = dropoff_hours_label($point); ?>
+                                    <label class="meetup-choice">
+                                        <input type="radio" name="dropoff_point" value="<?= e($point['key']) ?>" required
+                                               data-open-days="<?= (int) $point['days'] ?>" data-hours="<?= e($pointHours) ?>" data-name="<?= e($point['name']) ?>">
+                                        <span class="meetup-choice-text">
+                                            <strong><?= e($point['name']) ?></strong>
+                                            <span class="meta"><?= e($point['location']) ?></span>
+                                            <?php if ($pointHours !== ''): ?><span class="meta"><?= e($pointHours) ?></span><?php endif; ?>
+                                            <?php if (trim($point['notes']) !== ''): ?><span class="hint"><?= e($point['notes']) ?></span><?php endif; ?>
+                                        </span>
+                                        <span class="tag option-badge"><?= $point['kind'] === 'organisation' ? 'Organisation' : 'Site place' ?></span>
+                                    </label>
+                                <?php endforeach; ?>
+                            </div>
+                        </fieldset>
+                        <label for="dropoff-by">Leave it by</label>
+                        <input id="dropoff-by" name="leave_by" type="date" required
+                               min="<?= e((new DateTimeImmutable('now', site_tz()))->format('Y-m-d')) ?>"
+                               max="<?= e((new DateTimeImmutable('+' . DROPOFF_MAX_DAYS . ' days', site_tz()))->format('Y-m-d')) ?>"
+                               aria-describedby="dropoff-closed">
+                        <p class="dropoff-closed flash flash-error" id="dropoff-closed" role="status" hidden></p>
+                        <label for="dropoff-note">Note <span class="hint">optional, e.g. "In a green bag with your name on"</span></label>
+                        <textarea id="dropoff-note" name="note" rows="2" maxlength="500"></textarea>
+                        <button class="button" name="action" value="propose_dropoff">Send drop-off suggestion</button>
+                    </form>
+                </details>
+            <?php endif; ?>
         <?php endif; ?>
         <p class="safety-note">Keep plans public, don’t share your home address, and tell someone you trust where you’re going. <a href="rules#safety">Safety tips</a></p>
     </section>
     </details>
+    <?php if ($listing['kind'] === 'time' && time_hours_enabled() && $thread): // a private note of time shared (timeswap_lib.php) ?>
+        <?php $timeEntries = thread_time_hours($listingId, $me, $withId); $timeTotal = array_sum(array_map('intval', array_column($timeEntries, 'minutes'))); ?>
+        <details class="time-hours" id="time-hours">
+            <summary class="button small ghost">Time shared<?= $timeEntries ? ': ' . e(time_hours_label($timeTotal)) : '' ?></summary>
+            <section class="time-hours-panel" aria-labelledby="time-hours-title">
+                <h2 id="time-hours-title">Time shared <?= help_tip('Time shared', 'An optional note of how long each session took. Only the two of you see it, and each of you sees your own total on Time-swap hours. Nobody is ranked.', 'time-swap-hours') ?></h2>
+                <?php if ($timeEntries): ?>
+                    <ul class="time-hours-list">
+                        <?php foreach ($timeEntries as $t): ?>
+                            <li>
+                                <span><strong><?= e(time_hours_label((int) $t['minutes'])) ?></strong>
+                                    on <?= e((new DateTimeImmutable((string) $t['session_on']))->format('D j M Y')) ?>:
+                                    <?= (int) $t['giver_id'] === $me ? 'you helped ' . e($t['receiver_name']) : e($t['giver_name']) . ' helped you' ?></span>
+                                <?php if (!$blocked): ?>
+                                    <form method="post" action="time-hours-action" class="inline" data-confirm="Remove this note? It stops counting for both of you.">
+                                        <?= csrf_field() ?>
+                                        <input type="hidden" name="listing_id" value="<?= (int) $listingId ?>">
+                                        <input type="hidden" name="with_id" value="<?= (int) $withId ?>">
+                                        <input type="hidden" name="entry_id" value="<?= (int) $t['id'] ?>">
+                                        <button class="button small ghost" name="action" value="remove">Remove<span class="sr-only"> this note</span></button>
+                                    </form>
+                                <?php endif; ?>
+                            </li>
+                        <?php endforeach; ?>
+                    </ul>
+                <?php endif; ?>
+                <?php if (!$blocked): ?>
+                    <form method="post" action="time-hours-action" class="time-hours-form">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="listing_id" value="<?= (int) $listingId ?>">
+                        <input type="hidden" name="with_id" value="<?= (int) $withId ?>">
+                        <fieldset>
+                            <legend>Who shared their time?</legend>
+                            <label class="radio"><input type="radio" name="giver_id" value="<?= $ownerId ?>" checked> <?= $ownerId === $me ? 'You helped ' . e($other['display_name']) : e($other['display_name']) . ' helped you' ?></label>
+                            <label class="radio"><input type="radio" name="giver_id" value="<?= $ownerId === $me ? $withId : $me ?>"> <?= $ownerId === $me ? e($other['display_name']) . ' helped you' : 'You helped ' . e($other['display_name']) ?></label>
+                        </fieldset>
+                        <div class="charity-row">
+                            <div>
+                                <label for="time-hours-amount">How long <span class="hint">in hours, e.g. 1.5</span></label>
+                                <input id="time-hours-amount" name="hours" inputmode="decimal" maxlength="5" required placeholder="1.5">
+                            </div>
+                            <div>
+                                <label for="time-hours-date">When</label>
+                                <input id="time-hours-date" name="session_on" type="date" required
+                                       value="<?= e((new DateTimeImmutable('now', site_tz()))->format('Y-m-d')) ?>"
+                                       max="<?= e((new DateTimeImmutable('now', site_tz()))->format('Y-m-d')) ?>">
+                            </div>
+                        </div>
+                        <button class="button small" name="action" value="log">Note it</button>
+                        <p class="hint"><?= e($other['display_name']) ?> is told, and either of you can remove it. <a href="time-swaps">Your time-swap hours</a></p>
+                    </form>
+                <?php endif; ?>
+            </section>
+        </details>
+    <?php endif; ?>
     <?php endif; ?>
         </section>
     </div>

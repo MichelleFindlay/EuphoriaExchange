@@ -104,7 +104,7 @@ foreach ($reminderCandidates as $listing) {
 $due = db()->query(
     "SELECT s.id AS search_id, s.user_id, s.name, s.criteria, s.last_sent_at,
             u.email, u.display_name, u.email_notify_search_digest, u.email_verified_at, u.search_digest_sent_at,
-            u.muted_words, u.muted_categories, u.size_clothing, u.size_shoes, u.size_gear
+            u.muted_words, u.muted_categories, u.size_clothing, u.size_shoes, u.size_gear, u.measurements
      FROM saved_searches s JOIN users u ON u.id = s.user_id
      WHERE s.last_sent_at <= UTC_TIMESTAMP() - INTERVAL 7 DAY
        AND u.search_digest_sent_at <= UTC_TIMESTAMP() - INTERVAL 7 DAY

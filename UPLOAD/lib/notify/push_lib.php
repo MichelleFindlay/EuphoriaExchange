@@ -176,6 +176,10 @@ function push_muted_categories(?string $stored): array
 /** Sends a short, privacy-conscious notification to every active browser/device for a member. */
 function send_push_to_user(int $userId, string $title, string $body, string $url, string $tag): bool
 {
+    // Quiet hours: held back and counted, then summed up in one alert afterwards (quiet_lib.php).
+    if (function_exists('quiet_hold_push') && quiet_hold_push($userId, $tag)) {
+        return false;
+    }
     // Discreet mode: neutral wording on the lock screen (and in Discord).
     if (function_exists('prepare_push')) {
         [$title, $body] = prepare_push($userId, $title, $body);

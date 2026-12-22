@@ -118,6 +118,63 @@ if ($action === 'propose') {
     redirect($back);
 }
 
+// A drop-off instead of meeting (lib/community/dropoff_lib.php): only the lister offers to leave it.
+if ($action === 'propose_dropoff') {
+    if (member_blocked_between($me, $withId) || !dropoffs_enabled()) {
+        flash('error', 'Drop-offs are unavailable for this conversation.');
+        redirect($back);
+    }
+    if ((int) $listing['user_id'] !== $me) {
+        flash('error', 'Only the person listing it can offer to leave it somewhere. Ask them by message if a drop-off would suit you.');
+        redirect($back);
+    }
+    $point = find_dropoff_point(input($_POST, 'dropoff_point', 12));
+    if (!$point) {
+        flash('error', 'Choose one of the drop-off points.');
+        redirect($back);
+    }
+    $leaveByDay = input($_POST, 'leave_by', 10);
+    $leaveBy = dropoff_by_from_input($leaveByDay, null, $point['closes']);
+    if ($leaveBy === null) {
+        flash('error', 'Choose the day you\'ll leave it by: today or within the next ' . DROPOFF_MAX_DAYS . ' days.');
+        redirect($back);
+    }
+    if (!dropoff_point_open_on($point, $leaveByDay)) {
+        $openBefore = dropoff_open_day_before($point, $leaveByDay);
+        $dayName = DROPOFF_DAY_NAMES[(int) (new DateTimeImmutable($leaveByDay, site_tz()))->format('N')];
+        flash('error', $point['name'] . ' is closed on ' . $dayName . 's (' . lcfirst(dropoff_hours_label($point)) . ').'
+            . ($openBefore !== null && $openBefore >= (new DateTimeImmutable('now', site_tz()))->format('Y-m-d')
+                ? ' Choose ' . (new DateTimeImmutable($openBefore, site_tz()))->format('l j F') . ' or another day it\'s open.'
+                : ' Choose a day it\'s open.'));
+        redirect($back);
+    }
+    $note = input($_POST, 'note', 500);
+    db()->prepare(
+        "INSERT INTO meetup_proposals (listing_id, proposer_id, recipient_id, meetup_id, meetup_name, starts_at, location, note, handover, dropoff_org_id, dropoff_code)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'dropoff', ?, ?)"
+    )->execute([
+        $listingId, $me, $withId,
+        $point['kind'] === 'place' ? $point['id'] : null,
+        $point['name'], $leaveBy, $point['location'], $note,
+        $point['kind'] === 'organisation' ? $point['id'] : null,
+        dropoff_new_code(),
+    ]);
+    $newProposalId = (int) db()->lastInsertId();
+    $body = "{$user['display_name']} offered to leave “{$listing['title']}” at {$point['name']} ({$point['location']}) by "
+        . dropoff_by_label($leaveBy) . ' for you to collect, so you don\'t need to meet. Accept or decline it in this conversation.';
+    if ($note !== '') {
+        $body .= "\n\nNote: {$note}";
+    }
+    send_message($listingId, $me, $withId, $body, null, $newProposalId);
+    $stmt = db()->prepare('SELECT * FROM users WHERE id = ?');
+    $stmt->execute([$withId]);
+    if ($recipient = $stmt->fetch()) {
+        send_message_notification($recipient, $user, $listing);
+    }
+    flash('success', 'Drop-off suggestion sent.');
+    redirect($back);
+}
+
 // "This swap went well": positive-only feedback, no text (see lib/members/trust_lib.php).
 if ($action === 'went_well') {
     $stmt = db()->prepare('SELECT * FROM meetup_proposals WHERE id = ? AND listing_id = ?');
@@ -204,9 +261,18 @@ if ($action === 'accept' || $action === 'decline') {
         flash('error', 'Only an accepted meet-up can be marked complete.');
         redirect($back);
     }
+    // A drop-off is collected only after it's been left.
+    if (is_dropoff($proposal) && (int) $proposal['recipient_id'] === $me && $proposal['proposer_completed_at'] === null) {
+        $pdo->rollBack();
+        flash('error', 'It hasn\'t been left yet. You\'ll get your collection code when it has.');
+        redirect($back);
+    }
     $completionColumn = (int) $proposal['proposer_id'] === $me
         ? 'proposer_completed_at'
         : 'recipient_completed_at';
+    if (is_dropoff($proposal) && $completionColumn === 'recipient_completed_at') {
+        $pdo->prepare('UPDATE meetup_proposals SET collected_by = ? WHERE id = ?')->execute([$me, $proposalId]);
+    }
     if ($proposal[$completionColumn] !== null) {
         if ($action === 'checkin_ok') {
             $pdo->commit(); // keep the check-in answer
@@ -226,6 +292,8 @@ if ($action === 'accept' || $action === 'decline') {
         $status = 'completed';
         $pdo->prepare('UPDATE meetup_proposals SET status = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?')
             ->execute([$status, $proposalId]);
+    } else {
+        $status = 'half_done'; // still 'accepted' in the database: only the messages below use this
     }
 } else {
     $pdo->rollBack();
@@ -234,13 +302,26 @@ if ($action === 'accept' || $action === 'decline') {
 $pdo->commit();
 
 $otherId = $me === (int) $proposal['proposer_id'] ? (int) $proposal['recipient_id'] : (int) $proposal['proposer_id'];
-$message = match ($status) {
+$dropoff = is_dropoff($proposal);
+$message = $dropoff ? match ($status) {
+    'accepted' => "Drop-off agreed: you'll leave it at {$proposal['meetup_name']} ({$proposal['location']}) by " . dropoff_by_label((string) $proposal['starts_at']) . '.',
+    'declined' => 'The drop-off suggestion was declined.',
+    'cancelled' => 'The drop-off plan was cancelled.',
+    'completed' => 'Collected. The exchange is complete, thank you!',
+    default => dropoff_left_message($proposal + ['title' => $listing['title']], dropoff_point_for($proposal)),
+} : match ($status) {
     'accepted' => "Meet-up confirmed for " . meetup_proposal_when($proposal['starts_at']) . " at {$proposal['location']}.",
     'declined' => 'The meet-up proposal was declined.',
     'cancelled' => 'The meet-up plan was cancelled.',
     'completed' => 'Both members confirmed that the exchange is complete.',
     default => 'One member marked the exchange complete. It will be completed when the other member confirms.',
 };
+// Left at an organisation: the people running it are told, with the code to check.
+if ($dropoff && $status === 'half_done' && $me === (int) $proposal['proposer_id'] && $proposal['dropoff_org_id'] !== null) {
+    notify_organisation_people((int) $proposal['dropoff_org_id'], 'An item was left for collection',
+        "“{$listing['title']}” was left with you to be collected. The person collecting it will give the code "
+        . dropoff_code_display((string) $proposal['dropoff_code']) . '. See Drop-offs on your organisation\'s page.');
+}
 if (!member_blocked_between($me, $otherId)) {
     send_message($listingId, $me, $otherId, $message);
     $stmt = db()->prepare('SELECT * FROM users WHERE id = ?');
@@ -249,7 +330,13 @@ if (!member_blocked_between($me, $otherId)) {
         send_message_notification($recipient, $user, $listing);
     }
 }
-flash('success', match ($status) {
+flash('success', $dropoff ? match ($status) {
+    'accepted' => 'Drop-off agreed.',
+    'declined' => 'Drop-off declined.',
+    'cancelled' => 'Drop-off plan cancelled.',
+    'completed' => 'Collected. The exchange is complete.',
+    default => 'Thanks! They\'ve been sent the collection code.',
+} : match ($status) {
     'accepted' => 'Meet-up confirmed.',
     'declined' => 'Proposal declined.',
     'cancelled' => 'Meet-up plan cancelled.',

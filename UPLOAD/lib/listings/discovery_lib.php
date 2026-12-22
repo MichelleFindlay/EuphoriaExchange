@@ -185,6 +185,9 @@ function record_listing_view(array $listing, ?array $viewer): void
     } catch (PDOException $ex) {
         error_log('Euphoria Exchange: could not count a listing view: ' . $ex->getMessage());
     }
+    if (function_exists('record_listing_view_day')) {
+        record_listing_view_day($id); // "views this week" for the lister's insights
+    }
 }
 
 /** True when a save turns a listing for sale into a cheaper one (the case for a price-drop alert). */

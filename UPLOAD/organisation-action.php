@@ -6,7 +6,8 @@ require __DIR__ . '/bootstrap.php';
  * Changes to who runs an organisation's profile (see organisation_lib.php):
  * invite, set_role, remove (owners, and site admins); accept, decline (the invited member);
  * set_shown (owners and site admins choose who is shown); leave (anyone running it);
- * withdraw (an owner, while the ask is still waiting).
+ * withdraw (an owner, while the ask is still waiting); dropoff_settings (anyone who can edit it) and
+ * dropoff_collected (anyone running it, with the collector's code), for drop-offs (dropoff_lib.php).
  */
 $user = require_login();
 $uid = (int) $user['id'];
@@ -202,6 +203,62 @@ switch ($action) {
         }
         flash('success', 'Your ask was withdrawn and the profile deleted.');
         redirect('organisations');
+
+    case 'dropoff_settings':
+        // Whether members can leave things here for someone to collect (dropoff_lib.php).
+        if (!organisation_can($membership, 'edit', is_admin($user))) {
+            break;
+        }
+        $takes = !empty($_POST['dropoff']) ? 1 : 0;
+        $address = input($_POST, 'dropoff_address', 200);
+        $notes = input($_POST, 'dropoff_notes', 500);
+        if ($takes && $address === '') {
+            flash('error', 'Add where items should be left, such as your venue\'s address, so people know where to go.');
+            redirect('organisation?id=' . $orgId . '#org-dropoffs');
+        }
+        [$openDays, $opens, $closes, $hoursError] = dropoff_hours_from_input($_POST);
+        if ($takes && $hoursError !== '') {
+            flash('error', $hoursError);
+            redirect('organisation?id=' . $orgId . '#org-dropoffs');
+        }
+        if (!$takes && $hoursError !== '') {
+            [$openDays, $opens, $closes] = [(int) $org['dropoff_days'], $org['dropoff_opens'], $org['dropoff_closes']]; // keep what was there
+        }
+        db()->prepare('UPDATE organisations SET dropoff = ?, dropoff_address = ?, dropoff_notes = ?, dropoff_days = ?, dropoff_opens = ?, dropoff_closes = ? WHERE id = ?')
+            ->execute([$takes, $address, $notes, $openDays, $opens, $closes, $orgId]);
+        $log('edited', 'Changed: drop-offs ' . ($takes ? 'on' : 'off'));
+        flash('success', $takes ? 'Members can now offer to leave things with you for someone to collect.' : 'Drop-offs are off. Any already agreed can still be collected.');
+        redirect('organisation?id=' . $orgId . '#org-dropoffs');
+
+    case 'dropoff_collected':
+        // Someone running it hands over a drop-off: the collector gave the code.
+        if (organisation_role($membership) === '' && !is_admin($user)) {
+            break;
+        }
+        $proposalStmt = db()->prepare("SELECT p.*, l.title FROM meetup_proposals p JOIN listings l ON l.id = p.listing_id
+                                       WHERE p.id = ? AND p.dropoff_org_id = ? AND p.handover = 'dropoff'");
+        $proposalStmt->execute([(int) ($_POST['proposal_id'] ?? 0), $orgId]);
+        $dropoffPlan = $proposalStmt->fetch();
+        $typed = strtoupper(str_replace([' ', '-'], '', input($_POST, 'code', 20)));
+        if (!$dropoffPlan || !hash_equals((string) $dropoffPlan['dropoff_code'], $typed)) {
+            flash('error', 'That code doesn\'t match. Ask the person collecting it to check the code in their conversation.');
+            redirect('organisation?id=' . $orgId . '#org-dropoffs');
+        }
+        if (!mark_dropoff_collected((int) $dropoffPlan['id'], $uid)) {
+            flash('info', 'That one isn\'t waiting to be collected (it may not have been left yet, or it was already collected).');
+            redirect('organisation?id=' . $orgId . '#org-dropoffs');
+        }
+        foreach ([(int) $dropoffPlan['proposer_id'] => (int) $dropoffPlan['recipient_id'], (int) $dropoffPlan['recipient_id'] => (int) $dropoffPlan['proposer_id']] as $told => $otherPerson) {
+            try {
+                create_notification($told, 'dropoff', 'Drop-off collected',
+                    "“{$dropoffPlan['title']}” was collected from {$name}. The exchange is complete.",
+                    'messages?listing=' . (int) $dropoffPlan['listing_id'] . '&with=' . $otherPerson . '#proposal-' . (int) $dropoffPlan['id']);
+            } catch (Throwable) {
+                // it's still marked collected
+            }
+        }
+        flash('success', 'Marked as collected. Both members have been told.');
+        redirect('organisation?id=' . $orgId . '#org-dropoffs');
 }
 
 flash('error', 'You can\'t make that change to this organisation.');
