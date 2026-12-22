@@ -1,5 +1,5 @@
 {
-    "version": "v1.5.5",
+    "version": "v1.5.6",
     "files": {
         ".htaccess": "b197e3c6224730c9d7348f3296817ef490371faa838028f318623d1c20cee2f6",
         "accessibility.php": "33609b1e953d09ace1754d7c7c5547acebc6463532efcea0340312298e5a55fe",
@@ -141,7 +141,7 @@
         "impact.php": "c7dbf131a2dbd39d1bd91b414eb8e850dee82c0bfc8bf214a81410a6cf59310f",
         "index.php": "ee1d215a1e754ae65f96129c743c89bca4208a16ac6c52315c2fb63a6fb4f2bf",
         "isbn-lookup.php": "8e25c39053abb4df41c8e962924551cfe8093fbb51929677bdc8e813f2ba3650",
-        "js/app.js": "083c896a48b1a00e07b475f2a3e246efade57fbea703dc28d7a1821ec82ce34b",
+        "js/app.js": "cb2e2bd63ecaf3bb92b4d3e5e113f4dbaa3f3a091c6aacb8451d4e7919eed951",
         "js/emoji-data.js": "129308c273abb14251953a1471320f9c0d7b395c25b1f85f10baf33794c1d33d",
         "js/offline.js": "e1755341315a17337bd2f3996395db931516f4c47786098335d48c80b6043aed",
         "js/service-worker.js": "ad13e5d1b91c9301e1807686d586d21c7cdac264692c28e555a8f7ad13bcb4d7",
@@ -176,7 +176,7 @@
         "lib/core/places_lib.php": "9f40bba44231a3c99725a196ff232372253b3cb5a3d1b4fd9188d41045fbc157",
         "lib/core/qr_lib.php": "c2840b8fc1c2500eb24d26ac0bcdacae335dc9a40be173af25676542cdc43217",
         "lib/core/site_options_lib.php": "3370cdcd8fcd09d71b6d6b2abffbeb2c3f69348c4bfc4f9484189480d8a125a8",
-        "lib/core/updates_lib.php": "043d342583ef51c6b025768154ceb7358d6a3ae07bf7ceebb201647b4c9f7df0",
+        "lib/core/updates_lib.php": "5295aec81c213f5cfd6ed25152caee89678a956b4093c8566d907356eaa91640",
         "lib/demo/demo_lib.php": "ba33ea994d951510085abacea9125ffa7a4f5a2b29b41c24f27fc6eeb0c768a6",
         "lib/demo/demo_seed.php": "09f0659dc255f79e991d9922f3cb12480d4936bb52edb2dda915be51b0d15fc0",
         "lib/listings/book_lib.php": "3e1dddc28df05c3736050b7a4a2cfce3358c31bf32b31bc1ccf3ac90b90010ed",
