@@ -189,6 +189,35 @@ function category_sections(array $cats): array
     return $sections;
 }
 
+/** Icons for listings without a photo, where they say more than the menu's (24x24 outline paths). */
+const PLACEHOLDER_ICONS = [
+    'clothing'     => 'M12 7a2 2 0 1 1 2 2c-1 0-2 .6-2 1.5v.5l9 6v1H3v-1l9-6', // a hanger
+    'skills'       => 'M8 13V6a1.5 1.5 0 0 1 3 0v5M11 11V4.5a1.5 1.5 0 0 1 3 0V11M14 11V6a1.5 1.5 0 0 1 3 0v6M17 10a1.5 1.5 0 0 1 3 0v5a6 6 0 0 1-6 6h-1a6 6 0 0 1-5-2.7l-3-4.5a1.5 1.5 0 0 1 2.5-1.6L8 13', // a hand
+    'skills/lifts' => 'M3 16v-4l2-5h14l2 5v4zM7 16v3M17 16v3M3 12h18M7.5 14h.01M16.5 14h.01', // a car
+];
+
+/** The soft colour behind a placeholder: one for each part of the Browse menu. */
+function placeholder_tone(string $cat): string
+{
+    foreach (CATEGORY_SECTIONS as $slug => $section) {
+        if (in_array($cat, $section['cats'], true)) {
+            return $slug;
+        }
+    }
+    return 'more';
+}
+
+/**
+ * What a listing without a photo shows instead: its category's icon on a soft tint (decorative;
+ * the title says what it is). Fills the photo's box.
+ */
+function listing_placeholder(string $cat, string $sub = ''): string
+{
+    $path = PLACEHOLDER_ICONS[$cat . '/' . $sub] ?? PLACEHOLDER_ICONS[$cat] ?? CATEGORY_ICONS[$cat] ?? CATEGORY_ICON_DEFAULT;
+    return '<span class="photo-placeholder tone-' . e(placeholder_tone($cat)) . '" aria-hidden="true">'
+        . '<svg viewBox="0 0 24 24" focusable="false"><path d="' . e($path) . '"/></svg></span>';
+}
+
 /** A Browse menu icon (decorative). */
 function category_icon_svg(string $path): string
 {

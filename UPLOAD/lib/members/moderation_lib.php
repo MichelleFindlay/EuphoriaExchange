@@ -167,3 +167,114 @@ function render_reason_list(string $listId, array $reasons): string
     }
     return $html . '</datalist>';
 }
+
+/** Ready-made admin notes for closing a report (Reports tab), until an admin writes their own. */
+const REPORT_NOTE_TEMPLATES = [
+    'Warned the member about the house rules.',
+    'Removed the listing.',
+    'Hid the message.',
+    'Suspended the member.',
+    'No rule was broken.',
+    'Sorted out between the members.',
+    'Duplicate of an earlier report.',
+    'Not enough to go on. Asked the reporter for more details.',
+];
+const REPORT_NOTE_TEMPLATES_MAX = 12;
+
+/** Notes typed one per line: trimmed, no blanks or repeats, at most REPORT_NOTE_TEMPLATES_MAX of up to 200 characters. */
+function parse_report_note_templates(string $raw): array
+{
+    $notes = [];
+    foreach (preg_split('/\R/u', $raw) ?: [] as $line) {
+        $line = mb_substr(trim((string) preg_replace('/\s+/u', ' ', $line)), 0, 200);
+        if ($line !== '' && !in_array($line, $notes, true)) {
+            $notes[] = $line;
+        }
+    }
+    return array_slice($notes, 0, REPORT_NOTE_TEMPLATES_MAX);
+}
+
+/** The quick notes offered when closing a report: the admins' own (Settings → Moderation), or the built-in ones. */
+function report_note_templates(): array
+{
+    $saved = function_exists('setting') ? setting('report_note_templates') : null;
+    return $saved === null ? REPORT_NOTE_TEMPLATES : parse_report_note_templates($saved);
+}
+
+/* ---------- One member's history with the team (admin → Members → History) ---------- */
+
+const MEMBER_TIMELINE_LIMIT = 300;
+
+/**
+ * Everything the team has recorded about a member, newest first: warnings, team notes, actions
+ * on them or on their listings, bundles and messages (restrictions, hidden messages, removed
+ * listings…) and reports about them or anything of theirs.
+ * Each entry: ['at' (UTC), 'kind' (warning|note|action|report|joined), 'title', 'text', 'by', 'link'].
+ */
+function member_timeline(int $userId): array
+{
+    $events = [];
+    $stmt = db()->prepare('SELECT created_at FROM users WHERE id = ?');
+    $stmt->execute([$userId]);
+    if ($joined = $stmt->fetchColumn()) {
+        $events[] = ['at' => (string) $joined, 'kind' => 'joined', 'title' => 'Joined', 'text' => '', 'by' => '', 'link' => ''];
+    }
+    foreach (member_warnings($userId) as $w) {
+        $events[] = ['at' => (string) $w['created_at'], 'kind' => 'warning', 'title' => 'Warning (they saw this)', 'text' => (string) $w['reason'],
+            'by' => (string) ($w['admin_username'] ?? ''), 'link' => ''];
+    }
+    foreach (member_notes_for([$userId])[$userId] ?? [] as $n) {
+        $events[] = ['at' => (string) $n['created_at'], 'kind' => 'note', 'title' => 'Team note', 'text' => (string) $n['note'],
+            'by' => (string) ($n['author_name'] ?? ''), 'link' => ''];
+    }
+    // What's theirs, so actions and reports about any of it count.
+    $mine = "(SELECT id FROM listings WHERE user_id = ?)";
+    $myBundles = "(SELECT id FROM bundles WHERE user_id = ?)";
+    $myMessages = "(SELECT id FROM messages WHERE sender_id = ?)";
+    $reportsAbout = "(r.target_user_id = ? OR r.listing_id IN {$mine} OR r.bundle_id IN {$myBundles} OR r.message_id IN {$myMessages})";
+    $stmt = db()->prepare(
+        "SELECT a.action, a.target_type, a.target_id, a.target_label, a.note, a.created_at, u.username AS admin_username
+         FROM admin_audit_log a LEFT JOIN users u ON u.id = a.admin_id
+         WHERE a.action <> 'warn_member' AND (
+               (a.target_type IN ('user', 'member') AND a.target_id = ?)
+            OR (a.target_type = 'listing' AND a.target_id IN {$mine})
+            OR (a.target_type = 'bundle' AND a.target_id IN {$myBundles})
+            OR (a.target_type = 'message' AND a.target_id IN {$myMessages})
+            OR (a.target_type = 'report' AND a.target_id IN (SELECT r.id FROM member_reports r WHERE {$reportsAbout})))
+         ORDER BY a.created_at DESC, a.id DESC LIMIT " . MEMBER_TIMELINE_LIMIT
+    );
+    $stmt->execute([$userId, $userId, $userId, $userId, $userId, $userId, $userId, $userId]);
+    foreach ($stmt->fetchAll() as $a) {
+        $link = match ($a['target_type']) {
+            'listing' => $a['target_id'] !== null ? 'listing?id=' . (int) $a['target_id'] . '&show=1' : '',
+            'bundle' => $a['target_id'] !== null ? 'bundle?id=' . (int) $a['target_id'] : '',
+            'report' => $a['target_id'] !== null ? 'admin?tab=reports&show=all#report-' . (int) $a['target_id'] : '',
+            default => '',
+        };
+        $events[] = ['at' => (string) $a['created_at'], 'kind' => 'action', 'title' => admin_action_label((string) $a['action']),
+            'text' => trim(($a['target_type'] !== 'user' && $a['target_type'] !== 'member' ? $a['target_label'] . '. ' : '') . $a['note']),
+            'by' => (string) ($a['admin_username'] ?? ''), 'link' => $link];
+    }
+    $stmt = db()->prepare(
+        "SELECT r.id, r.reason, r.details, r.status, r.admin_note, r.created_at, r.listing_id, r.message_id, r.bundle_id
+         FROM member_reports r WHERE {$reportsAbout} ORDER BY r.created_at DESC, r.id DESC LIMIT " . MEMBER_TIMELINE_LIMIT
+    );
+    $stmt->execute([$userId, $userId, $userId, $userId]);
+    foreach ($stmt->fetchAll() as $r) {
+        $about = $r['message_id'] !== null ? 'a message' : ($r['listing_id'] !== null ? 'a listing' : ($r['bundle_id'] !== null ? 'a bundle' : 'them'));
+        $events[] = ['at' => (string) $r['created_at'], 'kind' => 'report',
+            'title' => 'Reported (' . $about . '): ' . $r['reason'] . ' · ' . match ($r['status']) { 'open' => 'open', 'reviewed' => 'reviewed', default => 'dismissed' },
+            'text' => trim((string) $r['details'] . ($r['admin_note'] !== '' ? "\nTeam: " . $r['admin_note'] : '')),
+            'by' => '', 'link' => 'admin?tab=reports&show=all#report-' . (int) $r['id']];
+    }
+    usort($events, static fn (array $x, array $y): int => strcmp($y['at'], $x['at']));
+    return array_slice($events, 0, MEMBER_TIMELINE_LIMIT);
+}
+
+/** How many reports the member has made (shown as context, not as a mark against them). */
+function member_reports_made(int $userId): int
+{
+    $stmt = db()->prepare('SELECT COUNT(*) FROM member_reports WHERE reporter_id = ?');
+    $stmt->execute([$userId]);
+    return (int) $stmt->fetchColumn();
+}

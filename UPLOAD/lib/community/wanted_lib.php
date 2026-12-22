@@ -73,7 +73,18 @@ function validate_wanted(array $in): array
         'size'        => submitted_size($in, 'size'),
         'area'        => input($in, 'area', 100),
         'needed_by'   => null,
+        // Roughly the measurements wanted (clothing; measure_lib.php): matched against listings' own.
+        'meas_chest' => null, 'meas_waist' => null, 'meas_inside_leg' => null, 'meas_length' => null,
     ];
+    if (function_exists('wanted_measurement_keys') && ($measureKeys = wanted_measurement_keys($cat, $sub))) {
+        [$measured, $measureErrors] = submitted_measurements($in, $measureKeys);
+        foreach ($measured as $key => $mm) {
+            $data[MEASUREMENTS[$key][2]] = $mm;
+        }
+        if ($measureErrors) {
+            $errors['measurements'] = implode(' ', $measureErrors);
+        }
+    }
     if (mb_strlen($data['title']) < 3) {
         $errors['title'] = 'Say what you\'re looking for (at least 3 characters).';
     }
@@ -177,8 +188,10 @@ function wanted_match_scan(): int
                 WHERE status = 'open' AND ((needed_by IS NOT NULL AND needed_by < CURDATE() - INTERVAL 1 DAY)
                    OR created_at < UTC_TIMESTAMP() - INTERVAL " . WANTED_EXPIRE_DAYS . ' DAY)');
 
-    // A listing matches when it's in the same category (and subcategory, if the post
-    // chose one), mentions the size (if the post gave one), and appeared after the post.
+    // A listing matches when it's in the same category (and subcategory, if the post chose one),
+    // appeared after the post, and is in the size (if the post gave one) or close to the post's
+    // measurements. Measurements they share must always be close.
+    [$measShared, $measWithin] = function_exists('measurement_pair_sql') ? measurement_pair_sql('w', 'l') : ['FALSE', 'TRUE'];
     $rows = db()->query(
         "SELECT w.id AS wanted_id, l.id AS listing_id, l.title AS listing_title,
                 l.category, l.subcategory, l.title, l.description, l.swap_for, l.size, l.details,
@@ -187,7 +200,8 @@ function wanted_match_scan(): int
          JOIN users wu ON wu.id = w.user_id
          JOIN listings l ON l.category = w.category
               AND (w.subcategory = '' OR l.subcategory = w.subcategory)
-              AND (w.size = '' OR l.size = w.size OR l.size LIKE CONCAT(w.size, ' %'))
+              AND (w.size = '' OR l.size = w.size OR l.size LIKE CONCAT(w.size, ' %') OR {$measShared})
+              AND {$measWithin}
               AND l.user_id <> w.user_id AND l.created_at >= w.created_at
          JOIN users lu ON lu.id = l.user_id AND lu.is_banned = 0 AND lu.listings_paused_at IS NULL
          LEFT JOIN wanted_matches m ON m.wanted_id = w.id AND m.listing_id = l.id
@@ -254,4 +268,97 @@ function maybe_run_wanted_scan(): void
 function wanted_needed_by(?string $date): string
 {
     return $date ? 'Needed by ' . (new DateTimeImmutable($date, site_tz()))->format('D j M') : '';
+}
+
+/* ---------- Help requests ---------- */
+
+/*
+ * A wanted post in Skills and services is a help request: "Can someone take in these trousers?",
+ * "Help with my makeup for an event". It works like any wanted post, and it also shows the members
+ * who list that skill as a time-swap, so the poster can ask one of them straight away. When it's
+ * posted, those members are told (unless they've turned it off in Account → Notifications), at
+ * most once a day each, so a busy week doesn't flood anyone.
+ */
+
+const HELP_REQUEST_HELPERS_SHOWN = 6;     // time-swap listings shown on a help request
+const HELP_REQUEST_NOTIFY_MAX = 20;       // most members told about one new request
+const HELP_REQUEST_NOTIFY_HOURS = 24;     // each member is told about one request at most this often
+
+/** True for a wanted post asking for help with a skill (a service category). */
+function is_help_request(array $wanted): bool
+{
+    return is_service_category((string) ($wanted['category'] ?? ''));
+}
+
+/**
+ * Live time-swap listings for the skill a help request asks for (its subcategory, or anything in
+ * its category), from members in good standing, not the poster's, and none blocked either way with
+ * the poster or the viewer. Newest first.
+ */
+function help_request_helpers(array $wanted, int $viewerId = 0, int $limit = HELP_REQUEST_HELPERS_SHOWN): array
+{
+    $posterId = (int) $wanted['user_id'];
+    $params = [(string) $wanted['category']];
+    $subSql = '';
+    if ((string) $wanted['subcategory'] !== '') {
+        $subSql = ' AND l.subcategory = ?';
+        $params[] = (string) $wanted['subcategory'];
+    }
+    $blockSql = '';
+    foreach (array_unique(array_filter([$posterId, $viewerId])) as $who) {
+        $blockSql .= ' AND NOT EXISTS (SELECT 1 FROM member_blocks mb WHERE (mb.blocker_id = ? AND mb.blocked_id = l.user_id) OR (mb.blocker_id = l.user_id AND mb.blocked_id = ?))';
+        array_push($params, $who, $who);
+    }
+    $params[] = $posterId;
+    $stmt = db()->prepare(
+        "SELECT l.* FROM listings l JOIN users u ON u.id = l.user_id
+         WHERE l.status = 'active' AND l.kind = 'time' AND l.category = ?{$subSql}
+           AND u.is_banned = 0 AND u.listings_paused_at IS NULL{$blockSql} AND l.user_id <> ?
+         ORDER BY l.created_at DESC LIMIT " . max(1, min(24, $limit))
+    );
+    $stmt->execute($params);
+    return $stmt->fetchAll();
+}
+
+/**
+ * Tells the members who offer the skill about a new help request. Returns how many were told.
+ * Each is told once per HELP_REQUEST_NOTIFY_HOURS at most, and never about their own post.
+ */
+function notify_help_request_helpers(array $wanted): int
+{
+    if (!is_help_request($wanted) || $wanted['status'] !== 'open') {
+        return 0;
+    }
+    $helpers = [];
+    foreach (help_request_helpers($wanted, 0, 24) as $listing) {
+        $helpers[(int) $listing['user_id']] = true;
+    }
+    if (!$helpers) {
+        return 0;
+    }
+    $ids = array_slice(array_keys($helpers), 0, HELP_REQUEST_NOTIFY_MAX);
+    // Only members who want these, and haven't had one recently. Organisation accounts reach the
+    // people running them through create_notification().
+    $stmt = db()->prepare('SELECT u.id, u.muted_words, u.muted_categories FROM users u
+        WHERE u.id IN (' . implode(',', array_fill(0, count($ids), '?')) . ') AND u.help_alerts = 1
+          AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.user_id = u.id AND n.type = \'help_request\'
+                          AND n.created_at > UTC_TIMESTAMP() - INTERVAL ' . HELP_REQUEST_NOTIFY_HOURS . ' HOUR)');
+    $stmt->execute($ids);
+    $what = (string) $wanted['subcategory'] !== '' ? subcategory_name((string) $wanted['category'], (string) $wanted['subcategory']) : category_name((string) $wanted['category']);
+    $told = 0;
+    foreach ($stmt->fetchAll() as $helper) {
+        if (listing_is_muted($wanted, $helper)) {
+            continue; // they've muted something in it
+        }
+        $url = 'wanted?id=' . (int) $wanted['id'];
+        try {
+            create_notification((int) $helper['id'], 'help_request', 'Someone is asking for help: ' . mb_strimwidth((string) $wanted['title'], 0, 60, '…'),
+                "A member is asking for help with {$what}, a skill you offer. If you can help, offer your listing on their post. You can turn these off in Account → Notifications.", $url);
+            send_push_to_user((int) $helper['id'], 'Someone is asking for help', "With {$what}, a skill you offer.", $url, 'wanted-help-' . (int) $wanted['id']);
+            $told++;
+        } catch (Throwable $ex) {
+            error_log('Euphoria Exchange: help request notice failed: ' . $ex->getMessage());
+        }
+    }
+    return $told;
 }

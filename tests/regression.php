@@ -46,6 +46,16 @@ require __DIR__ . '/../UPLOAD/lib/members/trust_lib.php';
 require __DIR__ . '/../UPLOAD/lib/members/badges_lib.php';
 require __DIR__ . '/../UPLOAD/lib/demo/demo_lib.php';
 require __DIR__ . '/../UPLOAD/lib/community/organisation_lib.php';
+require __DIR__ . '/../UPLOAD/lib/community/dropoff_lib.php';
+require __DIR__ . '/../UPLOAD/lib/community/timeswap_lib.php';
+require __DIR__ . '/../UPLOAD/lib/community/impact_lib.php';
+require __DIR__ . '/../UPLOAD/lib/listings/insights_lib.php';
+require __DIR__ . '/../UPLOAD/lib/core/jobs_lib.php';
+require __DIR__ . '/../UPLOAD/lib/core/admin_digest_lib.php';
+require_once __DIR__ . '/../UPLOAD/lib/core/audit_lib.php';
+require __DIR__ . '/../UPLOAD/lib/listings/measure_lib.php';
+require __DIR__ . '/../UPLOAD/lib/listings/swap_match_lib.php';
+require __DIR__ . '/../UPLOAD/lib/notify/quiet_lib.php';
 
 $checks = 0;
 $assert = static function (bool $condition, string $message) use (&$checks): void {
@@ -646,6 +656,66 @@ $dmText = discord_dm_text('New offer on *Dr Martens* [UK_7]', 'Sam offered £10'
 $assert($dmText === "**New offer on \\*Dr Martens\\* \\[UK\\_7\\]**\nSam offered £10\nhttps://swap.example/messages?listing=1&with=2"
     && mb_strlen(discord_dm_text('T', str_repeat('x', 5000), 'https://swap.example/')) <= 2000,
     'Discord DMs escape formatting, keep the link, and stay under Discord\'s length limit');
+// Discord and Matrix cards: rich posts that still show titles as typed, never ping anyone, and say nothing about the lister.
+$chatListing = ['id' => 12, 'title' => 'Black *ankle* boots', 'kind' => 'swap', 'price_pence' => null, 'category' => 'shoes',
+    'subcategory' => array_key_first(categories()['shoes']['subs']), 'size' => 'UK 7', 'item_condition' => 'like_new',
+    'details' => json_encode(['brand' => 'Dr. Martens']), 'swap_for' => '', 'area' => 'Kingsholm, Gloucester', 'user_id' => 5];
+$chatCard = chat_listing_card($chatListing, 'https://swap.example/listing?id=12');
+$chatDiscord = chat_discord_message($chatCard, 'Swap Shop');
+$chatPhoto = ['filename' => 'photo.jpg', 'type' => 'image/jpeg', 'data' => 'JPEGDATA', 'width' => 10, 'height' => 10, 'alt' => 'Boots from the side'];
+$chatWithPhoto = chat_discord_message($chatCard, 'Swap Shop', $chatPhoto);
+$chatJson = json_encode($chatDiscord);
+$assert(($chatCard['fields']['Type'] ?? '') === 'Open to swaps' && !isset($chatCard['fields']['Price'])
+    && chat_listing_card(['kind' => 'free'] + $chatListing, '')['fields']['Type'] === 'Free', 'a listing card shows its price or type');
+$assert(($chatCard['fields']['Condition'] ?? '') === 'Like new' && ($chatCard['fields']['Brand'] ?? '') === 'Dr. Martens' && ($chatCard['fields']['Size'] ?? '') === 'UK 7'
+    && str_ends_with($chatCard['url'], 'listing?id=12') && $chatCard['listing_id'] === 12,
+    'a listing card has its condition, brand, size and link');
+$assert($chatDiscord['embeds'][0]['title'] === 'Black \*ankle\* boots' && $chatDiscord['embeds'][0]['url'] === $chatCard['url']
+    && $chatDiscord['allowed_mentions'] === ['parse' => []] && !isset($chatDiscord['flags']) && !isset($chatDiscord['attachments'])
+    && $chatDiscord['embeds'][0]['color'] === CHAT_COLOURS['swap'] && $chatDiscord['embeds'][0]['footer'] === ['text' => 'Swap Shop'] && count($chatDiscord['embeds'][0]['fields']) === count($chatCard['fields']),
+    'a Discord post is an embed with the title escaped and linked, one field per detail, and no pings');
+$assert(!str_contains($chatJson, 'Kingsholm') && !str_contains(chat_card_text($chatCard), 'Kingsholm') && !str_contains(chat_matrix_html($chatCard), 'Kingsholm'),
+    'chat posts never include the lister\'s area');
+$assert($chatWithPhoto['embeds'][0]['image'] === ['url' => 'attachment://photo.jpg']
+    && $chatWithPhoto['attachments'] === [['id' => 0, 'filename' => 'photo.jpg', 'description' => 'Boots from the side']],
+    'a Discord post with the cover photo attaches it, with its description as alt text');
+[$multipartType, $multipartBody] = discord_multipart($chatWithPhoto, $chatPhoto);
+$assert(preg_match('/^multipart\/form-data; boundary=(ee-[a-f0-9]{32})$/', $multipartType, $boundaryMatch) === 1
+    && str_contains($multipartBody, 'name="payload_json"') && str_contains($multipartBody, 'name="files[0]"; filename="photo.jpg"')
+    && str_contains($multipartBody, "Content-Type: image/jpeg\r\n\r\nJPEGDATA\r\n") && str_ends_with($multipartBody, '--' . $boundaryMatch[1] . "--\r\n"),
+    'a post with a picture is sent as payload_json plus one file');
+$assert(chat_matrix_html(['label' => 'New event', 'title' => '<Swap & chat>', 'url' => 'https://swap.example/meetups#event-3',
+        'fields' => ['Where' => 'The "Hub"'], 'description' => "Line one\nLine two", 'colour' => 'event', 'listing_id' => 0])
+    === '<strong>New event:</strong> <a href="https://swap.example/meetups#event-3">&lt;Swap &amp; chat&gt;</a><br><em>Where:</em> The &quot;Hub&quot;<br>Line one<br>' . "\nLine two",
+    'Matrix posts are formatted HTML with everything escaped');
+$assert(chat_card_clean(json_decode(json_encode($chatCard), true)) === $chatCard
+    && chat_card_clean(['title' => ['x'], 'fields' => ['Size' => ['UK 7'], 'Brand' => 'Levi\'s', 3 => 'x'], 'listing_id' => '7'])
+        === ['label' => '', 'title' => '', 'url' => '', 'fields' => ['Brand' => 'Levi\'s'], 'description' => '', 'colour' => '', 'listing_id' => 7],
+    'a card read back from the outbox keeps only what it should');
+$assert(str_starts_with(chat_card_text($chatCard), 'New listing: Black *ankle* boots · ') && str_contains(chat_card_text($chatCard), 'Size UK 7')
+    && str_ends_with(chat_card_text($chatCard), "\n" . $chatCard['url']) && mb_strlen(chat_card_text(['description' => str_repeat('x', 5000)] + $chatCard)) <= 1900,
+    'the plain-text version of a card keeps the link whole at the end');
+// Discord DMs: a card for the page, with the listing when there is one, and nothing in discreet mode.
+$assert(discord_link_listing_id('https://swap.example/listing?id=12') === 12 && discord_link_listing_id('https://swap.example/messages?listing=7&with=2') === 7
+    && discord_link_listing_id('https://swap.example/organisation-messages?id=3&listing=9&with=2') === 9 && discord_link_listing_id('https://swap.example/listing.php?id=4') === 4
+    && discord_link_listing_id('https://swap.example/account?section=notifications') === 0 && discord_link_listing_id('https://swap.example/listing?id=12abc') === 0
+    && discord_link_listing_id('https://swap.example/listing?id[]=12') === 0,
+    'a DM finds the listing its link is about, and only from a plain listing id');
+$dmPreview = ['title' => 'Black boots', 'detail' => '£12 · Reserved', 'photo' => $chatPhoto];
+$dmRich = discord_dm_message('New offer', 'Sam offered £10', 'https://swap.example/messages?listing=12&with=2', $dmPreview, false, 'Swap Shop', 'messages');
+$dmPlain = discord_dm_message('Account approved', 'You can now browse.', 'https://swap.example/', null, false, 'Swap Shop');
+$dmDiscreet = discord_dm_message('New update', '', 'https://swap.example/messages?listing=12&with=2', $dmPreview, true, 'Swap Shop', 'messages');
+$assert($dmRich['content'] === "**New offer**\nSam offered £10" && $dmRich['embeds'][0]['title'] === 'Black boots'
+    && $dmRich['embeds'][0]['thumbnail'] === ['url' => 'attachment://photo.jpg'] && $dmRich['embeds'][0]['color'] === DISCORD_DM_COLOURS['messages']
+    && $dmRich['attachments'][0]['filename'] === 'photo.jpg' && $dmRich['allowed_mentions'] === ['parse' => []],
+    'a DM about a listing shows it in a card with a small photo');
+$assert($dmPlain['embeds'][0]['title'] === 'Open on Swap Shop' && !isset($dmPlain['attachments']) && $dmPlain['embeds'][0]['color'] === DISCORD_DM_COLOURS['']
+    && !isset(discord_dm_message('T', 'B', '', null, false, 'Swap Shop')['embeds']),
+    'other DMs link to the page, and DMs without a link have no card');
+$assert($dmDiscreet['embeds'][0]['title'] === 'Open' && !isset($dmDiscreet['attachments']) && !isset($dmDiscreet['embeds'][0]['footer'])
+    && !isset($dmDiscreet['embeds'][0]['thumbnail']) && $dmDiscreet['embeds'][0]['color'] === DISCORD_DM_DISCREET_COLOUR
+    && !str_contains(json_encode($dmDiscreet), 'boots') && !str_contains(json_encode($dmDiscreet), 'Swap Shop'),
+    'discreet mode DMs show no listing, picture, colour or site name');
 // GIFs: only GIPHY addresses built from a real-looking id and a known size, so nothing else can be fetched.
 $gifRefused = static function (string $id, string $size): bool {
     try {
@@ -1238,8 +1308,12 @@ $outfits = array_column(BOOKSHELF_CAT_SEASONS, 2);
 $assert(array_diff($outfits, ['santa', 'witch', 'ribbon'], array_keys(BOOKSHELF_CAT_FLAGS)) === []
     && str_contains(bookshelf_cat_flag_gradient('bi'), 'stop-color="#d60270"'), 'every outfit is a hat, the ribbon or a known flag');
 $assert(max(array_map('strlen', array_keys(BOOKSHELF_CAT_SEASONS))) <= 40, 'outfit settings have short names');
-$assert(str_contains(bookshelf_cat_outfit_preview('witch', 'black'), 'season-witch') && str_contains(bookshelf_cat_outfit_preview('bi'), 'flag-bi')
-    && str_contains(bookshelf_cat_outfit_preview('pride'), 'cat-outfit-preview') && !str_contains(bookshelf_cat('tabby', '', '', [], false, ''), 'season-'),
+// The drawing holds every outfit; only the classes on the <svg> itself say which one is worn.
+$catClasses = static fn (string $svg): string => preg_match('/<svg class="([^"]*)"/', $svg, $m) ? ' ' . $m[1] . ' ' : '';
+$assert(str_contains($catClasses(bookshelf_cat_outfit_preview('halloween', 'black')), ' season-witch ')
+    && str_contains($catClasses(bookshelf_cat_outfit_preview('bi')), ' flag-bi ')
+    && str_contains($catClasses(bookshelf_cat_outfit_preview('pride')), ' cat-outfit-preview ')
+    && !str_contains($catClasses(bookshelf_cat('tabby', '', '', [], false, '')), 'season-'),
     'admins see each outfit on the cat, and a cat can be shown wearing nothing');
 $assert(site_cat_caption('{Cat} is keeping the sofa warm.', 'Pages') === 'Pages is keeping the sofa warm.'
     && site_cat_caption('{Cat} looked for {cat}.', '') === 'The cat looked for the cat.' && site_cat_caption('{Cat}!', '<i>') === '&lt;i&gt;!',
@@ -1251,5 +1325,201 @@ $assert(str_contains($twoCats, 'prop-box mood-peek') && !str_contains($twoCats, 
     && !str_contains(bookshelf_cat('tabby', '', 'rocket'), 'prop-rocket'), 'only known props and moods reach the cat\'s classes');
 $assert(isset(FEATURE_SWITCHES['site_cat']) && str_contains((string) file_get_contents(dirname(__DIR__) . '/UPLOAD/offline.html'), 'id="offline-cat"'),
     'admins can switch off the cat around the site, and the offline page has one');
+
+// Drop-offs: collection codes are easy to read out and type back.
+$dropCode = dropoff_new_code();
+$assert(strlen($dropCode) === DROPOFF_CODE_LENGTH && dropoff_code_valid($dropCode) && strpbrk($dropCode, '01OIL') === false,
+    'drop-off codes use only letters and numbers that can\'t be mixed up');
+$assert(dropoff_code_valid('k7q m4t') && dropoff_code_valid('K7Q-M4T') && !dropoff_code_valid('K7QM4') && !dropoff_code_valid('K7QM40'),
+    'a typed drop-off code can be in lower case, with a space or dash, but must be the right letters');
+$assert(dropoff_code_display('K7QM4T') === 'K7Q M4T' && dropoff_code_display(null) === '', 'drop-off codes show in two halves');
+$dropNow = (new DateTimeImmutable('2026-12-14 10:00', site_tz()))->getTimestamp();
+$dropBy = dropoff_by_from_input('2026-12-15', $dropNow);
+$assert($dropBy !== null && (new DateTimeImmutable($dropBy, new DateTimeZone('UTC')))->setTimezone(site_tz())->format('Y-m-d H:i') === '2026-12-15 20:00'
+    && dropoff_by_from_input('2026-12-14', $dropNow) !== null && dropoff_by_from_input('2026-12-13', $dropNow) === null
+    && dropoff_by_from_input('2027-03-01', $dropNow) === null && dropoff_by_from_input('2026-02-30', $dropNow) === null
+    && dropoff_by_from_input('tomorrow', $dropNow) === null, 'a drop-off is left by 8pm on a real day from today to 60 days ahead');
+$assert(is_dropoff(['handover' => 'dropoff']) && !is_dropoff(['handover' => 'meet']) && !is_dropoff([]),
+    'plans from before drop-offs are meet-ups');
+
+// Time-swap hours: forgiving input, tidy labels.
+$assert(time_minutes_from_input('1.5') === 90 && time_minutes_from_input('1,5') === 90 && time_minutes_from_input('.5') === 30
+    && time_minutes_from_input('1:30') === 90 && time_minutes_from_input(' 2 ') === 120 && time_minutes_from_input('0.33') === 20
+    && time_minutes_from_input('10') === 600, 'time-swap hours take 1.5, 1,5, .5 or 1:30, rounded to 5 minutes');
+$assert(time_minutes_from_input('0.1') === null && time_minutes_from_input('11') === null && time_minutes_from_input('') === null
+    && time_minutes_from_input('.') === null && time_minutes_from_input('an hour') === null && time_minutes_from_input('1:75') === null,
+    'time-swap hours under 15 minutes, over 10 hours or not a number are refused');
+$assert(time_hours_label(90) === '1h 30m' && time_hours_label(45) === '45m' && time_hours_label(360) === '6h' && time_hours_label(0) === '0h',
+    'time-swap hours read as 1h 30m, 45m or 6h');
+$assert(time_balance_text(['gave' => 360, 'received' => 240]) === 'gave 6h · received 4h', 'the time-swap balance reads "gave 6h · received 4h"');
+
+// Report outcome templates.
+$assert(parse_report_note_templates("  Warned them \n\nWarned them\r\nNo   rule broken\n") === ['Warned them', 'No rule broken']
+    && count(parse_report_note_templates(implode("\n", range(1, 30)))) === REPORT_NOTE_TEMPLATES_MAX
+    && count(REPORT_NOTE_TEMPLATES) <= REPORT_NOTE_TEMPLATES_MAX, 'report note templates are tidied, kept unique and capped');
+
+// Listing insights: tips only where they help, and at most three.
+$noBench = ['more' => 0.0, 'fewer' => 0.0, 'more_n' => 0, 'fewer_n' => 0];
+$insightStats = ['views' => 30, 'views_week' => 5, 'saves' => 0, 'enquirers' => 0, 'offers' => 0, 'photos' => 1, 'days_live' => 5];
+$weakTips = listing_insight_tips(['kind' => 'sell', 'size' => '', 'description' => 'Top'], $insightStats, $noBench, true);
+$assert(count($weakTips) === 3 && str_contains($weakTips[0], '3 or more photos') && str_contains($weakTips[0], 'Yours has 1.'),
+    'a listing with one photo, no size and a short description gets three tips, photos first');
+$goodTips = listing_insight_tips(['kind' => 'sell', 'size' => 'UK_12', 'description' => str_repeat('Lovely soft jumper. ', 6)],
+    ['photos' => 4, 'enquirers' => 2] + $insightStats, $noBench, true);
+$assert($goodTips === [], 'a full listing that people message gets no tips');
+$benchTips = listing_insight_tips(['kind' => 'swap', 'size' => 'UK_12', 'description' => str_repeat('x', 100)],
+    ['photos' => 2, 'enquirers' => 1] + $insightStats, ['more' => 0.6, 'fewer' => 0.3, 'more_n' => 40, 'fewer_n' => 40], false);
+$assert(count($benchTips) === 1 && str_contains($benchTips[0], 'about 2.0 times as many'), 'the photo tip quotes the site\'s own figures when there are enough');
+$assert(listing_insight_tips(['kind' => 'swap', 'size' => '', 'description' => str_repeat('x', 100)],
+    ['photos' => 2, 'enquirers' => 1] + $insightStats, ['more' => 0.3, 'fewer' => 0.3, 'more_n' => 40, 'fewer_n' => 40], false) === [],
+    'no photo tip when photos made no difference here');
+
+// The impact page never shows small numbers that could pick someone out.
+$impactTotals = ['rehomed' => 3, 'free' => 0, 'swapped' => 12, 'donated' => 2500, 'donations' => 2, 'hours' => 600, 'sessions' => 7];
+$assert(impact_value('rehomed', $impactTotals) === 'Fewer than 5' && impact_value('free', $impactTotals) === '0'
+    && impact_value('swapped', $impactTotals) === '12' && impact_value('rehomed', $impactTotals, true) === '3',
+    'impact figures from 1 to 4 show as "Fewer than 5", except to the organisation itself');
+$assert(impact_value('donated', $impactTotals) === 'Fewer than 5 donations' && impact_value('hours', $impactTotals) === '10',
+    'impact money and hours are hidden by how many donations or sessions are behind them');
+$assert(!array_key_exists('members', impact_measures(true)) && array_key_exists('members', impact_measures(false)),
+    'an organisation\'s impact leaves out site-wide measures');
+
+// The weekly admin summary.
+$mondayMorning = (new DateTimeImmutable('2026-12-21 ' . sprintf('%02d', DAILY_JOB_HOUR) . ':05', site_tz()));
+$thisWeek = $mondayMorning->format('o-W');
+$assert(admin_digest_due($mondayMorning->getTimestamp(), '') && !admin_digest_due($mondayMorning->getTimestamp(), $thisWeek)
+    && !admin_digest_due($mondayMorning->modify('-2 hours')->getTimestamp(), '2026-51')
+    && admin_digest_due($mondayMorning->modify('+2 days')->getTimestamp(), '2026-51')
+    && !admin_digest_due($mondayMorning->modify('-1 day')->getTimestamp(), '2026-51'),
+    'the admin summary goes once a week, from Monday\'s daily-job hour, catching up later in the week if missed');
+$digestSummary = ['new_members' => 1, 'new_listings' => 4, 'exchanges' => 0, 'members_waiting' => 2, 'listings_waiting' => 0,
+    'organisations_waiting' => 0, 'open_reports' => 3, 'unclaimed_reports' => 1, 'oldest_report_days' => 5, 'failed_messages' => 0,
+    'cron_running' => 1, 'health' => ['Worth a look: HTTPS'], 'update' => 'v9.9.9'];
+$digest = admin_digest_text($digestSummary, 'Sam', 'Test Exchange', 'https://example.org/admin');
+$assert(str_contains($digest, '- 1 new member') && str_contains($digest, '- 4 new listings') && str_contains($digest, '- 2 members to approve')
+    && str_contains($digest, '3 open reports (1 not claimed by anyone), the oldest from 5 days ago') && !str_contains($digest, 'listings to review')
+    && str_contains($digest, 'An update is available: v9.9.9.') && str_contains($digest, 'Worth a look: HTTPS')
+    && !str_contains($digest, 'Cron isn') && str_contains($digest, 'https://example.org/admin'), 'the admin summary lists the week and only what needs doing');
+$quiet = admin_digest_text(['members_waiting' => 0, 'open_reports' => 0, 'update' => '', 'health' => []] + $digestSummary, 'Sam', 'Test Exchange', 'x');
+$assert(str_contains($quiet, 'Nothing is waiting for the team.') && str_contains($quiet, 'all clear'), 'a quiet week says so');
+
+$assert(isset(FEATURE_SWITCHES['dropoffs'], FEATURE_SWITCHES['time_hours'], FEATURE_SWITCHES['listing_insights'], FEATURE_SWITCHES['impact_page'])
+    && in_array('dropoff', MEMBER_NOTIFICATION_TYPES, true) && in_array('help_request', MEMBER_NOTIFICATION_TYPES, true)
+    && in_array('time_hours', MEMBER_NOTIFICATION_TYPES, true), 'the new features have switches and notification types');
+
+// Drop-off opening hours.
+$assert(dropoff_days_label(DROPOFF_EVERY_DAY) === 'every day' && dropoff_days_label(0) === 'no days'
+    && dropoff_days_label(31) === 'Mon–Fri' && dropoff_days_label(2 | 8 | 32) === 'Tue, Thu and Sat'
+    && dropoff_days_label(1 | 2 | 4 | 64) === 'Mon–Wed and Sun', 'opening days read as "Mon–Fri" or a list');
+$assert(dropoff_hours_label(['days' => DROPOFF_EVERY_DAY]) === ''
+    && dropoff_hours_label(['days' => 31, 'opens' => '10:00:00', 'closes' => '16:00:00']) === 'Open Mon–Fri, 10:00–16:00'
+    && dropoff_hours_label(['days' => DROPOFF_EVERY_DAY, 'closes' => '17:30']) === 'Open every day, until 17:30',
+    'opening hours show only when they say something');
+[$hDays, $hOpens, $hCloses, $hError] = dropoff_hours_from_input(['open_days' => ['1', '3', '9', 'x'], 'opens' => '09:30', 'closes' => '']);
+$assert($hDays === (1 | 4) && $hOpens === '09:30' && $hCloses === null && $hError === '', 'opening hours are read from the form, ignoring junk days');
+$assert(dropoff_hours_from_input(['opens' => '09:00'])[3] !== ''
+    && dropoff_hours_from_input(['open_days' => ['1'], 'opens' => '9am'])[3] !== ''
+    && dropoff_hours_from_input(['open_days' => ['1'], 'opens' => '16:00', 'closes' => '10:00'])[3] !== '',
+    'opening hours need a day, real times, and closing after opening');
+$weekdays = ['days' => 31];
+$assert(dropoff_point_open_on($weekdays, '2026-12-14') && !dropoff_point_open_on($weekdays, '2026-12-19')
+    && dropoff_point_open_on(['days' => DROPOFF_EVERY_DAY], '2026-12-20') && !dropoff_point_open_on($weekdays, 'soon'),
+    'a weekday drop-off point is closed at the weekend');
+$assert(dropoff_open_day_before($weekdays, '2026-12-20') === '2026-12-18' && dropoff_open_day_before($weekdays, '2026-12-16') === '2026-12-16'
+    && dropoff_open_day_before(['days' => 0], '2026-12-16') === null, 'a closed day suggests the last open day before it');
+$dropClose = dropoff_by_from_input('2026-12-15', $dropNow, '16:00:00');
+$assert($dropClose !== null && (new DateTimeImmutable($dropClose, new DateTimeZone('UTC')))->setTimezone(site_tz())->format('H:i') === '16:00',
+    'a drop-off is left by the point\'s closing time');
+
+// Measurements.
+$assert(measurement_mm('52') === 520 && measurement_mm('52,5') === 525 && measurement_mm('20.5', 'in') === 521
+    && measurement_mm('20"') === 508 && measurement_mm('52cm', 'in') === 520 && measurement_mm('') === null
+    && measurement_mm('about 50') === false && measurement_mm('-5') === false, 'measurements are read in cm or inches');
+$assert(measurement_label(520) === '52 cm (20½ in)' && measurement_label(508) === '51 cm (20 in)', 'measurements show in both units');
+[$mValues, $mErrors] = submitted_measurements(['meas_unit' => 'in', 'meas_chest' => '20', 'meas_waist' => 'wide', 'meas_inside_leg' => '2', 'meas_length' => ''], ['chest', 'waist', 'inside_leg', 'length', 'nonsense']);
+$assert($mValues === ['chest' => 508, 'waist' => null, 'inside_leg' => null, 'length' => null]
+    && isset($mErrors['waist'], $mErrors['inside_leg']) && !isset($mErrors['chest'], $mErrors['length']),
+    'submitted measurements are checked for numbers and sensible sizes');
+$assert(measurements_for('clothing', 'trousers') === ['waist', 'inside_leg', 'length'] && measurements_for('home', 'kitchen') === [],
+    'each kind of clothing has its own measurements');
+$memberMeas = member_measurements(['measurements' => encode_member_measurements(['chest' => 510, 'waist' => null, 'length' => 700])]);
+$assert($memberMeas === ['chest' => 510] && member_measurements(['measurements' => '{bad']) === [] && member_measurements(null) === [],
+    'only matchable saved measurements are kept');
+$assert(measurements_fit(['chest' => 530, 'length' => 900], ['chest' => 510]) && !measurements_fit(['chest' => 540], ['chest' => 510])
+    && !measurements_fit(['waist' => 400], ['chest' => 510]) && !measurements_fit(['chest' => 510, 'waist' => 300], ['chest' => 510, 'waist' => 400]),
+    'a listing fits when every shared measurement is close, and it shares at least one');
+$assert(listing_fits_measurements(['category' => 'clothing', 'meas_chest' => 520], ['measurements' => '{"chest":510}'])
+    && !listing_fits_measurements(['category' => 'home', 'meas_chest' => 520], ['measurements' => '{"chest":510}']),
+    'measurements only count for clothing and gear');
+[$mSql, $mParams] = measurement_fit_filter(['measurements' => '{"chest":510}']);
+$assert(str_contains($mSql, 'l.meas_chest BETWEEN ? AND ?') && $mParams === ['clothing', 'gear', 485, 535]
+    && measurement_fit_filter([]) === ['', []], 'Fits me can search by measurements');
+
+// Quiet hours.
+$assert(quiet_time_inside('23:00', '22:00', '07:00') && quiet_time_inside('06:59:00', '22:00:00', '07:00:00')
+    && !quiet_time_inside('07:00', '22:00', '07:00') && !quiet_time_inside('12:00', '22:00', '07:00')
+    && quiet_time_inside('13:30', '13:00', '14:00') && !quiet_time_inside('14:00', '13:00', '14:00')
+    && !quiet_time_inside('10:00', '10:00', '10:00'), 'quiet hours can cross midnight');
+$assert(quiet_hours_label('22:00:00', '07:00:00') === '10pm to 7am' && quiet_hours_label('00:30', '12:45') === '12:30am to 12:45pm',
+    'quiet hours read like "10pm to 7am"');
+$assert(quiet_summary_text(1)[0] === '1 notification while it was quiet' && quiet_summary_text(4)[0] === '4 notifications while it was quiet',
+    'the quiet hours summary counts what arrived');
+
+// Word list testing.
+$wordTest = word_list_test('Selling my spare syringes and a binder, plus some sparkly leggings', ['syringes', 'spa'], ['binder', 'legging']);
+$assert($wordTest['banned'] === ['syringes'] && $wordTest['review'] === ['binder'] && in_array('spa', $wordTest['partial'], true)
+    && in_array('legging', $wordTest['partial'], true) && !in_array('syringes', $wordTest['partial'], true),
+    'the word list tester shows what would stop a listing, hold it for review, or only appears inside a longer word');
+
+// Admin history labels, swap matches and the new switches.
+$assert(admin_action_label('approve_member') === 'Approved member' && admin_action_label('something_new') === 'Something new',
+    'staff actions have readable names');
+$assert(swap_match_reasons([]) === '' && swap_match_reasons(['a']) === 'a' && swap_match_reasons(['a', 'b', 'c']) === 'a, b and c',
+    'swap match reasons read as a list');
+$assert(isset(FEATURE_SWITCHES['swap_matches'], FEATURE_SWITCHES['quiet_hours']), 'swap matches and quiet hours have switches');
+
+// schema.sql is split on ';' after whole-line comments are removed, so an inline comment must never contain one.
+$schemaBadLines = array_keys(array_filter(file(__DIR__ . '/../UPLOAD/database/schema.sql'),
+    static fn (string $line): bool => !str_starts_with(ltrim($line), '--') && str_contains($line, '--') && str_contains(substr($line, strpos($line, '--')), ';')));
+$assert($schemaBadLines === [], 'no inline comment in schema.sql contains a semicolon (line ' . implode(', ', array_map(static fn (int $n): int => $n + 1, $schemaBadLines)) . ')');
+
+// Drop-off closures (closed for a while, such as over the holidays).
+$closedPoint = ['days' => DROPOFF_EVERY_DAY, 'closed_from' => '2026-12-24', 'closed_until' => '2027-01-02'];
+$assert(dropoff_closed_on($closedPoint, '2026-12-24') && dropoff_closed_on($closedPoint, '2027-01-02') && !dropoff_closed_on($closedPoint, '2027-01-03')
+    && !dropoff_closed_on(['days' => DROPOFF_EVERY_DAY], '2026-12-25'), 'a closure covers its first and last days');
+$assert(!dropoff_point_open_on($closedPoint, '2026-12-28') && dropoff_point_open_on($closedPoint, '2026-12-23')
+    && dropoff_open_day_before($closedPoint, '2026-12-30') === '2026-12-23', 'a closed point can\'t be chosen, and the day before the closure is suggested');
+$assert(dropoff_closure_label($closedPoint, '2026-12-20') === 'Closed 24 Dec to 2 Jan' && dropoff_closure_label($closedPoint, '2027-01-03') === ''
+    && dropoff_closure_label(['closed_from' => '2026-12-25', 'closed_until' => '2026-12-25'], '2026-12-20') === 'Closed 25 Dec', 'closures read as "Closed 24 Dec to 2 Jan" until they\'re over');
+$closeIn = dropoff_hours_from_input(['open_days' => ['1'], 'closed_from' => '2026-12-24', 'closed_until' => '2027-01-02']);
+$assert($closeIn[3] === '' && $closeIn[4] === '2026-12-24' && $closeIn[5] === '2027-01-02'
+    && dropoff_hours_from_input(['open_days' => ['1'], 'closed_from' => '2026-12-24'])[3] !== ''
+    && dropoff_hours_from_input(['open_days' => ['1'], 'closed_from' => '2027-01-02', 'closed_until' => '2026-12-24'])[3] !== ''
+    && dropoff_hours_from_input(['open_days' => ['1'], 'closed_from' => '2026-02-30', 'closed_until' => '2026-03-02'])[3] !== '',
+    'a closure needs two real days, in order');
+
+// Measurements on wanted posts.
+$assert(wanted_measurement_keys('clothing', 'trousers') === ['waist', 'inside_leg'] && wanted_measurement_keys('clothing', '') === []
+    && (wanted_measurements_for()['clothing/tops'] ?? null) === ['chest'] && (wanted_measurements_for()['clothing/dresses'] ?? null) === ['chest', 'waist'],
+    'wanted posts ask only for measurements that are matched');
+[$pairShared, $pairWithin] = measurement_pair_sql('w', 'l');
+$assert(str_contains($pairShared, 'w.meas_waist IS NOT NULL AND l.meas_waist IS NOT NULL') && str_contains($pairWithin, 'l.meas_chest BETWEEN w.meas_chest - 25 AND w.meas_chest + 25')
+    && !str_contains($pairWithin, 'meas_length') && !str_contains($pairWithin, 'ABS('), 'wanted posts and listings are compared on shared measurements');
+
+// Swap match alerts, undo messages and tooltips.
+$assert(swap_match_seen_ids(['swap_match_seen' => '4,9,x,,12']) === [4, 9, 12] && swap_match_seen_ids([]) === [], 'members already told about are remembered');
+$assert(in_array('swap_match', MEMBER_NOTIFICATION_TYPES, true) && isset(NOTIFICATION_ICONS['swap_match']) && push_category_for_tag('wanted-swap-match') === 'wanted',
+    'swap match alerts have a notification type and a push category');
+$_SESSION = [];
+flash_undo('Archived.', 'conversation-action', ['action' => 'unarchive', 'conv' => ['1-2', '3-4']]);
+$undoBar = take_flash_undo();
+$assert(($undoBar['action'] ?? '') === 'conversation-action' && $undoBar['fields']['conv'] === ['1-2', '3-4'] && take_flash_undo() === null,
+    'an Undo message shows once');
+flash_undo('Nope.', 'https://example.com/', []);
+$assert(take_flash_undo() === null, 'Undo only ever posts to a page on this site');
+$tipHtml = tip_label('Live', 'Anyone can see it.', 'my-listing-status status-active');
+$assert(str_contains($tipHtml, 'class="tipped my-listing-status status-active" data-tip>Live<span class="tip" role="tooltip"> Anyone can see it.</span>')
+    && !str_contains($tipHtml, 'tabindex') && str_contains(tip_label('a', 'b', '', true), 'tabindex="0"'), 'tooltips have one shape everywhere');
+// ("was £12" uses tip_label() too, but money() needs the site config, which these checks don't load.)
 
 fwrite(STDOUT, "Passed {$checks} regression checks.\n");

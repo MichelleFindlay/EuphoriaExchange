@@ -82,6 +82,9 @@ if ($existing) {
         'charity_id' => $copyFrom['charity_id'], 'charity_percent' => $copyFrom['charity_percent'],
         'lendable' => (int) $copyFrom['lendable'], 'loan_max_days' => $copyFrom['loan_max_days'],
     ];
+    foreach (MEASUREMENTS as [, , $measureColumn]) {
+        $v[$measureColumn] = $copyFrom[$measureColumn] ?? null; // measurements copy over too
+    }
     $copyPct = $copyFrom['charity_id'] ? (int) $copyFrom['charity_percent'] : 0;
     $v['charity_choice'] = $copyFrom['kind'] !== 'sell' ? '' : ($copyPct === 0 ? '0' : (in_array($copyPct, DONATION_PRESETS, true) ? (string) $copyPct : 'other'));
     $v['charity_other'] = $copyPct && !in_array($copyPct, DONATION_PRESETS, true) ? (string) $copyPct : '';
@@ -123,6 +126,7 @@ if ($existing || $copyFrom) {
 if (is_post()) {
     verify_csrf();
     [$data, $errors] = validate_listing($_POST);
+    $_SESSION['measure_unit'] = ($_POST['meas_unit'] ?? '') === 'in' ? 'in' : 'cm'; // remembered for the next form
     // "Save as draft": kept on the server for only its writer to see, so it can be finished later
     // (on another device too). Only a title is needed; everything is checked when it's published.
     $asDraft = ($_POST['save_as'] ?? '') === 'draft' && (!$existing || $existing['status'] === 'draft');
@@ -688,6 +692,13 @@ render_header($bookForm
                     <label for="size">Size <span class="hint">optional. Pick the sizing system printed on the label</span></label>
                     <?= size_picker('size', (string) $v['size']) ?>
                 </div>
+                <?php $measureFor = array_filter(MEASUREMENTS_FOR, static fn (string $catSub): bool => isset(enabled_categories()[explode('/', $catSub)[0]]), ARRAY_FILTER_USE_KEY); ?>
+                <fieldset class="form-row measure-fieldset" id="measure-field" data-measure-for="<?= e(json_encode($measureFor)) ?>"
+                          <?= isset($measureFor[(string) $v['category']]) || !$v['category'] ? '' : 'hidden' ?>>
+                    <legend>Measurements <span class="hint">optional, laid flat. Sizes vary between brands, so these help people check the fit</span></legend>
+                    <?= measurement_fields(array_keys(MEASUREMENTS), listing_measurements($v), (string) ($_SESSION['measure_unit'] ?? 'cm'), 'listing-meas') ?>
+                    <?= field_error($errors, 'measurements') ?>
+                </fieldset>
                 <div id="washed-field">
                     <label class="check"><input type="checkbox" name="washed" value="1" <?= !empty($v['washed']) ? 'checked' : '' ?>> I confirm this has been washed and I've described its condition honestly</label>
                     <?= field_error($errors, 'washed') ?>

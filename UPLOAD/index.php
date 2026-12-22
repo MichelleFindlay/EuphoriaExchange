@@ -201,6 +201,22 @@ $heading = $sub !== '' ? subcategory_name($cat, $sub) : ($cat !== '' ? category_
 $charityImpact = charity_impact_totals();
 $charityImpactTotal = array_sum(array_map(static fn (array $row): int => (int) $row['amount_pence'], $charityImpact));
 
+// More listings as the visitor scrolls (app.js): the next page's cards only, and where the one after is.
+if (($_GET['format'] ?? '') === 'cards') {
+    $cardsHtml = '';
+    foreach ($listings as $l) {
+        $cardsHtml .= listing_card($l + ['is_new' => $newSince !== null && $l['created_at'] > $newSince && (int) $l['user_id'] !== (int) ($viewer['id'] ?? 0)]);
+    }
+    json_response([
+        'html' => $cardsHtml,
+        'page' => $page,
+        'pages' => $pages,
+        'shown' => min($total, $page * $perPage),
+        'total' => $total,
+        'next' => $page < $pages ? $url(['page' => $page + 1]) : null,
+    ]);
+}
+
 render_header($cat !== '' ? $heading : ($meetup ? $meetup['name'] : ''));
 ?>
 
@@ -502,13 +518,16 @@ $facetList = function (string $param, string $current, string $anyLabel, string 
                 <?php endif; ?>
             </div>
         <?php else: ?>
-            <div class="grid">
+            <div class="grid" id="browse-grid">
                 <?php foreach ($listings as $l): ?>
                     <?= listing_card($l + ['is_new' => $newSince !== null && $l['created_at'] > $newSince && (int) $l['user_id'] !== (int) ($viewer['id'] ?? 0)]) ?>
                 <?php endforeach; ?>
             </div>
+            <?php // With JavaScript, the next page's listings are added as you scroll (app.js); the page links stay as a fallback. ?>
+            <p class="sr-only" id="browse-more-status" aria-live="polite"></p>
             <?php if ($pages > 1): ?>
-                <nav class="pager" aria-label="Pages">
+                <nav class="pager" aria-label="Pages" data-more-pages data-total="<?= (int) $total ?>" data-shown="<?= (int) min($total, $page * $perPage) ?>"
+                     <?= $page < $pages ? 'data-next="' . e($url(['page' => $page + 1])) . '"' : '' ?>>
                     <?php if ($page > 1): ?><a href="<?= e($url(['page' => $page - 1])) ?>">← Previous</a><?php endif; ?>
                     <span>Page <?= $page ?> of <?= $pages ?></span>
                     <?php if ($page < $pages): ?><a href="<?= e($url(['page' => $page + 1])) ?>">Next →</a><?php endif; ?>

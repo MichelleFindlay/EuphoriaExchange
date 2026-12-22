@@ -74,7 +74,8 @@ function deliver_job(array $job): void
     if ($job['kind'] === 'discord') {
         // A member whose Discord settings refuse DMs counts as done, not as something to retry.
         try {
-            deliver_discord_dm((int) $p['user_id'], (string) $p['title'], (string) $p['body'], (string) $p['url']);
+            deliver_discord_dm((int) $p['user_id'], (string) $p['title'], (string) $p['body'], (string) $p['url'],
+                is_string($p['category'] ?? null) ? $p['category'] : null);
         } catch (DomainException) {
             // can't be sent to them; nothing to retry
         }
@@ -141,6 +142,8 @@ function cron_cleanup(): int
         'DELETE FROM email_tokens WHERE expires_at < UTC_TIMESTAMP() - INTERVAL 1 DAY',
         'DELETE FROM login_attempts WHERE attempted_at < UTC_TIMESTAMP() - INTERVAL 1 DAY',
         'DELETE FROM typing_states WHERE typed_at < UTC_TIMESTAMP() - INTERVAL 1 DAY',
+        // Daily view counts for listers' insights (insights_lib.php) only cover recent weeks.
+        'DELETE FROM listing_view_days WHERE day < UTC_DATE() - INTERVAL ' . (defined('INSIGHTS_VIEW_DAYS_KEPT') ? INSIGHTS_VIEW_DAYS_KEPT : 90) . ' DAY',
         // Signed-in devices whose session has long since ended on its own.
         'DELETE FROM user_sessions WHERE last_seen_at < UTC_TIMESTAMP() - INTERVAL ' . (function_exists('device_idle_seconds') ? device_idle_seconds() : 90000) . ' SECOND',
     ];
@@ -285,6 +288,24 @@ function run_cron(bool $forceDaily = false): string
         $daily = run_daily_job_if_due($forceDaily);
         if ($daily !== '') {
             $report .= ' Daily job: ' . $daily;
+        }
+        try {
+            if ($quietSummaries = quiet_summaries_run()) {
+                $report .= " Quiet hours: {$quietSummaries} summed up.";
+            }
+        } catch (Throwable $ex) {
+            error_log('Euphoria Exchange: quiet hours summaries failed: ' . $ex->getMessage());
+        }
+        try {
+            if (function_exists('swap_match_alerts_run') && microtime(true) < $deadline - 10 && ($swapAlerts = swap_match_alerts_run($deadline - 5))) {
+                $report .= " Swap matches: {$swapAlerts} told.";
+            }
+        } catch (Throwable $ex) {
+            error_log('Euphoria Exchange: swap match alerts failed: ' . $ex->getMessage());
+        }
+        $digest = admin_digest_run_if_due();
+        if ($digest !== '') {
+            $report .= ' ' . $digest;
         }
         $updateReport = app_update_run_automatic();
         if ($updateReport !== '') {

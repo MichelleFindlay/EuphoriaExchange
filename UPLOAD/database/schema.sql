@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS users (
     size_clothing VARCHAR(255) NOT NULL DEFAULT '',
     size_shoes    VARCHAR(255) NOT NULL DEFAULT '',
     size_gear     VARCHAR(255) NOT NULL DEFAULT '',
+    measurements  VARCHAR(200) NOT NULL DEFAULT '',    -- private: a well-fitting garment's measurements, JSON in mm, for Fits me (measure_lib.php)
     cat_skin      VARCHAR(20)  NOT NULL DEFAULT '',
     cat_name      VARCHAR(20)  NOT NULL DEFAULT '',
     cat_where     VARCHAR(10)  NOT NULL DEFAULT '',
@@ -45,6 +46,15 @@ CREATE TABLE IF NOT EXISTS users (
     browse_seen_at DATETIME NULL,
     away_until    DATE NULL,
     away_autoreply TINYINT(1) NOT NULL DEFAULT 0,      -- taking a break: answer new messages with the away message
+    help_alerts   TINYINT(1) NOT NULL DEFAULT 1,       -- told when someone asks for help with a skill they offer (wanted_lib.php)
+    admin_digest  TINYINT(1) NOT NULL DEFAULT 1,       -- admins: the weekly summary email (admin_digest_lib.php)
+    quiet_from    TIME NULL,                           -- quiet hours: no push alerts or Discord DMs from this time (site time)
+    quiet_until   TIME NULL,                           -- ... until this time, the next day if it's earlier (quiet_lib.php)
+    quiet_held    SMALLINT UNSIGNED NOT NULL DEFAULT 0, -- alerts held back in the current quiet hours, summed up after
+    swap_match_searches TINYINT(1) NOT NULL DEFAULT 0, -- private saved searches may suggest swaps to others (swap_match_lib.php), off unless chosen
+    swap_match_seen VARCHAR(600) NOT NULL DEFAULT '', -- members already told about as swap matches (comma-separated ids)
+    swap_match_alerted_at DATETIME NULL,               -- when they were last checked for new swap matches (at most weekly)
+    swap_match_alerts TINYINT(1) NOT NULL DEFAULT 1,   -- tell them about new swap matches
     quick_replies_folded TINYINT(1) NOT NULL DEFAULT 0,
     read_receipts TINYINT(1) NOT NULL DEFAULT 0,
     hidden_badges VARCHAR(255) NOT NULL DEFAULT '',
@@ -149,6 +159,10 @@ CREATE TABLE IF NOT EXISTS listings (
     item_condition VARCHAR(20)  NULL,
     washed         TINYINT(1)   NOT NULL DEFAULT 0,
     size           VARCHAR(60)  NOT NULL DEFAULT '',
+    meas_chest     SMALLINT UNSIGNED NULL,             -- clothing measurements in mm, laid flat: armpit to armpit
+    meas_waist     SMALLINT UNSIGNED NULL,             -- waist, laid flat
+    meas_inside_leg SMALLINT UNSIGNED NULL,            -- inside leg
+    meas_length    SMALLINT UNSIGNED NULL,             -- length (shoulder to hem, or outside leg)
     details        TEXT         NULL,
     area           VARCHAR(100) NOT NULL,
     show_area      TINYINT(1)   NOT NULL DEFAULT 0,
@@ -340,10 +354,18 @@ CREATE TABLE IF NOT EXISTS meetup_proposals (
     checkin_sent_at DATETIME NULL,
     reminder_sent_at DATETIME NULL,
     eve_reminder_sent_at DATETIME NULL,               -- "Meet-up tomorrow" the evening before
+    -- A drop-off instead of meeting (dropoff_lib.php): the lister (proposer) leaves it at a place
+    -- (meetup_id) or an organisation (dropoff_org_id) by starts_at, and the other member collects it.
+    -- proposer_completed_at is "I've left it", recipient_completed_at is "collected".
+    handover ENUM('meet','dropoff') NOT NULL DEFAULT 'meet',
+    dropoff_org_id INT UNSIGNED NULL,
+    dropoff_code VARCHAR(8) NULL,                     -- quoted by the collector
+    collected_by INT UNSIGNED NULL,                   -- who marked it collected (the collector, or someone at the organisation)
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     KEY meetup_proposals_thread (listing_id, proposer_id, recipient_id, status),
     KEY meetup_proposals_meetup (meetup_id),
+    KEY meetup_proposals_dropoff_org (dropoff_org_id, status),
     KEY meetup_proposals_checkin (checkin_sent_at, starts_at),
     CONSTRAINT meetup_proposals_listing_fk FOREIGN KEY (listing_id) REFERENCES listings (id) ON DELETE CASCADE,
     CONSTRAINT meetup_proposals_proposer_fk FOREIGN KEY (proposer_id) REFERENCES users (id) ON DELETE CASCADE,
@@ -380,6 +402,13 @@ CREATE TABLE IF NOT EXISTS meetups (
     repeat_from DATE         NULL,
     repeat_until DATE        NULL,
     schedule_note VARCHAR(200) NOT NULL DEFAULT '',
+    dropoff     TINYINT(1)   NOT NULL DEFAULT 0,      -- a place where items can be left for someone to collect
+    dropoff_notes VARCHAR(500) NOT NULL DEFAULT '',   -- how to leave and collect things there
+    dropoff_days TINYINT UNSIGNED NOT NULL DEFAULT 127, -- days open for drop-offs, a bit each: Monday 1 ... Sunday 64
+    dropoff_opens TIME NULL,
+    dropoff_closes TIME NULL,                         -- "leave it by" a day means by this time
+    dropoff_closed_from  DATE NULL,                   -- closed for a while, such as over the holidays (both days included)
+    dropoff_closed_until DATE NULL,
     active      TINYINT(1)   NOT NULL DEFAULT 1,
     created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     KEY meetups_current (active, kind, ends_at)
@@ -484,6 +513,10 @@ CREATE TABLE IF NOT EXISTS wanted_posts (
     title       VARCHAR(120) NOT NULL,
     description TEXT         NOT NULL,
     size        VARCHAR(60)  NOT NULL DEFAULT '',
+    meas_chest      SMALLINT UNSIGNED NULL,          -- roughly the garment measurements wanted, in mm (measure_lib.php)
+    meas_waist      SMALLINT UNSIGNED NULL,
+    meas_inside_leg SMALLINT UNSIGNED NULL,
+    meas_length     SMALLINT UNSIGNED NULL,
     area        VARCHAR(100) NOT NULL DEFAULT '',
     needed_by   DATE         NULL,
     status      ENUM('open','found','closed','removed') NOT NULL DEFAULT 'open',
@@ -720,6 +753,14 @@ CREATE TABLE IF NOT EXISTS organisations (
     photo        VARCHAR(64)  NULL,                   -- its logo or picture (an upload, served by photo.php)
     cover        VARCHAR(64)  NULL,                   -- the wide banner across the top of its profile (also an upload)
     account_id   INT UNSIGNED NULL,                   -- its own account (users.is_system = 2): owns its listings, has its inbox
+    dropoff      TINYINT(1)   NOT NULL DEFAULT 0,     -- members can leave items here for someone to collect (dropoff_lib.php)
+    dropoff_address VARCHAR(200) NOT NULL DEFAULT '', -- where to leave them
+    dropoff_notes VARCHAR(500) NOT NULL DEFAULT '',   -- opening times, who to ask
+    dropoff_days TINYINT UNSIGNED NOT NULL DEFAULT 127, -- days open for drop-offs, a bit each: Monday 1 ... Sunday 64
+    dropoff_opens TIME NULL,
+    dropoff_closes TIME NULL,                         -- "leave it by" a day means by this time
+    dropoff_closed_from  DATE NULL,                   -- closed for a while, such as over the holidays (both days included)
+    dropoff_closed_until DATE NULL,
     requested_by INT UNSIGNED NULL,
     reviewed_by  INT UNSIGNED NULL,
     reviewed_at  DATETIME     NULL,
@@ -802,4 +843,36 @@ CREATE TABLE IF NOT EXISTS organisation_log (
     KEY organisation_log_org (organisation_id, id),
     CONSTRAINT organisation_log_org_fk FOREIGN KEY (organisation_id) REFERENCES organisations (id) ON DELETE CASCADE,
     CONSTRAINT organisation_log_actor_fk FOREIGN KEY (actor_id) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Seller insights (insights_lib.php): views of each listing per day, counted the same way as
+-- listings.view_count (once per visitor session, never the lister or robots). Kept for 90 days.
+CREATE TABLE IF NOT EXISTS listing_view_days (
+    listing_id INT UNSIGNED NOT NULL,
+    day        DATE         NOT NULL,
+    views      INT UNSIGNED NOT NULL DEFAULT 0,
+    PRIMARY KEY (listing_id, day),
+    KEY listing_view_days_day (day),
+    CONSTRAINT listing_view_days_listing_fk FOREIGN KEY (listing_id) REFERENCES listings (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Time-swap hours (timeswap_lib.php): a private note of time shared through a skills listing, seen
+-- only by the two people in it. giver_id shared their time, receiver_id was helped. Either can remove it.
+CREATE TABLE IF NOT EXISTS time_swap_hours (
+    id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    listing_id  INT UNSIGNED NOT NULL,
+    giver_id    INT UNSIGNED NOT NULL,
+    receiver_id INT UNSIGNED NOT NULL,
+    minutes     SMALLINT UNSIGNED NOT NULL,
+    session_on  DATE         NOT NULL,
+    logged_by   INT UNSIGNED NULL,
+    created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY time_swap_hours_giver (giver_id, session_on),
+    KEY time_swap_hours_receiver (receiver_id, session_on),
+    KEY time_swap_hours_thread (listing_id, giver_id, receiver_id),
+    CONSTRAINT time_swap_hours_listing_fk FOREIGN KEY (listing_id) REFERENCES listings (id) ON DELETE CASCADE,
+    CONSTRAINT time_swap_hours_giver_fk FOREIGN KEY (giver_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT time_swap_hours_receiver_fk FOREIGN KEY (receiver_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT time_swap_hours_logged_by_fk FOREIGN KEY (logged_by) REFERENCES users (id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -144,6 +144,8 @@ function default_policy_text(string $page): string
 - Whether you've turned on discreet mode for emails and alerts.
 - If you enable browser or mobile push notifications: a device subscription endpoint and encryption keys used to deliver notifications to that device.
 - Listings you save, search filters you save, and any private meet-up proposals you send or receive.
+- Drop-offs you arrange (where and by when an item is left, and its collection code), and, if you choose to note them, the hours shared in a time-swap. Only the members involved see these (and, for a drop-off at an organisation, the people running it).
+- How many times each of your listings was viewed each day, kept for 90 days, so you can see your listing's insights. This is a count, not who looked.
 - Reports and blocks you submit, including the reason and any details you provide.
 - Admins' moderation actions, including the action, target label and any note they record.
 - If you turn on two-factor sign-in: your authenticator app's secret key, the public part of any passkeys you add (never your fingerprint, face or PIN, which stay on your device), and scrambled copies of your recovery codes.
@@ -176,7 +178,8 @@ Our lawful basis under UK GDPR is our legitimate interest in running a safe comm
 - Your manually entered general area appears on your profile only if you switch on that option. We don't collect GPS coordinates; listing meeting areas are shown with their listings.
 - Signed-in members can see your last-seen time only while you have that option enabled.
 - An approved organisation's profile can be seen by anyone who can browse the site. Signed-in members can see the people its owners chose to show as running it; anyone else who runs it isn't listed. Owners choose this when they invite someone (the invitation says which), and you're told when an owner later shows or hides you. Until it's approved, only the people running it and the site team can see it.
-- Your saved sizes are private to you. They're used for the “Fits me” filter, for size alerts, and to tag listings “Your size” on your own screen; nobody else sees them.
+- Your saved sizes and measurements are private to you. They're used for the “Fits me” filter, for size alerts, and to tag listings “Your size” on your own screen; nobody else sees them.
+- Your saved searches are private. They only help suggest swaps to other members if you switch on *Let my saved searches suggest swaps* (Account → Privacy), and even then nobody is shown what you searched for.
 - Only site admins can see who RSVPed to an event or how many people are going; attendee lists aren't shown on public event pages.
 - Seller-confirmed donation amounts are self-reported and contribute to the public impact totals shown by charity.
 - Your email address is never shown to other members.
@@ -326,6 +329,8 @@ Choose *+ New Listing*. Pick a category, give it a clear title and description, 
 
 - Add up to 6 photos. The first is the cover. Hidden details such as where a photo was taken are removed before it's saved.
 - Add a short description to each photo if you can, for members who use screen readers.
+- *Tidy up* under a photo lets you brighten it, straighten it or crop it before it's uploaded. It all happens on your device: the photo isn't sent anywhere until you save the listing.
+- For clothing, *Measurements* (optional) lets you add pit to pit, waist, inside leg and length, measured with the garment laid flat, in cm or inches. Sizes vary a lot between brands, so this helps people work out if it'll fit.
 - Some things must be new or unopened (underwear, makeup, skincare). Binders and gaffs must be washed first.
 - Tick the events or places you'll bring it to, so people can meet you there.
 - Clearing out? On My Listings, *Make a bundle* groups 2 to 20 of your listings into one deal ("All 5 for £20"). Each item stays listed on its own too.
@@ -360,12 +365,21 @@ Lifts are a favour between members, so they must be completely free.
 
 When listing a lift you'll be asked to confirm you understand this, and there's no "what would you like in return" box.
 
+### Insights on your listing
+
+On your own listing (only you see this), *Insights* shows how many people looked at it this week, how many saved it, how many messaged you and, for items for sale, how many made an offer. If it could do better, you'll see up to three tips, such as adding more photos. Views are counted once a day per person, and nobody else sees these numbers.
+
 ## Browsing and searching
 
 Browse by category (the menu along the top: pick a section, then a category and what kind of thing), search by keyword, and use the filters for type, condition, price, area and more.
 
-- *Fits me* (at the start of the filters, and under the header search) shows only listings in the sizes you've saved on Account → Sizes. It stays on, on that device, until you tap it again. Listings in your sizes have a small *Your size* tag wherever you see them.
+- *Fits me* (at the start of the filters, and under the header search) shows only listings in the sizes you've saved on Account → Sizes, or close to the measurements you've saved there. It stays on, on that device, until you tap it again. Listings in your sizes have a small *Your size* tag wherever you see them.
+- More listings appear as you scroll down, until you've seen them all. Going back from a listing returns you to the same place.
 - The heart saves a listing to your favourites.
+
+### Swap matches
+
+*Swap matches* in the account menu shows members where you both have something the other wants: your swap listings that fit their wanted posts, and their swap listings that fit yours. It uses your saved searches too. Other members' saved searches only count if they've switched on *Let my saved searches suggest swaps* (Account → Privacy & Data), and nobody is ever shown what someone else searched for. From a match, *Message* them about a swap. When you have something to swap, we check about once a week and tell you about new matches; you can turn that off on Account → Notifications.
 
 ### Saved searches and alerts
 
@@ -378,6 +392,12 @@ On Account → Sizes, *Tell me when something in my sizes is listed* sets up an 
 ## Wanted posts
 
 If the site has wanted posts switched on, you can post what you're looking for, such as an item in your size or a lift to an appointment. Others can offer one of their listings, and you'll be told when something new matching your post is listed.
+
+Looking for clothing? You can add roughly the measurements you want (from something that fits you well, laid flat), and listings close to them match too, whatever size they say.
+
+### Help requests
+
+Need a skill rather than a thing, such as "can someone take in these trousers?" or "help me with my makeup for an event"? On Wanted, *Ask for help* starts a wanted post in a skills category. Members who offer time-swaps in that category get a notification (at most one a day, and they can switch it off on Account → Notifications), and your post shows you the members who offer it, so you can message them.
 
 ## Booknook
 
@@ -398,6 +418,10 @@ A community group, charity, collective or small business can have a shared profi
 Once it's approved, invite the people who run it with you by their username. An **owner** can edit the profile and choose who runs it; a **manager** can edit the profile. Nobody joins until they accept. The owners (and the site's admins) choose who is shown on the organisation's profile, and the organisation on theirs: they choose when inviting someone, the invitation says which, and they can change it any time. A new name for an approved profile is checked by the team first; everything else changes straight away, including its picture (a logo or photo) and its cover image (a wide banner across the top of its profile), both added with *Edit profile*. Owners can see everything done to the profile, who runs it and its listings (and who did it) under *Activity* on its page.
 
 Once it's approved, **Add listing** on its page lists an item for the organisation: the listing shows the organisation as the lister, and everyone who runs it can edit it, reserve it or mark it sold. Messages about its listings go to its shared inbox (**Messages** on its page), where any of you can read and reply as the organisation; the member you're talking to sees the organisation's name, not yours, while the people running it can see who wrote each reply. Organisations don't take offer or meet-up cards: buyers ask about the price and arrange meeting up in their messages.
+
+An organisation with a front desk can be a **drop-off point**: under *Drop-offs* on its page, tick *Members can leave items with us* and give the address and when people can come. Members can then leave items there for each other (see *Drop-offs*, below). The *Drop-offs* list on its page shows what's waiting. When someone collects, type the code they show you and press *Collected*.
+
+*Impact* (in its *Manage* menu) shows how many items went through the organisation, as a page to print or a spreadsheet, for funding reports.
 
 ## Messages and meet-ups
 
@@ -434,6 +458,16 @@ Once a plan is agreed, *Add to calendar* saves it to your phone or computer's ca
 
 About an hour after a meet-up, we'll privately ask how it went. Your answer is never shown to the other person. If something went wrong, *Report a problem* goes straight to the site team.
 
+### Drop-offs
+
+Can't meet, or would rather not? If the site has drop-off points (some of its places, or organisations), the lister can choose *Can't meet? Leave it at a drop-off point* under the meet-up plans. Pick a place and the date you'll leave it by. Each drop-off point shows its opening days and hours (and any days it's closed, such as over the holidays), and you can only choose a day it's open. The other person accepts or declines the card, as with a meet-up.
+
+Once it's agreed, the lister leaves the item and presses *I've left it*. The other person gets a notification and a short code, such as K7Q M4T, to show when they collect it, then presses *I've collected it* (or the organisation marks it collected). Only the two of you, and the people running an organisation drop-off point, see the code. There are no reminders or check-ins for drop-offs, because nobody has to be anywhere at a set time.
+
+### Time-swap hours
+
+For time-swaps (skills, lifts and favours), *Time shared* in your conversation can note how long each session took: who helped whom, how long and when. It's optional and private. Only the two of you see the notes, and *Time-swap hours* in the account menu shows your own total, such as "gave 6h · received 4h". There's no money involved and nobody is ranked. Either of you can remove a note.
+
 ## Your account
 
 Open the menu under your profile picture. Each part of your account has its own page.
@@ -463,7 +497,11 @@ Press *How to measure* at the top of the Sizes page and choose what you're measu
 - **Bras**: breathe out and measure under your bust: round to the nearest even number for your band. Then measure loosely around the fullest part: each inch over your band is a cup (1 A, 2 B, 3 C, 4 D, 5 DD, 6 E…). The calculator does this for you, in inches or cm. Fit varies, so a fitting can help.
 - **Binders**: go by the brand's own chart, measuring your chest at the fullest part. Never size down to bind tighter: it can hurt your ribs and breathing.
 
-Your measurements are only used on your screen to work out a size. They're never sent or saved.
+The measurements you type into a calculator are only used on your screen to work out a size. They're never sent or saved.
+
+### My measurements
+
+At the bottom of Sizes, *My measurements* can keep the measurements of a garment that fits you well, laid flat: pit to pit, waist and inside leg, in cm or inches. *Fits me* and the *Your size* tag then also include listings whose measurements are close to yours (within about an inch, a little more for inside leg). They're private: nobody else sees them.
 
 ### Content Control
 
@@ -471,7 +509,13 @@ Mute words and categories you'd rather not see: they're left out of browsing, se
 
 ### Notifications
 
-Choose which emails, push alerts and Discord messages you get. If your account is linked with our Discord server, *Discord notifications* (next to the email choices) sends the ones you pick as direct messages from our bot, separately from push. Push works per device: turn it on for each phone or computer you use. On Android, use Chrome, Firefox or Samsung Internet (phones without Google Play services need Firefox). On iPhone, add the site to your Home Screen first.
+Choose which emails, push alerts and Discord messages you get. If your account is linked with our Discord server, *Discord notifications* (next to the email choices) sends the ones you pick as direct messages from our bot, separately from push. Ones about a listing show its title, price and a small photo, unless you use discreet mode. Push works per device: turn it on for each phone or computer you use. On Android, use Chrome, Firefox or Samsung Internet (phones without Google Play services need Firefox). On iPhone, add the site to your Home Screen first.
+
+Archived a conversation, or removed a favourite, by mistake? The message that says it's done has an *Undo* button for a little while. Ending a break has one too.
+
+Small labels such as *Your size*, “was £12” and a listing's status explain themselves: point at one, or tap it (on a card, the first tap explains and the next opens the listing).
+
+*Quiet hours* stops push alerts and Discord messages between times you choose, such as 10pm to 7am. Notifications still arrive on the site, and when your quiet hours end you get one alert saying how many came in. Emails aren't affected.
 
 *Discreet mode* makes emails and alerts plain and neutral, for if someone else might see your inbox or lock screen.
 
@@ -510,6 +554,10 @@ If the site uses Discord verification, you can *Verify with Discord* while you'r
 ## Your data
 
 *Download my data* (Account → *Privacy & Data*) gives you a copy of everything we hold about you. *Delete your account* removes your account, listings, photos and messages for good. See the privacy policy for more.
+
+## Our impact
+
+*Our impact* (in the footer) shows what the community has done together: items rehomed, given free and donated to charity, swaps, drop-offs and time shared. It only shows totals, never anyone's own figures, and very small numbers show as "fewer than 5". You can print it or download it as a spreadsheet.
 
 ## Still stuck?
 

@@ -36,6 +36,12 @@ const FEATURE_SWITCHES = [
     'site_cat'         => ['The cat around the site', 'The Booknook\'s cat also curls up on empty pages (an empty inbox, no search results, a page that isn\'t there), on Away Mode and on Borrowing and lending, dressed for the season. Members choose its breed and name, or turn it off, on their profile.'],
     'isbn_lookup'      => ['Look up books by ISBN', 'When listing a book, fills in its title, author and cover from Open Library (openlibrary.org). Only the ISBN is sent, from the server.'],
     'offline_messages' => ['Keep recent conversations readable offline', 'Saves a copy of recently opened conversations on members’ own devices. Switch off if members share devices.'],
+    'dropoffs'         => ['Drop-offs (handing things over without meeting)', 'Listers can offer to leave an item at a drop-off point for the other member to collect with a code. Drop-off points are the regular places you tick in Events & places, and organisations that choose to take them.'],
+    'time_hours'       => ['Time-swap hours', 'In skills conversations, the two people can keep a private note of the time shared, and each sees their own “gave 6h · received 4h”. Nobody else sees it, and there are no rankings.'],
+    'listing_insights' => ['Insights for listers', 'On their own listings, listers see views this week, saves, how many people messaged and offers, with tips worked out from the site\'s own listings.'],
+    'impact_page'      => ['Community impact page', 'A page of totals (items rehomed, given free, swaps, hours shared, donations), with small numbers shown as “fewer than 5”. Members can see it; visitors too unless the site is members only. Organisations also get their own totals.'],
+    'swap_matches'     => ['Swap matches', 'Shows members pairs of swap listings where each has something the other is looking for (from wanted posts, their own saved searches, and others\' saved searches only if they allow it).'],
+    'quiet_hours'      => ['Quiet hours for push alerts', 'Lets members choose hours with no push alerts or Discord messages; what arrived is summed up in one alert afterwards.'],
 ];
 
 function feature_on(string $feature): bool

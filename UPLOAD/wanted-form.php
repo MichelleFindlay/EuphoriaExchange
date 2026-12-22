@@ -27,9 +27,14 @@ if ($id) {
 $errors = [];
 // Unsaved typing is kept in this browser (see "drafts" in js/app.js).
 $draftKey = (demo_active() ? 'demowanted' : 'wanted') . ':' . $uid . ':' . ($existing ? (int) $existing['id'] : 'new');
+// ?help=1: asking for help with a skill (a help request, see wanted_lib.php) starts in Skills and services.
+$helpCategory = (string) (array_key_first(array_filter($cats, static fn (array $c): bool => !empty($c['service']))) ?? '');
+$askingHelp = !$existing && ($_GET['help'] ?? '') === '1' && $helpCategory !== '';
 $v = $existing
     ? ['category' => $existing['category'] . '/' . $existing['subcategory']] + $existing
-    : ['category' => input($_GET, 'cat', 100), 'title' => '', 'description' => '', 'size' => '', 'area' => $user['area'], 'needed_by' => ''];
+    : ['category' => $askingHelp && input($_GET, 'cat', 100) === '' ? $helpCategory . '/' : input($_GET, 'cat', 100),
+       'title' => '', 'description' => '', 'size' => '', 'area' => $user['area'], 'needed_by' => '',
+       'meas_chest' => null, 'meas_waist' => null, 'meas_inside_leg' => null, 'meas_length' => null];
 
 if (is_post()) {
     verify_csrf();
@@ -44,15 +49,27 @@ if (is_post()) {
     if (!$errors) {
         if ($existing) {
             db()->prepare('UPDATE wanted_posts SET category = ?, subcategory = ?, title = ?, description = ?, size = ?, area = ?, needed_by = ?,
-                           updated_at = UTC_TIMESTAMP() WHERE id = ? AND user_id = ?')
+                           meas_chest = ?, meas_waist = ?, meas_inside_leg = ?, meas_length = ?, updated_at = UTC_TIMESTAMP() WHERE id = ? AND user_id = ?')
                 ->execute([...array_values($data), $id, $uid]);
             flash('success', 'Wanted post updated.');
         } else {
-            db()->prepare('INSERT INTO wanted_posts (category, subcategory, title, description, size, area, needed_by, user_id)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+            db()->prepare('INSERT INTO wanted_posts (category, subcategory, title, description, size, area, needed_by,
+                           meas_chest, meas_waist, meas_inside_leg, meas_length, user_id)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
                 ->execute([...array_values($data), $uid]);
             $id = (int) db()->lastInsertId();
-            flash('success', 'Your wanted post is up. We\'ll let you know about offers and matching listings.');
+            $helpersTold = 0;
+            if (is_service_category($data['category']) && ($posted = find_wanted($id))) {
+                try {
+                    $helpersTold = notify_help_request_helpers($posted); // members who offer that skill
+                } catch (Throwable $ex) {
+                    error_log('Euphoria Exchange: help request notices failed: ' . $ex->getMessage());
+                }
+            }
+            flash('success', is_service_category($data['category'])
+                ? 'Your help request is up.' . ($helpersTold ? ' ' . $helpersTold . ($helpersTold === 1 ? ' member who offers this skill has' : ' members who offer this skill have') . ' been told.' : '')
+                    . ' We\'ll let you know when someone offers to help.'
+                : 'Your wanted post is up. We\'ll let you know about offers and matching listings.');
         }
         $_SESSION['clear_drafts'][] = $draftKey;
         redirect('wanted?id=' . $id);
@@ -62,11 +79,16 @@ if (is_post()) {
     $v['needed_by'] = input($_POST, 'needed_by', 10);
 }
 
-render_header($existing ? 'Edit wanted post' : 'Post a wanted ask');
+$pageTitle = $existing ? 'Edit wanted post' : ($askingHelp ? 'Ask for help' : 'Post a wanted ask');
+render_header($pageTitle);
 ?>
 <section class="form-page">
-    <h1><?= $existing ? 'Edit wanted post' : 'Post a wanted ask' ?></h1>
-    <p class="lede">Say what you're looking for. You can ask for items or for help, such as a lift or a voice practice buddy.</p>
+    <h1><?= e($pageTitle) ?></h1>
+    <?php if ($askingHelp): ?>
+        <p class="lede">Say what you need a hand with, such as taking in some trousers, doing your makeup for an event or a form to fill in. Members who offer that skill as a time-swap will be told, and you'll see who they are on your post.</p>
+    <?php else: ?>
+        <p class="lede">Say what you're looking for. You can ask for items or for help, such as a lift or a voice practice buddy.</p>
+    <?php endif; ?>
     <div class="rules-box compact">
         <strong>House rules apply:</strong> no asking for hormones, prescription medication, needles or sharps.
     </div>
@@ -94,8 +116,8 @@ render_header($existing ? 'Edit wanted post' : 'Post a wanted ask');
             <ul><?php foreach (lift_rules() as $rule): ?><li><?= e($rule) ?></li><?php endforeach; ?></ul>
         </div>
 
-        <label for="title">What are you looking for?</label>
-        <input id="title" name="title" maxlength="120" value="<?= e($v['title']) ?>" placeholder="e.g. Half binder, size L">
+        <label for="title"><?= $askingHelp ? 'What do you need help with?' : 'What are you looking for?' ?></label>
+        <input id="title" name="title" maxlength="120" value="<?= e($v['title']) ?>" placeholder="<?= $askingHelp ? 'e.g. Can someone take in these trousers?' : 'e.g. Half binder, size L' ?>">
         <?= field_error($errors, 'title') ?>
 
         <label for="description">Details</label>
@@ -113,6 +135,16 @@ render_header($existing ? 'Edit wanted post' : 'Post a wanted ask');
                 <?= field_error($errors, 'needed_by') ?>
             </div>
         </div>
+        <?php if (function_exists('wanted_measurements_for')): ?>
+            <?php // Roughly the measurements wanted (clothing): listings close to them match too, even in another size. ?>
+            <?php $wantedMeasureFor = wanted_measurements_for(); [$wantCat, $wantSub] = array_pad(explode('/', (string) $v['category'], 2), 2, ''); ?>
+            <fieldset class="measure-fieldset" id="wanted-measure-field" data-measure-for="<?= e(json_encode($wantedMeasureFor)) ?>" data-measure-follow="category"
+                      <?= isset($wantedMeasureFor[$wantCat . '/' . $wantSub]) ? '' : 'hidden' ?>>
+                <legend>Measurements <span class="hint">optional, of something that fits you well, laid flat. Listings within about an inch match, whatever size they say</span></legend>
+                <?= measurement_fields(array_keys(array_filter(MEASUREMENTS, static fn (array $m): bool => $m[5] !== null)), listing_measurements($v), (string) ($_SESSION['measure_unit'] ?? 'cm'), 'wanted-meas') ?>
+                <?= field_error($errors, 'measurements') ?>
+            </fieldset>
+        <?php endif; ?>
 
         <div class="label-row"><label for="area">Your general area <span class="hint">optional, a town or neighbourhood, never your address</span></label><?= places_info_tip() ?></div>
         <input id="area" name="area" maxlength="100" value="<?= e($v['area']) ?>" list="area-suggestions" autocomplete="off"><?= area_datalist() ?>

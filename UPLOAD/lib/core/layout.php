@@ -368,6 +368,7 @@ function render_header(string $title): void
             </div>
             <?php if ($user): ?>
                 <div class="main-nav-tools">
+                    <span class="nav-divider" aria-hidden="true"></span>
                     <?php if (!is_approved($user)): ?>
                         <?= notification_bell($unreadNotifications, $page === 'notifications', false) ?>
                         <form method="post" action="logout" class="inline">
@@ -421,6 +422,8 @@ function render_header(string $title): void
                                     <?php endforeach; ?>
                                     <li><a href="organisations"<?= in_array($page, ['organisations', 'organisation', 'organisation-form'], true) ? ' aria-current="page"' : '' ?>>Organisations</a></li>
                                     <?php if (bookshelf_enabled()): ?><li><a href="loans"<?= $page === 'loans' ? ' aria-current="page"' : '' ?>>Borrowing and lending</a></li><?php endif; ?>
+                                    <?php if (function_exists('swap_matches_enabled') && swap_matches_enabled() && is_approved($user)): ?><li><a href="swap-matches"<?= $page === 'swap-matches' ? ' aria-current="page"' : '' ?>>Swap matches</a></li><?php endif; ?>
+                                    <?php if (function_exists('time_hours_enabled') && time_hours_enabled()): ?><li><a href="time-swaps"<?= $page === 'time-swaps' ? ' aria-current="page"' : '' ?>>Time-swap hours</a></li><?php endif; ?>
                                 </ul>
                                 <form method="post" action="logout" class="account-panel-logout">
                                     <?= csrf_field() ?>
@@ -481,6 +484,19 @@ function render_header(string $title): void
             <button type="submit" class="button small" name="action" value="undo_remove">Undo</button>
         </form>
     <?php endif; ?>
+    <?php // "Archived. Undo" and the like (flash_undo()): the action's done, and one tap puts it back. ?>
+    <?php if ($flashUndo = take_flash_undo()): ?>
+        <form method="post" action="<?= e($flashUndo['action']) ?>" class="flash flash-success undo-bar" role="status" data-undo-bar>
+            <?= csrf_field() ?>
+            <?php foreach ($flashUndo['fields'] as $undoName => $undoValue): ?>
+                <?php foreach ((array) $undoValue as $undoOne): ?>
+                    <input type="hidden" name="<?= e((string) $undoName) . (is_array($undoValue) ? '[]' : '') ?>" value="<?= e((string) $undoOne) ?>">
+                <?php endforeach; ?>
+            <?php endforeach; ?>
+            <span><?= e($flashUndo['message']) ?></span>
+            <button type="submit" class="button small">Undo</button>
+        </form>
+    <?php endif; ?>
     <!--ee-error-summary-->
 <?php
 }
@@ -522,7 +538,7 @@ function render_footer(): void
     <div class="wrap">
         <div class="footer-inner">
             <p>Buy, sell and swap in person. Be kind, be honest, stay safe, and give back.<br>
-                <a href="help">Help</a><?php if ($user || !members_only()): ?> · <a href="organisations">Organisations</a><?php if (bookshelf_enabled()): ?> · <a href="bookshelf">Booknook</a><?php endif; ?><?php endif; ?> · <a href="accessibility">Accessibility</a> · <a href="rules">House rules and safety tips</a> · <a href="terms">Terms and conditions</a> · <a href="privacy">Privacy policy</a><?php if (!$user && setting('demo_enabled') === '1'): ?> · <a href="demo">Demo</a><?php endif; ?></p>
+                <a href="help">Help</a><?php if ($user || !members_only()): ?> · <a href="organisations">Organisations</a><?php if (function_exists('impact_page_enabled') && impact_page_enabled()): ?> · <a href="impact">Our impact</a><?php endif; ?><?php endif; ?> · <a href="accessibility">Accessibility</a> · <a href="rules">House rules and safety tips</a> · <a href="terms">Terms and conditions</a> · <a href="privacy">Privacy policy</a><?php if (!$user && setting('demo_enabled') === '1'): ?> · <a href="demo">Demo</a><?php endif; ?></p>
             <div class="footer-actions">
                 <?php if ($user && can_moderate($user)): $isModerator = is_moderator($user) && !is_admin($user); $pendingReview = pending_count() + ($isModerator ? 0 : pending_member_count()) + (moderator_can($user, 'organisations') ? pending_organisation_count() : 0); ?>
                     <a class="button small" href="admin"<?= basename($_SERVER['SCRIPT_NAME'] ?? '', '.php') === 'admin' ? ' aria-current="page"' : '' ?>><?= $isModerator ? 'Moderation' : 'Admin' ?><?= $pendingReview ? ' <span class="badge" title="Items waiting for review">' . $pendingReview . '</span>' : '' ?></a>
@@ -858,7 +874,7 @@ function nav_icon(string $href): string
 function search_fits_me_option(): string
 {
     $user = current_user();
-    if ($user === null || !is_approved($user) || !size_profile_terms($user)) {
+    if ($user === null || !is_approved($user) || !has_fit_profile($user)) {
         return '';
     }
     $on = ($_COOKIE[FITS_ME_COOKIE] ?? '') === '1';
@@ -1049,9 +1065,32 @@ function card_size_viewer(): ?array
     static $viewer = false;
     if ($viewer === false) {
         $user = current_user();
-        $viewer = $user !== null && is_approved($user) && size_profile_terms($user) ? $user : null;
+        $viewer = $user !== null && is_approved($user) && has_fit_profile($user) ? $user : null;
     }
     return $viewer;
+}
+
+/**
+ * A charity pledge as a small heart and percentage over a photo, with the details in a tooltip on
+ * hover, focus or tap (put it outside the card's link, so a tap shows the details). $more follows
+ * "Pledged 10% to <charity>".
+ */
+function pledge_chip(int $percent, string $charity, string $more): string
+{
+    return tip_label('<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>' . $percent . '%',
+        '<strong>' . $percent . '% to ' . e($charity) . '</strong> ' . e($more), 'pledge-chip', true);
+}
+
+/**
+ * A small label with an explanation in a tooltip, shown on hover, keyboard focus or tap (the same
+ * look everywhere). $labelHtml and $tipHtml are already escaped. $focusable: give it its own tab
+ * stop (only outside links; inside a link, the first tap on a touch screen shows the tooltip,
+ * app.js). Screen readers read the explanation with the label.
+ */
+function tip_label(string $labelHtml, string $tipHtml, string $class = '', bool $focusable = false): string
+{
+    return '<span class="tipped' . ($class !== '' ? ' ' . e($class) : '') . '" data-tip' . ($focusable ? ' tabindex="0"' : '') . '>'
+        . $labelHtml . '<span class="tip" role="tooltip"> ' . $tipHtml . '</span></span>';
 }
 
 function listing_card(array $l, string $href = 'listing?id='): string
@@ -1071,10 +1110,13 @@ function listing_card(array $l, string $href = 'listing?id='): string
                 <?php if ($photo): ?>
                     <img src="<?= e($photo) ?>" alt="" loading="lazy">
                 <?php else: ?>
-                    <span><?= e(mb_substr(category_name($l['category']), 0, 1)) ?></span>
+                    <?= listing_placeholder((string) $l['category'], (string) ($l['subcategory'] ?? '')) ?>
                 <?php endif; ?>
             </a>
             <?php if (($l['status'] ?? '') === 'done'): ?><span class="card-flag card-flag-sold">Sold</span><?php elseif (!empty($l['reserved'])): ?><span class="card-flag">Reserved</span><?php elseif (!empty($l['is_new'])): ?><span class="card-flag card-flag-new">New<span class="sr-only"> since your last visit</span></span><?php endif; ?>
+            <?php if ($donation = $l['demo_donation'] ?? listing_donation($l)): ?>
+                <?= pledge_chip((int) $donation['percent'], (string) $donation['charity']['name'], 'The seller will give this share of the price to the charity when it sells.') ?>
+            <?php endif; ?>
             <?php if ($isDemo): ?>
                 <?php if (!empty($l['demo_favourites'])): ?><span class="heart heart-static"><?= heart_svg() ?><span class="heart-count"><?= (int) $l['demo_favourites'] ?></span></span><?php endif; ?>
             <?php else: ?>
@@ -1084,11 +1126,8 @@ function listing_card(array $l, string $href = 'listing?id='): string
         <a class="card" href="<?= e($link) ?>">
             <span class="card-make"><?= e(listing_make($l)) ?></span>
             <span class="card-title"><?= e($l['title']) ?></span>
-            <?php if ($details !== ''): ?><span class="card-condition"><?= e($details) ?><?php if ($fitsMe): ?> <span class="fit-tag" title="In one of the sizes saved on your account">Your size</span><?php endif; ?></span><?php endif; ?>
+            <?php if ($details !== ''): ?><span class="card-condition"><?= e($details) ?><?php if ($fitsMe): ?> <?= tip_label('Your size', 'In a size you\'ve saved on Account → Sizes, or close to your measurements. Only you see this.', 'fit-tag') ?><?php endif; ?></span><?php endif; ?>
             <span class="card-price card-price-<?= e($l['kind']) ?>"><?= listing_card_price($l) ?><?= listing_was_price_html($l, 'card-was') ?></span>
-            <?php if ($donation = $l['demo_donation'] ?? listing_donation($l)): ?>
-                <span class="donation-tag"><?= (int) $donation['percent'] ?>% to <?= e($donation['charity']['name']) ?></span>
-            <?php endif; ?>
         </a>
     </div>
     <?php

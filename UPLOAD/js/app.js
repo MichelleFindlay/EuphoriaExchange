@@ -293,14 +293,14 @@
         status.className = 'tag';
         status.textContent = item.status.charAt(0).toUpperCase() + item.status.slice(1);
         summary.appendChild(proposer);
-        summary.appendChild(document.createTextNode(' proposed ' + item.starts_at + ' at '));
+        summary.appendChild(document.createTextNode(item.dropoff ? ' offered to leave it by ' + item.starts_at + ' at ' : ' proposed ' + item.starts_at + ' at '));
         var location = document.createElement('strong');
         location.textContent = item.location;
         summary.appendChild(location);
         summary.appendChild(document.createTextNode(' '));
         summary.appendChild(status);
         card.appendChild(summary);
-        if (item.meetup_name) {
+        if (item.meetup_name && !item.dropoff) {
           var official = document.createElement('p');
           official.className = 'meta';
           official.textContent = 'Official site event: ' + item.meetup_name;
@@ -311,19 +311,19 @@
           note.textContent = item.note;
           card.appendChild(note);
         }
-        if (item.status === 'accepted') { // same link as messages.php
+        if (item.status === 'accepted' && !item.dropoff) { // same link as messages.php
           var calendarLink = document.createElement('a');
           calendarLink.className = 'button small ghost';
           calendarLink.href = 'meetup-plan-calendar?id=' + item.id;
           calendarLink.textContent = 'Add to calendar';
           card.appendChild(calendarLink);
         }
-        if (item.status === 'pending' && item.has_card) { // answered on its card in the chat, as messages.php
+        if (item.has_card && (item.status === 'pending' || (item.dropoff && item.status === 'accepted'))) { // answered on its card in the chat, as messages.php
           var inChat = document.createElement('p');
           inChat.className = 'meta';
           var inChatLink = document.createElement('a');
           inChatLink.href = '#proposal-' + item.id;
-          inChatLink.textContent = item.recipient_id === Number(panel.dataset.userId) ? 'Accept or decline it in the conversation' : 'See it in the conversation';
+          inChatLink.textContent = item.status === 'pending' && item.recipient_id === Number(panel.dataset.userId) ? 'Accept or decline it in the conversation' : 'See it in the conversation';
           inChat.appendChild(inChatLink);
           card.appendChild(inChat);
         } else if (item.status === 'pending' || item.status === 'accepted') {
@@ -576,7 +576,8 @@
       var count = document.getElementById('inbox-bulk-count');
       if (!count || !messageInbox) return;
       var n = messageInbox.querySelectorAll('.inbox-check input:checked').length;
-      count.textContent = n === 0 ? 'Tick conversations' : n + ' selected';
+      count.textContent = n === 0 ? 'Tick conversations' : n + (n === 1 ? ' conversation' : ' conversations') + ' selected';
+      inboxBulkForm.classList.toggle('has-selection', n > 0);
       inboxBulkForm.querySelectorAll('button[name="action"]').forEach(function (b) { b.disabled = n === 0; });
     };
     if (messageInbox && inboxBulkForm) {
@@ -1494,8 +1495,20 @@
     });
     filterForm.addEventListener('submit', function () {
       filterForm.querySelectorAll('input, select').forEach(function (field) {
-        if ((field.type === 'radio' || field.type === 'checkbox') ? !field.checked : field.value === '') field.disabled = true;
+        if ((field.type === 'radio' || field.type === 'checkbox') ? !field.checked : field.value === '') {
+          field.disabled = true;
+          field.setAttribute('data-filter-off', '');
+        }
       });
+      // The new results are a new page: until it comes, the cards turn into grey placeholders.
+      var results = document.getElementById('listings');
+      if (results) { results.classList.add('is-loading'); results.setAttribute('aria-busy', 'true'); }
+    });
+    // Back to this page from the browser's cache: not loading any more, and the fields usable again.
+    window.addEventListener('pageshow', function () {
+      var results = document.getElementById('listings');
+      if (results) { results.classList.remove('is-loading'); results.removeAttribute('aria-busy'); }
+      filterForm.querySelectorAll('[data-filter-off]').forEach(function (field) { field.disabled = false; field.removeAttribute('data-filter-off'); });
     });
   }
 
@@ -2825,6 +2838,108 @@
   }
   function draftNudge(f) { if (f) f.dispatchEvent(new Event('change', { bubbles: true })); }
 
+  // Drop-offs: warn straight away when the "leave it by" day is one the chosen point is closed
+  // (the server refuses it too). data-open-days is a bit for each day, Monday 1 … Sunday 64.
+  var dropoffForm = document.querySelector('.dropoff-form');
+  if (dropoffForm) {
+    var dropoffDate = dropoffForm.querySelector('input[name="leave_by"]');
+    var dropoffNote = document.getElementById('dropoff-closed');
+    var dayNames = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'];
+    var checkDropoffDay = function () {
+      var point = dropoffForm.querySelector('input[name="dropoff_point"]:checked');
+      var closed = '';
+      if (point && dropoffDate && /^\d{4}-\d{2}-\d{2}$/.test(dropoffDate.value)) {
+        var parts = dropoffDate.value.split('-');
+        var weekday = new Date(+parts[0], +parts[1] - 1, +parts[2]).getDay(); // 0 = Sunday
+        var bit = 1 << ((weekday + 6) % 7);
+        var closedFrom = point.getAttribute('data-closed-from') || '';
+        var closedUntil = point.getAttribute('data-closed-until') || '';
+        if (closedFrom && closedUntil && dropoffDate.value >= closedFrom && dropoffDate.value <= closedUntil) {
+          closed = point.getAttribute('data-name') + ' is ' + (point.getAttribute('data-closed') || 'closed then').replace(/^Closed/, 'closed') + '. Choose a day it\'s open.';
+        } else if (!(parseInt(point.getAttribute('data-open-days') || '127', 10) & bit)) {
+          closed = point.getAttribute('data-name') + ' is closed on ' + dayNames[weekday] + '. '
+            + (point.getAttribute('data-hours') ? point.getAttribute('data-hours') + '. ' : '') + 'Choose a day it\'s open.';
+        }
+      }
+      if (dropoffNote) {
+        dropoffNote.textContent = closed;
+        dropoffNote.hidden = closed === '';
+      }
+      if (dropoffDate) dropoffDate.setCustomValidity(closed);
+    };
+    dropoffForm.addEventListener('change', checkDropoffDay);
+    if (dropoffDate) dropoffDate.addEventListener('input', checkDropoffDay);
+  }
+
+  // Tooltips (tip_label()): hover and focus show them with CSS. A tap toggles one; inside a link
+  // (a card), the first tap only explains the label and the next one follows the link. Esc or a tap
+  // anywhere else closes it.
+  var closeTips = function (except) {
+    document.querySelectorAll('[data-tip].is-open').forEach(function (tip) { if (tip !== except) tip.classList.remove('is-open'); });
+  };
+  document.addEventListener('click', function (event) {
+    var tip = event.target.closest ? event.target.closest('[data-tip]') : null;
+    if (!tip) { closeTips(null); return; }
+    closeTips(tip);
+    if (tip.closest('a') && !tip.classList.contains('is-open')) event.preventDefault();
+    tip.classList.toggle('is-open');
+  });
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape' && document.querySelector('[data-tip].is-open')) {
+      closeTips(null);
+      event.stopPropagation(); // not the quick exit
+    }
+  }, true);
+
+  // Wanted posts: show only the measurements that make sense for the chosen kind of clothing.
+  document.querySelectorAll('fieldset[data-measure-follow]').forEach(function (field) {
+    var select = document.getElementById(field.getAttribute('data-measure-follow'));
+    if (!select) return;
+    var map = {};
+    try { map = JSON.parse(field.getAttribute('data-measure-for') || '{}'); } catch (e) {}
+    var follow = function () {
+      var keys = map[select.value] || [];
+      field.hidden = keys.length === 0;
+      field.querySelectorAll('[data-measure]').forEach(function (box) {
+        box.hidden = keys.indexOf(box.getAttribute('data-measure')) === -1;
+      });
+    };
+    select.addEventListener('change', follow);
+    follow();
+  });
+
+  // Review tab: tick several listings, then approve or reject them together.
+  var reviewBulk = document.querySelector('[data-review-bulk]');
+  if (reviewBulk) {
+    var reviewAll = reviewBulk.querySelector('[data-review-all]');
+    var reviewCount = reviewBulk.querySelector('[data-review-count]');
+    var reviewItems = function () { return Array.prototype.slice.call(document.querySelectorAll('[data-review-item]')); };
+    var reviewUpdate = function () {
+      var items = reviewItems();
+      var ticked = items.filter(function (box) { return box.checked; }).length;
+      reviewCount.textContent = ticked ? ticked + (ticked === 1 ? ' listing' : ' listings') + ' selected' : '';
+      reviewBulk.classList.toggle('has-selection', ticked > 0);
+      reviewAll.checked = ticked > 0 && ticked === items.length;
+      reviewAll.indeterminate = ticked > 0 && ticked < items.length;
+      reviewBulk.querySelectorAll('[data-review-needs]').forEach(function (button) { button.disabled = ticked === 0; });
+    };
+    reviewAll.addEventListener('change', function () {
+      reviewItems().forEach(function (box) { box.checked = reviewAll.checked; });
+      reviewUpdate();
+    });
+    document.addEventListener('change', function (event) {
+      if (event.target.matches && event.target.matches('[data-review-item]')) reviewUpdate();
+    });
+    reviewBulk.addEventListener('submit', function (event) {
+      var ticked = reviewItems().filter(function (box) { return box.checked; }).length;
+      var rejecting = event.submitter && event.submitter.value === 'reject';
+      if (rejecting && !window.confirm('Reject ' + ticked + (ticked === 1 ? ' listing' : ' listings') + '? Each lister will be sent your reason.')) {
+        event.preventDefault();
+      }
+    });
+    reviewUpdate();
+  }
+
   // Event flyers: a print button (the browser's own Print works too).
   var printFlyer = document.getElementById('print-flyer');
   if (printFlyer) {
@@ -2847,6 +2962,85 @@
       box.setSelectionRange(box.value.length, box.value.length);
     });
   });
+
+  // Keyboard shortcuts in the admin Review and Reports tabs (admin.php shows the hint, which is the
+  // switch for this): j/k move between cards, then one key acts on the card that's selected.
+  // Nothing happens while typing in a box, or with Ctrl, Alt or Cmd held. Esc is left alone (twice
+  // in a row is the quick exit).
+  var modHint = document.querySelector('.mod-keys-hint');
+  if (modHint) {
+    var modCards = Array.prototype.slice.call(document.querySelectorAll('.admin-page .review-card'));
+    var modIndex = -1;
+    var modSelect = function (i) {
+      if (!modCards.length) return;
+      modIndex = Math.max(0, Math.min(modCards.length - 1, i));
+      modCards.forEach(function (card, n) { card.classList.toggle('is-selected', n === modIndex); });
+      var card = modCards[modIndex];
+      if (!card.hasAttribute('tabindex')) card.setAttribute('tabindex', '-1');
+      card.focus({ preventScroll: true });
+      card.scrollIntoView({ block: 'nearest', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    };
+    var modButton = function (card, values) {
+      for (var v = 0; v < values.length; v++) {
+        var btn = card.querySelector('button[name="action"][value="' + values[v] + '"]');
+        if (btn) return btn;
+        var hidden = card.querySelector('form input[name="action"][value="' + values[v] + '"]');
+        if (hidden && hidden.form && hidden.form.querySelector('button')) return hidden.form.querySelector('button');
+      }
+      return null;
+    };
+    var modFocus = function (field) {
+      if (!field) return false;
+      field.focus();
+      if (field.setSelectionRange) field.setSelectionRange(field.value.length, field.value.length);
+      return true;
+    };
+    modHint.hidden = !modCards.length;
+    document.addEventListener('keydown', function (ev) {
+      if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.defaultPrevented) return;
+      var t = ev.target;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      var key = ev.key;
+      if (key === '?') {
+        modHint.hidden = false;
+        modHint.classList.add('is-flashed');
+        setTimeout(function () { modHint.classList.remove('is-flashed'); }, 1500);
+        ev.preventDefault();
+        return;
+      }
+      if (key === 'j' || key === 'k') {
+        // Start from the card the page was sent to (admin?tab=reports#report-12), or the first.
+        if (modIndex < 0) {
+          var fromHash = location.hash ? modCards.indexOf(document.getElementById(location.hash.slice(1))) : -1;
+          modSelect(fromHash >= 0 ? fromHash : 0);
+        } else {
+          modSelect(modIndex + (key === 'j' ? 1 : -1));
+        }
+        ev.preventDefault();
+        return;
+      }
+      if (modIndex < 0 || !modCards[modIndex]) return;
+      var card = modCards[modIndex];
+      var btn = null;
+      if (key === 'a') btn = modButton(card, ['approve', 'approve_member', 'approve_bundle', 'approve_org']);
+      else if (key === 'c') btn = modButton(card, ['claim_report']);
+      else if (key === 'r') btn = modButton(card, ['resolve_report']);
+      else if (key === 'd') {
+        btn = modButton(card, ['dismiss_report']);
+        if (btn && !window.confirm('Dismiss this report?')) { ev.preventDefault(); return; }
+      } else if (key === 'n') {
+        if (modFocus(card.querySelector('[data-mod-note]') || card.querySelector('textarea[name="team_note"]'))) ev.preventDefault();
+        return;
+      } else if (key === 'x') {
+        if (modFocus(card.querySelector('.reject-form input[name="reason"]'))) ev.preventDefault();
+        return;
+      }
+      if (btn) {
+        ev.preventDefault();
+        btn.click();
+      }
+    });
+  }
 
   // Rotating photos on the edit form: show the turn straight away (it's saved with the listing).
   document.querySelectorAll('select[data-rotate-photo]').forEach(function (select) {
@@ -3011,6 +3205,16 @@
     $('kind-field').hidden = service;
     $('condition-field').hidden = service;
     if ($('size-field')) $('size-field').hidden = service; // not on the book form
+    // Measurements: only the ones that make sense for this kind of clothing (measure_lib.php).
+    var measureField = $('measure-field');
+    if (measureField) {
+      var measureFor = JSON.parse(measureField.getAttribute('data-measure-for') || '{}');
+      var wanted = measureFor[category.value] || [];
+      measureField.hidden = wanted.length === 0;
+      measureField.querySelectorAll('[data-measure]').forEach(function (box) {
+        box.hidden = wanted.indexOf(box.getAttribute('data-measure')) === -1;
+      });
+    }
     if ($('washed-field')) $('washed-field').hidden = !r.washed;
     // Books (the Booknook): "To borrow", or for sale and borrowable too, for up to a chosen length.
     var lendOption = $('kind-lend-option');
@@ -3908,8 +4112,7 @@
 /* "Listing removed. Undo": the bar fades after half a minute (Undo still works for a few minutes
    on the server). It waits while the pointer is over it or it has keyboard focus. */
 (function () {
-  var bar = document.querySelector('[data-undo-bar]');
-  if (!bar) return;
+  document.querySelectorAll('[data-undo-bar]').forEach(function (bar) {
   var left = 30;
   var held = false;
   var hold = function () { held = true; };
@@ -3924,6 +4127,7 @@
       bar.hidden = true;
     }
   }, 1000);
+  });
 })();
 
 /* Conversation toolbar menus ("Sold to…", "More"): <details>, so they open without JavaScript;
@@ -4842,6 +5046,7 @@
       list.textContent = '';
       items = [];
       active = -1;
+      if (!suggestions.length) list.hidden = true;
       suggestions.forEach(function (s, i) {
         var li = document.createElement('li');
         li.id = listId + '-' + i;
@@ -4880,7 +5085,21 @@
       status.textContent = items.length ? items.length + (items.length === 1 ? ' suggestion' : ' suggestions') + '. Use the arrow keys to choose.' : '';
       if (items.length && document.activeElement === input) open(); else close();
     };
+    // While waiting, and nothing is showing yet, three grey placeholder rows hold the space.
+    var showSuggestPlaceholders = function () {
+      if (!list.hidden && items.length) return; // keep the last suggestions until the new ones come
+      list.textContent = '';
+      for (var p = 0; p < 3; p++) {
+        var row = document.createElement('li');
+        row.className = 'search-suggest-item suggest-skeleton';
+        row.setAttribute('aria-hidden', 'true');
+        row.innerHTML = '<span class="skeleton skeleton-icon"></span><span class="skeleton skeleton-line"></span>';
+        list.appendChild(row);
+      }
+      if (document.activeElement === input) list.hidden = false;
+    };
     var fetchSuggestions = function (query) {
+      showSuggestPlaceholders();
       if (controller) controller.abort();
       controller = window.AbortController ? new AbortController() : null;
       fetch('search-suggest', {
@@ -4893,7 +5112,10 @@
         return response.ok ? response.json() : { suggestions: [] };
       }).then(function (data) {
         if (query === lastQuery) render(data.suggestions || [], query);
-      }).catch(function () { /* offline or cancelled: leave the box as it is */ });
+      }).catch(function (error) {
+        // offline: take the placeholders away (cancelled: a newer request is on its way)
+        if (!error || error.name !== 'AbortError') render([], query);
+      });
     };
     input.addEventListener('input', function () {
       var query = input.value.trim();
@@ -4976,6 +5198,16 @@
   if (!section || !list || !window.fetch) return;
   var ids = read();
   if (!ids.length) return;
+  // Grey placeholder cards hold the row's space while the cards load.
+  var placeholders = '';
+  for (var p = 0; p < Math.min(ids.length, 6); p++) {
+    placeholders += '<div class="card-wrap card-skeleton" aria-hidden="true"><span class="skeleton skeleton-photo"></span>'
+      + '<span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line short"></span></div>';
+  }
+  list.innerHTML = placeholders;
+  list.setAttribute('aria-busy', 'true');
+  section.hidden = false;
+  var noRecent = function () { list.textContent = ''; section.hidden = true; list.removeAttribute('aria-busy'); };
   fetch('recently-viewed', {
     method: 'POST',
     body: new URLSearchParams({ ids: ids.join(',') }),
@@ -4984,12 +5216,13 @@
   }).then(function (response) {
     return response.ok ? response.json() : null;
   }).then(function (data) {
-    if (!data || !Array.isArray(data.ids)) return;
+    if (!data || !Array.isArray(data.ids)) { noRecent(); return; }
     write(data.ids); // forget listings that have gone
-    if (!data.html) return;
+    if (!data.html) { noRecent(); return; }
     list.innerHTML = data.html; // cards built by the site itself
+    list.removeAttribute('aria-busy');
     section.hidden = false;
-  }).catch(function () { /* offline: leave the row hidden */ });
+  }).catch(noRecent); // offline: no row
   var clear = document.getElementById('recently-viewed-clear');
   if (clear) {
     clear.addEventListener('click', function () {
@@ -6053,4 +6286,333 @@
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) purrSound(false);
   });
+})();
+
+/* Photo tidy-up: before uploading, each new photo on the listing form gets a "Tidy up" button that
+   opens a small editor to brighten it, straighten it (a few degrees either way, zooming in so no
+   corners are left empty) and crop it. Everything happens on the device; nothing is sent anywhere
+   until the listing is saved, and then only the tidied copy. GIFs and animations are left alone.
+   Without JavaScript (or a browser that can't do this) photos are sent as they are. */
+(function () {
+  var box = document.getElementById('new-photo-alts');
+  var input = document.getElementById('photos');
+  if (!box || !input || !window.HTMLDialogElement || !HTMLCanvasElement.prototype.toBlob || !window.DataTransfer) return;
+  try { new DataTransfer(); } catch (e) { return; }
+  var OUT_EDGE = 2000;   // like the shrinking before upload: the server makes the final 1600px copy
+  var VIEW_EDGE = 640;   // the preview
+
+  var dialog = document.createElement('dialog');
+  dialog.className = 'photo-editor';
+  dialog.setAttribute('aria-labelledby', 'photo-editor-title');
+  dialog.innerHTML =
+    '<form method="dialog" class="photo-editor-form">'
+    + '<h2 id="photo-editor-title">Tidy up this photo</h2>'
+    + '<canvas class="photo-editor-canvas" role="img" aria-label="Preview of the tidied photo"></canvas>'
+    + '<div class="photo-editor-controls">'
+    + '<div class="photo-editor-row"><label for="pe-bright">Brightness</label>'
+    + '<input id="pe-bright" type="range" min="-50" max="50" step="1" value="0" aria-describedby="pe-bright-out">'
+    + '<output id="pe-bright-out" for="pe-bright">0</output>'
+    + '<button type="button" class="button small ghost" data-pe="auto">Auto</button></div>'
+    + '<div class="photo-editor-row"><label for="pe-angle">Straighten</label>'
+    + '<input id="pe-angle" type="range" min="-15" max="15" step="0.5" value="0" aria-describedby="pe-angle-out">'
+    + '<output id="pe-angle-out" for="pe-angle">0°</output></div>'
+    + '<fieldset class="photo-editor-crop"><legend>Crop</legend>'
+    + ['top', 'bottom', 'left', 'right'].map(function (side) {
+        return '<div class="photo-editor-row"><label for="pe-' + side + '">' + side.charAt(0).toUpperCase() + side.slice(1) + '</label>'
+          + '<input id="pe-' + side + '" type="range" min="0" max="40" step="1" value="0" data-crop="' + side + '" aria-describedby="pe-' + side + '-out">'
+          + '<output id="pe-' + side + '-out" for="pe-' + side + '">0%</output></div>';
+      }).join('')
+    + '<button type="button" class="button small ghost" data-pe="square">Make it square</button></fieldset>'
+    + '</div>'
+    + '<p class="hint">Only on this device: nothing is uploaded until you save the listing.</p>'
+    + '<div class="photo-editor-actions">'
+    + '<button type="button" class="button ghost" data-pe="reset">Start again</button>'
+    + '<button type="button" class="button ghost" data-pe="cancel">Cancel</button>'
+    + '<button type="button" class="button" data-pe="use">Use this photo</button>'
+    + '</div></form>';
+  document.body.appendChild(dialog);
+  var canvas = dialog.querySelector('canvas');
+  var $pe = function (id) { return dialog.querySelector('#pe-' + id); };
+  var state = null; // {tile, file, img}
+
+  var settings = function () {
+    return {
+      bright: +$pe('bright').value, angle: +$pe('angle').value,
+      top: +$pe('top').value / 100, bottom: +$pe('bottom').value / 100, left: +$pe('left').value / 100, right: +$pe('right').value / 100
+    };
+  };
+  // Brightness as a gentle curve (whites stay white): -50 … 50 maps to a gamma of 0.5 … 2.
+  var lut = function (bright) {
+    var g = Math.pow(2, bright / 50);
+    var table = new Uint8ClampedArray(256);
+    for (var i = 0; i < 256; i++) table[i] = Math.round(255 * Math.pow(i / 255, 1 / g));
+    return table;
+  };
+  // Draws the photo, straightened and cropped, with its longest edge at most maxEdge.
+  var render = function (target, maxEdge) {
+    var s = settings();
+    var img = state.img;
+    var w = img.naturalWidth, h = img.naturalHeight;
+    var rad = Math.abs(s.angle) * Math.PI / 180;
+    // Zoom in just enough that the turned photo still fills its frame.
+    var zoom = Math.max(Math.cos(rad) + Math.sin(rad) * h / w, Math.cos(rad) + Math.sin(rad) * w / h);
+    var cropW = w * Math.max(0.1, 1 - s.left - s.right);
+    var cropH = h * Math.max(0.1, 1 - s.top - s.bottom);
+    var scale = Math.min(1, maxEdge / Math.max(cropW, cropH));
+    target.width = Math.max(1, Math.round(cropW * scale));
+    target.height = Math.max(1, Math.round(cropH * scale));
+    var ctx = target.getContext('2d');
+    ctx.save();
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, target.width, target.height);
+    ctx.scale(scale, scale);
+    // The crop's centre, measured on the photo, goes to the middle of the canvas.
+    var cx = w * (s.left + (1 - s.left - s.right) / 2);
+    var cy = h * (s.top + (1 - s.top - s.bottom) / 2);
+    ctx.translate(cropW / 2, cropH / 2);
+    ctx.rotate(s.angle * Math.PI / 180);
+    ctx.scale(zoom, zoom);
+    ctx.translate(w / 2 - cx, h / 2 - cy);
+    ctx.drawImage(img, -w / 2, -h / 2, w, h);
+    ctx.restore();
+    if (s.bright !== 0) {
+      var data = ctx.getImageData(0, 0, target.width, target.height);
+      var table = lut(s.bright);
+      var px = data.data;
+      for (var i = 0; i < px.length; i += 4) {
+        px[i] = table[px[i]]; px[i + 1] = table[px[i + 1]]; px[i + 2] = table[px[i + 2]];
+      }
+      ctx.putImageData(data, 0, 0);
+    }
+  };
+  var update = function () {
+    var s = settings();
+    $pe('bright-out').textContent = (s.bright > 0 ? '+' : '') + s.bright;
+    $pe('angle-out').textContent = (s.angle > 0 ? '+' : '') + s.angle + '°';
+    ['top', 'bottom', 'left', 'right'].forEach(function (side) { $pe(side + '-out').textContent = $pe(side).value + '%'; });
+    if (state) render(canvas, VIEW_EDGE);
+  };
+  var reset = function () {
+    ['bright', 'angle', 'top', 'bottom', 'left', 'right'].forEach(function (id) { $pe(id).value = 0; });
+    update();
+  };
+  // Auto: lift (or calm) the photo so its average brightness sits near the middle.
+  var autoBright = function () {
+    var probe = document.createElement('canvas');
+    probe.width = 64; probe.height = 64;
+    var pctx = probe.getContext('2d');
+    pctx.drawImage(state.img, 0, 0, 64, 64);
+    var px = pctx.getImageData(0, 0, 64, 64).data;
+    var sum = 0;
+    for (var i = 0; i < px.length; i += 4) sum += (0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2]) / 255;
+    var mean = Math.min(0.95, Math.max(0.05, sum / (px.length / 4)));
+    var g = Math.log(mean) / Math.log(0.5);          // the gamma that takes the mean to 0.5
+    $pe('bright').value = Math.round(Math.max(-50, Math.min(50, 50 * Math.log(g) / Math.LN2)));
+    update();
+  };
+  var square = function () {
+    var w = state.img.naturalWidth, h = state.img.naturalHeight;
+    var trim = Math.min(40, Math.round(Math.abs(w - h) / Math.max(w, h) * 50));
+    $pe('top').value = $pe('bottom').value = h > w ? trim : 0;
+    $pe('left').value = $pe('right').value = w > h ? trim : 0;
+    update();
+  };
+  var close = function () {
+    var tile = state && state.tile;
+    state = null;
+    if (dialog.open) dialog.close();
+    var opener = tile && tile.querySelector('[data-tidy-photo]');
+    if (opener) opener.focus();
+  };
+  var use = function () {
+    var file = state.file;
+    var type = /^image\/(png|webp)$/.test(file.type) ? file.type : 'image/jpeg';
+    var out = document.createElement('canvas');
+    render(out, OUT_EDGE);
+    var tile = state.tile;
+    out.toBlob(function (blob) {
+      if (!blob) { close(); return; }
+      var name = file.name.replace(/\.[^.]+$/, '') + (blob.type === 'image/png' ? '.png' : blob.type === 'image/webp' ? '.webp' : '.jpg');
+      var tidied = new File([blob], name, { type: blob.type, lastModified: Date.now() });
+      tile.eeFile = tidied;
+      var list = new DataTransfer();
+      box.querySelectorAll('.photo-tile').forEach(function (t) { if (t.eeFile) list.items.add(t.eeFile); });
+      input.files = list.files;
+      var preview = tile.querySelector('img');
+      if (preview) {
+        if (preview.dataset.objectUrl) URL.revokeObjectURL(preview.dataset.objectUrl);
+        preview.dataset.objectUrl = URL.createObjectURL(tidied);
+        preview.src = preview.dataset.objectUrl;
+      }
+      var opener = tile.querySelector('[data-tidy-photo]');
+      if (opener) opener.textContent = 'Tidy up again';
+      var note = document.getElementById('photos-note');
+      if (note) note.textContent = 'Photo tidied. It will be uploaded like this when you save.';
+      close();
+    }, type, 0.88);
+  };
+
+  dialog.addEventListener('input', update);
+  dialog.addEventListener('click', function (ev) {
+    var btn = ev.target.closest('[data-pe]');
+    if (!btn || !state) return;
+    var what = btn.getAttribute('data-pe');
+    if (what === 'auto') autoBright();
+    else if (what === 'square') square();
+    else if (what === 'reset') reset();
+    else if (what === 'cancel') close();
+    else if (what === 'use') use();
+  });
+  // Esc closes the editor, not the whole site (the quick exit listens for Esc too).
+  dialog.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') ev.stopPropagation(); });
+  dialog.addEventListener('cancel', function (ev) { ev.preventDefault(); close(); });
+
+  var open = function (tile) {
+    var file = tile.eeFile;
+    if (!file) return;
+    var url = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function () {
+      state = { tile: tile, file: file, img: img };
+      reset();
+      dialog.showModal();
+      $pe('bright').focus();
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); };
+    img.src = url;
+  };
+  // A button on each new photo that can be tidied (stills only; GIFs keep their animation).
+  var addButtons = function () {
+    box.querySelectorAll('.photo-tile').forEach(function (tile) {
+      if (!tile.eeFile || tile.querySelector('[data-tidy-photo]') || !/^image\/(jpeg|png|webp)$/.test(tile.eeFile.type)) return;
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'button small ghost photo-tidy';
+      btn.setAttribute('data-tidy-photo', '');
+      btn.textContent = 'Tidy up';
+      var label = tile.querySelector('label');
+      tile.insertBefore(btn, label);
+    });
+    box.querySelectorAll('[data-tidy-photo]').forEach(function (btn, i) {
+      btn.setAttribute('aria-label', btn.textContent + ': new photo ' + (i + 1));
+    });
+  };
+  box.addEventListener('click', function (ev) {
+    var btn = ev.target.closest('[data-tidy-photo]');
+    if (btn) open(btn.closest('.photo-tile'));
+  });
+  new MutationObserver(addButtons).observe(box, { childList: true });
+  addButtons();
+})();
+
+/* Browse: more listings as you scroll, until there are no more. The page links stay without
+   JavaScript. A "Show more" button does the same by keyboard (and is pressed for you as it comes
+   into view). Going back to Browse from a listing puts the loaded listings and the scroll back. */
+(function () {
+  var pager = document.querySelector('[data-more-pages]');
+  var grid = document.getElementById('browse-grid');
+  if (!pager || !grid || !window.fetch) return;
+  var status = document.getElementById('browse-more-status');
+  var total = parseInt(pager.getAttribute('data-total') || '0', 10);
+  var shown = parseInt(pager.getAttribute('data-shown') || '0', 10);
+  var next = pager.getAttribute('data-next');
+  var loading = false;
+  var KEY = 'ee-browse-more';
+  var here = location.pathname + location.search;
+  var serverCards = grid.children.length; // the ones that came with the page (not saved for "back")
+
+  pager.textContent = '';
+  pager.classList.add('more-pager');
+  var count = document.createElement('p');
+  count.className = 'meta more-count';
+  var button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'button ghost more-button';
+  pager.appendChild(count);
+  pager.appendChild(button);
+
+  var label = function (n) { return n + (n === 1 ? ' listing' : ' listings'); };
+  var update = function () {
+    count.textContent = next ? 'Showing ' + shown + ' of ' + label(total) : (total > 0 ? 'That\'s everything: ' + label(total) + '.' : '');
+    button.hidden = !next;
+    button.textContent = 'Show more listings';
+  };
+
+  var placeholders = function (n) {
+    var html = '';
+    for (var i = 0; i < n; i++) {
+      html += '<div class="card-wrap card-skeleton" aria-hidden="true" data-more-skeleton><span class="skeleton skeleton-photo"></span>'
+        + '<span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line short"></span></div>';
+    }
+    return html;
+  };
+
+  var load = function (byHand) {
+    if (!next || loading) return;
+    loading = true;
+    grid.setAttribute('aria-busy', 'true');
+    grid.insertAdjacentHTML('beforeend', placeholders(Math.min(6, total - shown)));
+    var url = next + (next.indexOf('?') === -1 ? '?' : '&') + 'format=cards';
+    fetch(url, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+      .then(function (response) { return response.ok ? response.json() : Promise.reject(); })
+      .then(function (data) {
+        grid.querySelectorAll('[data-more-skeleton]').forEach(function (s) { s.remove(); });
+        var before = grid.children.length;
+        grid.insertAdjacentHTML('beforeend', data.html || ''); // cards built by the site itself
+        shown = data.shown || grid.children.length;
+        total = data.total || total;
+        next = data.next || null;
+        update();
+        if (status) status.textContent = 'Showing ' + shown + ' of ' + label(total) + '.';
+        // By keyboard: on to the first new listing, so nobody has to tab back down.
+        if (byHand && grid.children[before]) {
+          var first = grid.children[before].querySelector('a.card');
+          if (first) first.focus();
+        }
+      })
+      .catch(function () {
+        grid.querySelectorAll('[data-more-skeleton]').forEach(function (s) { s.remove(); });
+        button.hidden = false;
+        button.textContent = 'Couldn\'t load more. Try again';
+        if (watcher) watcher.disconnect(); // offline: wait for a tap rather than trying again and again
+      })
+      .then(function () {
+        loading = false;
+        grid.removeAttribute('aria-busy');
+        // On a tall screen the new cards may not fill it: keep going while the end is still in view.
+        if (next && watcher && button.textContent.indexOf('Show') === 0 && pager.getBoundingClientRect().top < window.innerHeight + 800) load(false);
+      });
+  };
+
+  button.addEventListener('click', function () { load(true); });
+
+  // Back from a listing: the listings already loaded and the place on the page, from this tab.
+  try {
+    var saved = JSON.parse(sessionStorage.getItem(KEY) || 'null');
+    if (saved && saved.url === here && Date.now() - saved.at < 30 * 60 * 1000 && saved.html) {
+      grid.insertAdjacentHTML('beforeend', saved.html);
+      shown = saved.shown;
+      next = saved.next;
+      if (saved.y) requestAnimationFrame(function () { window.scrollTo(0, saved.y); });
+    }
+    sessionStorage.removeItem(KEY);
+  } catch (e) { /* storage unavailable */ }
+  window.addEventListener('pagehide', function () {
+    var cards = grid.querySelectorAll('.card-wrap:not([data-more-skeleton])');
+    var extra = Array.prototype.slice.call(cards, serverCards);
+    if (!extra.length) return;
+    try {
+      sessionStorage.setItem(KEY, JSON.stringify({ url: here, at: Date.now(), y: window.scrollY, shown: shown, next: next,
+        html: extra.map(function (c) { return c.outerHTML; }).join('') }));
+    } catch (e) { /* too big or unavailable: back starts at the top */ }
+  });
+
+  update();
+  var watcher = null;
+  if ('IntersectionObserver' in window) {
+    watcher = new IntersectionObserver(function (entries) {
+      if (entries.some(function (entry) { return entry.isIntersecting; })) load(false);
+    }, { rootMargin: '800px 0px' });
+    watcher.observe(pager);
+  }
 })();

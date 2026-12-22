@@ -58,7 +58,9 @@ function demo_seed(PDO $pdo): void
         'description' => 'A monthly swap with tea, cake and a quiet room.', 'repeat_rule' => 'monthly', 'repeat_weekday' => 6,
         'repeat_week' => 1, 'start_time' => '12:00:00', 'end_time' => '16:00:00']);
     $cafe = $ins('meetups', ['kind' => 'place', 'name' => 'Friendly café meeting point', 'location' => 'Café near the bus station, Cheltenham',
-        'description' => 'Busy, well-lit and the staff know us. Good for quick hand-overs during opening hours.']);
+        'description' => 'Busy, well-lit and the staff know us. Good for quick hand-overs during opening hours.',
+        'dropoff' => 1, 'dropoff_notes' => 'Leave it with the staff at the counter, with the name it\'s for.',
+        'dropoff_days' => 63, 'dropoff_opens' => '08:30:00', 'dropoff_closes' => '17:00:00']);
 
     /* ---------- Listings in every category ---------- */
     $listing = function (int $owner, string $cat, string $sub, string $title, string $kind, ?int $pence, string $condition, string $size,
@@ -234,6 +236,9 @@ function demo_seed(PDO $pdo): void
     $listing($alex, 'clothing', 'outerwear', 'Purple faux-fur coat', 'sell', 2000, 'good', 'UK 14', 'Really warm, one button a bit loose. Still deciding on the price.', 6, ['colour' => 'purple'], ['status' => 'draft']);
     // Recent price drops ("was £30"), so the price history shows on cards and listings.
     $pdo->prepare('UPDATE listings SET was_price_pence = ?, price_dropped_at = ? WHERE id = ?')->execute([3000, $ago(20), $L['wig']]);
+    // Garment measurements (laid flat, in mm) on a couple of listings.
+    $pdo->prepare('UPDATE listings SET meas_waist = ?, meas_inside_leg = ?, meas_length = ? WHERE id = ?')->execute([380, 760, 1010, $L['jeans']]);
+    $pdo->prepare('UPDATE listings SET meas_chest = ?, meas_length = ? WHERE id = ?')->execute([440, 300, $L['binder']]);
     $pdo->prepare('UPDATE listings SET was_price_pence = ?, price_dropped_at = ? WHERE id = ?')->execute([2500, $ago(70), $L['keyboard']]);
 
     // Photos: a built-in illustration for every example listing (images/demo/demo-<name>.svg).
@@ -471,4 +476,89 @@ function demo_seed(PDO $pdo): void
     $ins('charity_donations', ['listing_id' => $L['sold'], 'seller_id' => $alex, 'charity_name' => 'Local trans support group (example)',
         'amount_pence' => 250, 'donated_at' => $ago(300)]);
     $ins('meetup_rsvps', ['meetup_id' => $winterSwap, 'event_date' => $nextSat->format('Y-m-d'), 'user_id' => $alex]);
+
+    /* ---------- Two years of history, so the impact page (impact.php) has something to show ---------- */
+    // Quieter members who joined over the last two years: they've no listings up now, only past ones.
+    $quiet = [];
+    foreach ([
+        ['robin_demo', 'Robin', 'they/them', 'Stroud', 690], ['mo_demo', 'Mo', 'he/him', 'Gloucester', 650],
+        ['ash_demo', 'Ash', 'they/she', 'Cheltenham', 610], ['priya_demo', 'Priya', 'she/her', 'Gloucester', 560],
+        ['lou_demo', 'Lou', 'she/they', 'Tewkesbury', 520], ['dani_demo', 'Dani', 'they/them', 'Cirencester', 480],
+        ['eli_demo', 'Eli', 'he/they', 'Stroud', 455], ['jess_demo', 'Jess', 'she/her', 'Cheltenham', 410],
+        ['noor_demo', 'Noor', 'they/them', 'Gloucester', 380], ['finn_demo', 'Finn', 'he/him', 'Stonehouse', 330],
+        ['bea_demo', 'Bea', 'she/her', 'Cheltenham', 300], ['tash_demo', 'Tash', 'she/they', 'Gloucester', 260],
+        ['ray_demo', 'Ray', 'they/them', 'Tewkesbury', 220], ['cass_demo', 'Cass', 'she/her', 'Stroud', 190],
+        ['jamie_demo', 'Jamie', 'he/they', 'Cheltenham', 140], ['ola_demo', 'Ola', 'she/her', 'Gloucester', 110],
+        ['wren_demo', 'Wren', 'they/them', 'Cirencester', 75], ['theo_demo', 'Theo', 'he/him', 'Gloucester', 45],
+        ['nia_demo', 'Nia', 'she/her', 'Stroud', 21], ['sol_demo', 'Sol', 'they/he', 'Cheltenham', 6],
+    ] as [$username, $name, $pronouns, $area, $days]) {
+        $quiet[] = $member($username, $name, $pronouns, $area, '', $days, ['profile_area_visible' => 0, 'last_seen_at' => $ago(24 * min($days, 9))]);
+    }
+    $everyone = array_merge([$alex, $sam, $jordan, $riley, $kit], $quiet);
+    // Items that found a new home: [category, subcategory, title, kind, pence, condition, size].
+    $gone = [
+        ['clothing', 'tops', 'Black band T-shirt', 'free', null, 'good', 'M'], ['clothing', 'dresses', 'Floral midi dress', 'sell', 700, 'good', 'UK 14'],
+        ['clothing', 'trousers', 'Wide-leg trousers', 'swap', null, 'like_new', 'UK 12'], ['clothing', 'outerwear', 'Denim jacket', 'sell', 1200, 'good', 'L'],
+        ['shoes', 'womens-large', 'Black court shoes', 'free', null, 'good', 'UK 9'], ['clothing', 'formalwear', 'Grey suit trousers', 'sell', 900, 'good', '34R'],
+        ['accessories', 'bags', 'Canvas tote bag', 'free', null, 'good', ''], ['clothing', 'tops', 'Cropped cardigan', 'swap', null, 'good', 'S'],
+        ['beauty', 'wigs', 'Short black bob wig', 'sell', 1500, 'like_new', ''], ['clothing', 'nightwear', 'Satin pyjama set', 'free', null, 'like_new', 'L'],
+        ['shoes', 'mens-small', 'White trainers', 'sell', 1000, 'good', 'UK 6'], ['accessories', 'jewellery', 'Hoop earrings', 'free', null, 'good', ''],
+        ['clothing', 'dresses', 'Little black dress', 'swap', null, 'good', 'UK 16'], ['clothing', 'outerwear', 'Raincoat', 'free', null, 'fair', 'XL'],
+        ['accessories', 'glasses', 'Tortoiseshell frames', 'sell', 400, 'good', ''], ['clothing', 'trousers', 'Black skinny jeans', 'free', null, 'good', 'UK 10'],
+    ];
+    $places = [[$monthly, 'First Saturday Swap Shop', 'Community centre, Stroud'], [$winterSwap, 'Winter Clothes Swap', 'Community hall, Gloucester city centre'],
+        [$cafe, 'Friendly café meeting point', 'Café near the bus station, Cheltenham']];
+    $codeLetters = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+    $doneSells = [];
+    for ($i = 0; $i < 48; $i++) {
+        [$cat, $sub, $title, $kind, $pence, $condition, $size] = $gone[$i % count($gone)];
+        $daysAgo = 4 + (int) round(fmod($i * 14.7 + ($i % 5) * 3, 716)); // spread over two years
+        $owner = $everyone[($i * 7 + 3) % count($everyone)];
+        $taker = $everyone[($i * 11 + 8) % count($everyone)];
+        if ($taker === $owner) {
+            $taker = $everyone[($i * 11 + 9) % count($everyone)];
+        }
+        $gonePrice = $kind === 'sell' ? (int) $pence : null;
+        $id = $listing($owner, $cat, $sub, $title, $kind, $gonePrice, $condition, $size, 'Found a new home.', $daysAgo * 24 + 72, [],
+            ['status' => 'done', 'sold_to' => $taker, 'updated_at' => $ago($daysAgo * 24), 'washed' => 0]);
+        if ($kind === 'sell') {
+            $doneSells[] = [$id, $owner, $daysAgo];
+        }
+        if ($i % 4 === 3) {
+            continue; // handed over without a plan on the site
+        }
+        $dropoff = $i % 3 === 1;
+        [$placeId, $placeName, $placeWhere] = $dropoff ? $places[2] : $places[$i % 3];
+        $ins('meetup_proposals', ['listing_id' => $id, 'proposer_id' => $owner, 'recipient_id' => $taker, 'meetup_id' => $placeId,
+            'meetup_name' => $placeName, 'starts_at' => $ago($daysAgo * 24 + 4), 'location' => $placeWhere, 'status' => 'completed',
+            'proposer_completed_at' => $ago($daysAgo * 24 + 3), 'recipient_completed_at' => $ago($daysAgo * 24 + 1),
+            'handover' => $dropoff ? 'dropoff' : 'meet', 'dropoff_code' => $dropoff ? substr(str_shuffle($codeLetters), 0, 6) : null,
+            'collected_by' => $dropoff ? $taker : null, 'created_at' => $ago($daysAgo * 24 + 48), 'updated_at' => $ago($daysAgo * 24 + 1)]);
+    }
+    // Some sellers gave part of the price to charity.
+    foreach (array_slice($doneSells, 0, 9) as $n => [$id, $owner, $daysAgo]) {
+        $ins('charity_donations', ['listing_id' => $id, 'seller_id' => $owner, 'charity_name' => 'Local trans support group (example)',
+            'amount_pence' => [250, 400, 500, 300, 600, 200, 350, 450, 500][$n], 'donated_at' => $ago($daysAgo * 24 - 20)]);
+    }
+    // Time shared through Alex's voice practice listing (time-swap hours), both ways.
+    foreach ([[$alex, $kit, 60, 12], [$kit, $alex, 45, 19], [$alex, $kit, 60, 33], [$alex, $jordan, 90, 40], [$jordan, $alex, 120, 47],
+              [$alex, $kit, 60, 61], [$alex, $riley, 45, 75], [$alex, $jordan, 60, 96], [$kit, $alex, 60, 120], [$alex, $riley, 60, 150],
+              [$alex, $kit, 75, 190], [$alex, $jordan, 60, 240], [$riley, $alex, 90, 300], [$alex, $kit, 60, 380]] as [$giver, $receiver, $minutes, $daysAgo]) {
+        $ins('time_swap_hours', ['listing_id' => $L['voice'], 'giver_id' => $giver, 'receiver_id' => $receiver, 'minutes' => $minutes,
+            'session_on' => gmdate('Y-m-d', time() - $daysAgo * 86400), 'logged_by' => $giver, 'created_at' => $ago($daysAgo * 24 - 2)]);
+    }
+    // Wanted posts that were answered.
+    foreach ([[$riley, 'gear', 'binders', 'Binder, size M', 'M', 30], [$sam, 'clothing', 'outerwear', 'Warm coat for winter', 'L', 85],
+              [$kit, 'shoes', 'mens-small', 'Smart shoes for an interview', 'UK 6', 140], [$jordan, 'skills', 'cv', 'Someone to look over my CV', '', 200],
+              [$alex, 'beauty', 'wigs', 'Wig for a fancy-dress party', '', 260], [$riley, 'skills', 'alterations', 'Can someone take in a dress?', '', 330],
+              [$sam, 'clothing', 'formalwear', 'Suit for a wedding', '40R', 420]] as [$who, $cat, $sub, $title, $size, $daysAgo]) {
+        $ins('wanted_posts', ['user_id' => $who, 'category' => $cat, 'subcategory' => $sub, 'title' => $title, 'description' => 'Found, thank you!',
+            'size' => $size, 'status' => 'found', 'created_at' => $ago($daysAgo * 24 + 120), 'updated_at' => $ago($daysAgo * 24)]);
+    }
+    // Books that went out on loan and came back.
+    foreach ([['outlaw', $jordan, $riley, 60], ['birds', $kit, $sam, 120], ['thirtynames', $sam, $jordan, 170], ['uncommonstars', $alex, $kit, 230],
+              ['outlaw', $jordan, $alex, 290], ['upright', $alex, $riley, 340], ['birds', $kit, $jordan, 450]] as [$key, $owner, $borrower, $daysAgo]) {
+        $loan($key, $owner, $borrower, 'returned', 21, $daysAgo * 24 + 30, ['decided_by' => $owner, 'decided_at' => $ago($daysAgo * 24),
+            'due_on' => gmdate('Y-m-d', time() - ($daysAgo - 21) * 86400), 'returned_at' => $ago(($daysAgo - 18) * 24)]);
+    }
 }

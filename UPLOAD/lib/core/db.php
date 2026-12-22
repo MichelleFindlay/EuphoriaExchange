@@ -40,7 +40,7 @@ function db(): PDO
 }
 
 /** Bump this whenever schema.sql changes, so existing sites upgrade themselves. */
-const SCHEMA_VERSION = 65; // 42: typing_states; 43: message_reactions (both created from schema.sql); 44: hidden_badges; 45: admin options; 46: Discord DMs; 47: any emoji as a reaction; 48: photo fingerprints, starred messages, meet-up place cards, price history; 49: offer cards in conversations; 50: snoozed conversations, member_quick_replies (from schema.sql); 51: private conversation notes, evening-before meet-up reminders, away auto-reply; 52: reservations that end; 53: offer reminders; 54: room for any badge given by hand; 55: the site's own account; 56: meet-up suggestions as cards in the conversation; 57: Discord notification choices; 58: organisations, organisation_members (from schema.sql); 59: organisation pictures, accounts and shared inboxes; 60: organisation cover images; 61: organisation_log (from schema.sql); 62: the bookshelf: books to borrow, book_loans and book_waitlist (from schema.sql); 63: the Booknook cat's breed (users.cat_skin); 64: its name (users.cat_name); 65: where it shows (users.cat_where)
+const SCHEMA_VERSION = 68; // 42: typing_states; 43: message_reactions (both created from schema.sql); 44: hidden_badges; 45: admin options; 46: Discord DMs; 47: any emoji as a reaction; 48: photo fingerprints, starred messages, meet-up place cards, price history; 49: offer cards in conversations; 50: snoozed conversations, member_quick_replies (from schema.sql); 51: private conversation notes, evening-before meet-up reminders, away auto-reply; 52: reservations that end; 53: offer reminders; 54: room for any badge given by hand; 55: the site's own account; 56: meet-up suggestions as cards in the conversation; 57: Discord notification choices; 58: organisations, organisation_members (from schema.sql); 59: organisation pictures, accounts and shared inboxes; 60: organisation cover images; 61: organisation_log (from schema.sql); 62: the bookshelf: books to borrow, book_loans and book_waitlist (from schema.sql); 63: the Booknook cat's breed (users.cat_skin); 64: its name (users.cat_name); 65: where it shows (users.cat_where); 66: drop-offs (meetups/organisations.dropoff, meetup_proposals.handover), help-request alerts, the admin digest, listing_view_days and time_swap_hours (from schema.sql); 67: drop-off opening hours, clothing measurements, quiet hours, swap matches from saved searches (opt-in); 68: drop-off closures, measurements on wanted posts, swap match alerts
 
 /**
  * Creates the tables from schema.sql the first time the site runs, and
@@ -574,6 +574,80 @@ function run_schema_upgrade(PDO $pdo): void
     }
     if ($pdo->query("SHOW COLUMNS FROM users LIKE 'cat_where'")->fetchColumn() === false) {
         $pdo->exec("ALTER TABLE users ADD COLUMN cat_where VARCHAR(10) NOT NULL DEFAULT '' AFTER cat_name");
+    }
+
+    // Upgrade: drop-offs, for handing things over without meeting (dropoff_lib.php). Places and
+    // organisations can take drop-offs, and a meet-up plan can be a drop-off instead.
+    if ($pdo->query("SHOW COLUMNS FROM meetups LIKE 'dropoff'")->fetchColumn() === false) {
+        $pdo->exec("ALTER TABLE meetups ADD COLUMN dropoff TINYINT(1) NOT NULL DEFAULT 0 AFTER schedule_note,
+            ADD COLUMN dropoff_notes VARCHAR(500) NOT NULL DEFAULT '' AFTER dropoff");
+    }
+    if ($pdo->query("SHOW COLUMNS FROM organisations LIKE 'dropoff'")->fetchColumn() === false) {
+        $pdo->exec("ALTER TABLE organisations ADD COLUMN dropoff TINYINT(1) NOT NULL DEFAULT 0 AFTER account_id,
+            ADD COLUMN dropoff_address VARCHAR(200) NOT NULL DEFAULT '' AFTER dropoff,
+            ADD COLUMN dropoff_notes VARCHAR(500) NOT NULL DEFAULT '' AFTER dropoff_address");
+    }
+    if ($pdo->query("SHOW COLUMNS FROM meetup_proposals LIKE 'handover'")->fetchColumn() === false) {
+        $pdo->exec("ALTER TABLE meetup_proposals ADD COLUMN handover ENUM('meet','dropoff') NOT NULL DEFAULT 'meet' AFTER eve_reminder_sent_at,
+            ADD COLUMN dropoff_org_id INT UNSIGNED NULL AFTER handover,
+            ADD COLUMN dropoff_code VARCHAR(8) NULL AFTER dropoff_org_id,
+            ADD COLUMN collected_by INT UNSIGNED NULL AFTER dropoff_code,
+            ADD KEY meetup_proposals_dropoff_org (dropoff_org_id, status)");
+    }
+    // Upgrade: "someone needs help with a skill you offer" (help requests), and the admins' weekly summary email.
+    if ($pdo->query("SHOW COLUMNS FROM users LIKE 'help_alerts'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE users ADD COLUMN help_alerts TINYINT(1) NOT NULL DEFAULT 1 AFTER away_autoreply,
+            ADD COLUMN admin_digest TINYINT(1) NOT NULL DEFAULT 1 AFTER help_alerts');
+    }
+
+    // Upgrade: drop-off points' opening hours (dropoff_lib.php).
+    foreach (['meetups', 'organisations'] as $dropoffTable) {
+        if ($pdo->query("SHOW COLUMNS FROM {$dropoffTable} LIKE 'dropoff_days'")->fetchColumn() === false) {
+            $pdo->exec("ALTER TABLE {$dropoffTable} ADD COLUMN dropoff_days TINYINT UNSIGNED NOT NULL DEFAULT 127 AFTER dropoff_notes,
+                ADD COLUMN dropoff_opens TIME NULL AFTER dropoff_days,
+                ADD COLUMN dropoff_closes TIME NULL AFTER dropoff_opens");
+        }
+    }
+    // Upgrade: clothing measurements on listings, and the member's own for "Fits me" (measure_lib.php).
+    if ($pdo->query("SHOW COLUMNS FROM listings LIKE 'meas_chest'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE listings ADD COLUMN meas_chest SMALLINT UNSIGNED NULL AFTER size,
+            ADD COLUMN meas_waist SMALLINT UNSIGNED NULL AFTER meas_chest,
+            ADD COLUMN meas_inside_leg SMALLINT UNSIGNED NULL AFTER meas_waist,
+            ADD COLUMN meas_length SMALLINT UNSIGNED NULL AFTER meas_inside_leg');
+    }
+    if ($pdo->query("SHOW COLUMNS FROM users LIKE 'measurements'")->fetchColumn() === false) {
+        $pdo->exec("ALTER TABLE users ADD COLUMN measurements VARCHAR(200) NOT NULL DEFAULT '' AFTER size_gear");
+    }
+    // Upgrade: quiet hours for push alerts (quiet_lib.php).
+    if ($pdo->query("SHOW COLUMNS FROM users LIKE 'quiet_from'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE users ADD COLUMN quiet_from TIME NULL AFTER admin_digest,
+            ADD COLUMN quiet_until TIME NULL AFTER quiet_from,
+            ADD COLUMN quiet_held SMALLINT UNSIGNED NOT NULL DEFAULT 0 AFTER quiet_until');
+    }
+    // Upgrade: whether a member's saved searches can suggest swaps to others (swap_match_lib.php).
+    if ($pdo->query("SHOW COLUMNS FROM users LIKE 'swap_match_searches'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE users ADD COLUMN swap_match_searches TINYINT(1) NOT NULL DEFAULT 0 AFTER quiet_held');
+    }
+
+    // Upgrade: drop-off points closed for a while (dropoff_lib.php).
+    foreach (['meetups', 'organisations'] as $dropoffTable) {
+        if ($pdo->query("SHOW COLUMNS FROM {$dropoffTable} LIKE 'dropoff_closed_from'")->fetchColumn() === false) {
+            $pdo->exec("ALTER TABLE {$dropoffTable} ADD COLUMN dropoff_closed_from DATE NULL AFTER dropoff_closes,
+                ADD COLUMN dropoff_closed_until DATE NULL AFTER dropoff_closed_from");
+        }
+    }
+    // Upgrade: roughly the measurements wanted, on wanted posts (measure_lib.php).
+    if ($pdo->query("SHOW COLUMNS FROM wanted_posts LIKE 'meas_chest'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE wanted_posts ADD COLUMN meas_chest SMALLINT UNSIGNED NULL AFTER size,
+            ADD COLUMN meas_waist SMALLINT UNSIGNED NULL AFTER meas_chest,
+            ADD COLUMN meas_inside_leg SMALLINT UNSIGNED NULL AFTER meas_waist,
+            ADD COLUMN meas_length SMALLINT UNSIGNED NULL AFTER meas_inside_leg');
+    }
+    // Upgrade: swap match alerts (swap_match_lib.php).
+    if ($pdo->query("SHOW COLUMNS FROM users LIKE 'swap_match_seen'")->fetchColumn() === false) {
+        $pdo->exec("ALTER TABLE users ADD COLUMN swap_match_seen VARCHAR(600) NOT NULL DEFAULT '' AFTER swap_match_searches,
+            ADD COLUMN swap_match_alerted_at DATETIME NULL AFTER swap_match_seen,
+            ADD COLUMN swap_match_alerts TINYINT(1) NOT NULL DEFAULT 1 AFTER swap_match_alerted_at");
     }
 
     // Upgrade: a full-text index for search. If the database can't make one, search keeps

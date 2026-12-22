@@ -7,6 +7,7 @@ declare(strict_types=1);
  * Answers are stored on the meet-up plan (proposer_checkin / recipient_checkin) and never
  * shown to the other member. "Yes" also confirms the exchange complete and offers
  * "This swap went well"; "Report a problem" opens a report with the details filled in.
+ * Drop-offs (dropoff_lib.php) aren't meetings, so they get no reminders or check-in.
  */
 
 const CHECKIN_DELAY_MINUTES = 60;   // how long after the meet-up time to ask
@@ -28,7 +29,7 @@ function checkin_column(array $proposal, int $userId): ?string
 function checkin_due(array $proposal, int $userId, ?int $now = null): bool
 {
     $column = checkin_column($proposal, $userId);
-    if ($column === null || ($proposal[$column] ?? null) !== null
+    if ($column === null || ($proposal[$column] ?? null) !== null || ($proposal['handover'] ?? 'meet') !== 'meet'
         || !in_array($proposal['status'], ['accepted', 'completed'], true)) {
         return false;
     }
@@ -62,7 +63,7 @@ function meetup_checkin_scan(): int
     $rows = db()->query(
         "SELECT p.id, p.listing_id, p.proposer_id, p.recipient_id, l.title
          FROM meetup_proposals p JOIN listings l ON l.id = p.listing_id
-         WHERE p.status IN ('accepted', 'completed') AND p.checkin_sent_at IS NULL
+         WHERE p.status IN ('accepted', 'completed') AND p.checkin_sent_at IS NULL AND p.handover = 'meet'
            AND p.starts_at <= UTC_TIMESTAMP() - INTERVAL " . CHECKIN_DELAY_MINUTES . " MINUTE
            AND p.starts_at >= UTC_TIMESTAMP() - INTERVAL 2 DAY
          ORDER BY p.starts_at LIMIT 100"
@@ -106,7 +107,7 @@ function meetup_reminder_scan(): int
     $rows = db()->query(
         "SELECT p.id, p.listing_id, p.proposer_id, p.recipient_id, p.starts_at, p.location, l.title
          FROM meetup_proposals p JOIN listings l ON l.id = p.listing_id
-         WHERE p.status = 'accepted' AND p.reminder_sent_at IS NULL
+         WHERE p.status = 'accepted' AND p.reminder_sent_at IS NULL AND p.handover = 'meet'
            AND p.starts_at > UTC_TIMESTAMP() AND p.starts_at <= UTC_TIMESTAMP() + INTERVAL " . MEETUP_REMINDER_MINUTES . " MINUTE
          ORDER BY p.starts_at LIMIT 100"
     )->fetchAll();
@@ -159,7 +160,7 @@ function meetup_eve_reminder_scan(?int $now = null): int
     $stmt = db()->prepare(
         "SELECT p.id, p.listing_id, p.proposer_id, p.recipient_id, p.starts_at, p.location, p.created_at, p.updated_at, l.title
          FROM meetup_proposals p JOIN listings l ON l.id = p.listing_id
-         WHERE p.status = 'accepted' AND p.eve_reminder_sent_at IS NULL AND p.reminder_sent_at IS NULL
+         WHERE p.status = 'accepted' AND p.eve_reminder_sent_at IS NULL AND p.reminder_sent_at IS NULL AND p.handover = 'meet'
            AND p.starts_at > ? AND p.starts_at <= ?
          ORDER BY p.starts_at LIMIT 200"
     );

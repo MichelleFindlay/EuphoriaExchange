@@ -45,11 +45,12 @@ if (in_array($action, ['bulk_read', 'bulk_archive', 'bulk_unarchive'], true)) {
     }
     $n = count($picked);
     $them = $n === 1 ? '1 conversation' : "{$n} conversations";
-    flash('success', match ($action) {
-        'bulk_read' => "Marked {$them} as read.",
-        'bulk_archive' => "Archived {$them}. A new message from either of you brings one back.",
-        default => "Moved {$them} back to your inbox.",
-    });
+    if ($action === 'bulk_archive') {
+        flash_undo("Archived {$them}. A new message from either of you brings one back.", 'conversation-action',
+            ['action' => 'bulk_unarchive', 'conv' => array_map(static fn (array $c): string => $c[0] . '-' . $c[1], $picked), 'return' => $return !== '' ? $return : 'messages']);
+    } else {
+        flash('success', $action === 'bulk_read' ? "Marked {$them} as read." : "Moved {$them} back to your inbox.");
+    }
     redirect($return !== '' ? $return : 'messages');
 }
 
@@ -115,8 +116,9 @@ if ($action === 'pin' || $action === 'unpin') {
 }
 set_conversation_archived($me, $listingId, $withId, $action === 'archive');
 if ($action === 'archive') {
-    flash('success', 'Conversation archived. It will come back to your inbox if either of you sends a new message.');
+    flash_undo('Conversation archived. A new message from either of you brings it back.', 'conversation-action',
+        ['action' => 'unarchive', 'listing_id' => $listingId, 'with_id' => $withId, 'return' => 'messages']);
     redirect('messages');
 }
 flash('success', 'Moved back to your inbox.');
-redirect("messages?listing={$listingId}&with={$withId}");
+redirect($return !== '' ? $return : "messages?listing={$listingId}&with={$withId}");

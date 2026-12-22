@@ -52,8 +52,8 @@ switch ($action) {
         if ($ajax) {
             favourite_json(false);
         }
-        flash('success', 'Removed from your favourites.');
         $return = input($_POST, 'return', 500);
+        flash_undo('Removed from your favourites.', 'saved-action', ['action' => 'save_listing', 'listing_id' => $listingId, 'return' => $return !== '' ? $return : 'saved']);
         redirect($return !== '' ? safe_next($return) : 'saved');
 
     case 'save_search':

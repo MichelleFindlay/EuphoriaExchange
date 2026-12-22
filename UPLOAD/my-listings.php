@@ -9,6 +9,7 @@ $stmt = db()->prepare(
         (SELECT COUNT(*) FROM messages m WHERE m.listing_id = l.id AND m.recipient_id = l.user_id AND m.read_at IS NULL) AS unread,
         (SELECT d.amount_pence FROM charity_donations d WHERE d.listing_id = l.id LIMIT 1) AS donation_amount_pence,
         (SELECT COUNT(*) FROM saved_listings s WHERE s.listing_id = l.id) AS favourite_total,
+        (SELECT COUNT(DISTINCT m.sender_id) FROM messages m WHERE m.listing_id = l.id AND m.recipient_id = l.user_id AND m.sender_id <> l.user_id) AS enquirer_total,
         (SELECT b.display_name FROM users b WHERE b.id = l.sold_to) AS sold_to_name
      FROM listings l WHERE l.user_id = ? AND l.status <> 'removed'
      ORDER BY FIELD(l.status, 'draft', 'stale', 'rejected', 'pending', 'active', 'done'), l.created_at DESC"
@@ -171,7 +172,7 @@ render_header('My Listings');
     </div>
 <?php else: ?>
     <?php // The tick boxes on each card belong to this form (form="bulk-form"), so the cards can keep their own forms. ?>
-    <form method="post" action="listing-action" id="bulk-form" class="bulk-bar" aria-labelledby="bulk-heading">
+    <form method="post" action="listing-action" id="bulk-form" class="bulk-bar bulk-dock" aria-labelledby="bulk-heading">
         <?= csrf_field() ?>
         <input type="hidden" name="filter" value="<?= e($filter) ?>">
         <h2 id="bulk-heading" class="sr-only">Change several listings</h2>
@@ -189,25 +190,42 @@ render_header('My Listings');
             $photo = photo_thumb_url($listing['photo']);
             $isReserved = $listing['status'] === 'active' && (int) $listing['reserved'] === 1;
             $statusKey = $isReserved ? 'reserved' : $listing['status'];
-            $statusLabel = $isReserved ? 'Reserved' : LISTING_STATUSES[$listing['status']];
             if ($paused && $listing['status'] === 'active') {
                 $statusKey = 'paused';
-                $statusLabel = 'Paused' . ($isReserved ? ' · reserved' : '');
             }
+            // A short label (so it fits on narrow cards) and what it means, in a tooltip.
+            [$statusLabel, $statusTip] = match ($statusKey) {
+                'active'   => ['Live', 'Anyone can see it and message you about it.'],
+                'reserved' => ['Reserved', 'Still listed, marked as reserved for someone.'],
+                'paused'   => ['Paused', 'Hidden while you\'re taking a break.' . ($isReserved ? ' It\'s also reserved for someone.' : '')],
+                'done'     => ['Sold', 'Marked as sold or gone. It stays here so you can list a similar one.'],
+                'pending'  => ['In review', 'Waiting for the site team to check it. You\'ll get a message when it\'s live.'],
+                'rejected' => ['Not approved', 'The site team didn\'t approve it. Edit it to send it again.'],
+                'stale'    => ['Check it', 'Hidden until you confirm it\'s still available.'],
+                'draft'    => ['Draft', 'Only you can see it. Press Finish to carry on.'],
+                default    => [LISTING_STATUSES[$listing['status']] ?? ucfirst((string) $listing['status']), ''],
+            };
         ?>
             <article class="card my-listing-card">
                 <label class="my-listing-select">
                     <input type="checkbox" name="ids[]" value="<?= (int) $listing['id'] ?>" form="bulk-form" data-bulk-item>
                     <span class="sr-only">Select <?= e($listing['title']) ?></span>
                 </label>
+                <?php if ($listing['kind'] === 'sell' && $listing['charity_name'] !== '' && (int) $listing['charity_percent'] > 0
+                    && $listing['donation_amount_pence'] === null && $listing['status'] !== 'done'): ?>
+                    <?php // Over the photo's bottom corner (outside the link, so a tap shows the details rather than opening the listing). ?>
+                    <div class="my-listing-overlay">
+                        <?= pledge_chip((int) $listing['charity_percent'], (string) $listing['charity_name'], 'When it sells, mark it sold and confirm here how much you donated.') ?>
+                    </div>
+                <?php endif; ?>
                 <a class="my-listing-link" href="<?= $listing['status'] === 'draft' ? 'listing-form?id=' : 'listing?id=' ?><?= (int) $listing['id'] ?>">
                     <div class="card-photo<?= $photo ? '' : ' no-photo' ?>">
                         <?php if ($photo): ?>
                             <img src="<?= e($photo) ?>" alt="" loading="lazy">
                         <?php else: ?>
-                            <span aria-hidden="true"><?= e(mb_substr(category_name($listing['category']), 0, 1)) ?></span>
+                            <?= listing_placeholder((string) $listing['category'], (string) $listing['subcategory']) ?>
                         <?php endif; ?>
-                        <span class="my-listing-status status-<?= e($statusKey) ?>"><?= e($statusLabel) ?></span>
+                        <?= $statusTip !== '' ? tip_label(e($statusLabel), e($statusTip), 'my-listing-status status-' . $statusKey) : '<span class="my-listing-status status-' . e($statusKey) . '">' . e($statusLabel) . '</span>' ?>
                         <span class="kind kind-<?= e($listing['kind']) ?>"><?= e(LISTING_KINDS[$listing['kind']]) ?></span>
                     </div>
                     <div class="card-body">
@@ -221,6 +239,8 @@ render_header('My Listings');
                         <p class="my-listing-stats">
                             <span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><?= $views ?> view<?= $views === 1 ? '' : 's' ?></span>
                             <span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8Z"/></svg><?= $favs ?> favourite<?= $favs === 1 ? '' : 's' ?></span>
+                            <?php $asked = (int) $listing['enquirer_total']; ?>
+                            <span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg><?= $asked ?> messaged</span>
                         </p>
                         <?php if ($listing['unread']): ?>
                             <p class="my-listing-unread"><?= (int) $listing['unread'] ?> new message<?= (int) $listing['unread'] === 1 ? '' : 's' ?></p>
@@ -242,8 +262,6 @@ render_header('My Listings');
                                 <input id="donation-amount-<?= (int) $listing['id'] ?>" name="amount" type="number" min="0.01" max="999999.99" step="0.01" placeholder="Amount" required>
                                 <button class="button small">Confirm donation</button>
                             </form>
-                        <?php else: ?>
-                            <p class="meta">Pledged <?= (int) $listing['charity_percent'] ?>% to <?= e($listing['charity_name']) ?> · confirm after sale</p>
                         <?php endif; ?>
                     <?php endif; ?>
                     <?php if ($listing['status'] === 'stale' || ($listing['status'] === 'active' && $listing['availability_reminder_at'])): ?>

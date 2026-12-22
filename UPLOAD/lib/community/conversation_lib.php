@@ -535,7 +535,7 @@ function meetup_due_now(array $proposals, ?int $now = null): ?array
     $now ??= time();
     foreach ($proposals as $p) {
         $at = strtotime($p['starts_at'] . ' UTC');
-        if ($p['status'] === 'accepted' && $at - MEETUP_NOW_HOURS_BEFORE * 3600 <= $now && $now <= $at + MEETUP_NOW_HOURS_AFTER * 3600) {
+        if ($p['status'] === 'accepted' && ($p['handover'] ?? 'meet') === 'meet' && $at - MEETUP_NOW_HOURS_BEFORE * 3600 <= $now && $now <= $at + MEETUP_NOW_HOURS_AFTER * 3600) {
             return $p;
         }
     }

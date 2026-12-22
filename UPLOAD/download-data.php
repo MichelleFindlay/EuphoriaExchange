@@ -31,9 +31,9 @@ $rows = function (string $sql, array $params) {
 /* ---------- Gather everything ---------- */
 $account = [];
 foreach (['username', 'email', 'display_name', 'pronouns', 'area', 'profile_text', 'profile_area_visible', 'show_last_seen',
-    'size_clothing', 'size_shoes', 'size_gear', 'cat_skin', 'cat_name', 'cat_where',
+    'size_clothing', 'size_shoes', 'size_gear', 'measurements', 'cat_skin', 'cat_name', 'cat_where',
     'last_seen_at', 'approval', 'approval_note', 'join_note', 'email_verified_at', 'discreet_mode', 'is_admin',
-    'listings_paused_at', 'away_message', 'away_until', 'away_autoreply', 'quick_replies_folded', 'read_receipts', 'hidden_badges', 'discord_dm', 'discord_muted', 'checklist', 'discord_id', 'discord_username', 'discord_role_ok',
+    'listings_paused_at', 'away_message', 'away_until', 'away_autoreply', 'help_alerts', 'admin_digest', 'quiet_from', 'quiet_until', 'swap_match_searches', 'swap_match_alerts', 'quick_replies_folded', 'read_receipts', 'hidden_badges', 'discord_dm', 'discord_muted', 'checklist', 'discord_id', 'discord_username', 'discord_role_ok',
     'discord_checked_at', 'approved_by_discord', 'created_at'] as $k) {
     if (array_key_exists($k, $user)) {
         $account[$k] = $user[$k];
@@ -127,7 +127,7 @@ $offers = $rows(
 $meetups = $rows(
     "SELECT p.created_at, IF(p.proposer_id = ?, 'you proposed', 'they proposed') AS who_proposed,
             other.display_name AS other_member, l.title AS about_listing, p.starts_at, p.location, p.meetup_name,
-            p.note, p.status, IF(p.proposer_id = ?, p.proposer_completed_at, p.recipient_completed_at) AS you_confirmed_complete_at,
+            p.note, p.handover AS meet_or_drop_off, p.status, IF(p.proposer_id = ?, p.proposer_completed_at, p.recipient_completed_at) AS you_confirmed_complete_at,
             IF(p.proposer_id = ?, p.proposer_checkin, p.recipient_checkin) AS your_checkin_answer,
             (SELECT COUNT(*) FROM swap_feedback f WHERE f.proposal_id = p.id AND f.from_user_id = ?) AS you_said_it_went_well
      FROM meetup_proposals p
@@ -135,6 +135,15 @@ $meetups = $rows(
      LEFT JOIN listings l ON l.id = p.listing_id
      WHERE p.proposer_id = ? OR p.recipient_id = ? ORDER BY p.created_at",
     [$uid, $uid, $uid, $uid, $uid, $uid, $uid]
+);
+$timeSwapHours = $rows(
+    "SELECT h.session_on, h.minutes, IF(h.giver_id = ?, 'you helped them', 'they helped you') AS who_helped,
+            other.display_name AS other_member, l.title AS about_listing, h.created_at
+     FROM time_swap_hours h
+     JOIN users other ON other.id = IF(h.giver_id = ?, h.receiver_id, h.giver_id)
+     LEFT JOIN listings l ON l.id = h.listing_id
+     WHERE h.giver_id = ? OR h.receiver_id = ? ORDER BY h.session_on, h.id",
+    [$uid, $uid, $uid, $uid]
 );
 $conversationStates = $rows(
     "SELECT other.display_name AS other_member, l.title AS about_listing, IF(c.archived = 1, 'archived', 'kept in inbox') AS your_choice, c.updated_at, c.snoozed_until, c.muted, c.note AS your_private_note
@@ -225,6 +234,7 @@ $export = [
     'messages' => $messages,
     'offers' => $offers,
     'meetup_plans' => $meetups,
+    'time_swap_hours' => $timeSwapHours,
     'conversations_you_archived_or_kept' => $conversationStates,
     'event_rsvps' => $eventRsvps,
     'confirmed_charity_donations' => $charityDonations,
