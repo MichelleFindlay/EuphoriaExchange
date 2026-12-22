@@ -205,6 +205,10 @@ main.wrap { padding-block: 24px 48px; min-height: 60vh; }
 }
 @media (min-width: 601px) and (max-width: 1199px) { .main-nav .main-nav-primary > a + a:not(.button)::before { margin-right: 12px; } }
 @media (forced-colors: active) { .main-nav .main-nav-primary > a + a::before { background: CanvasText; opacity: 1; } }
+/* The same line between the last link and the icons (only on wider screens: phones have the tab bar). */
+.nav-divider { display: none; }
+@media (min-width: 601px) { .main-nav .nav-divider { display: block; flex: none; align-self: center; width: 1px; height: 1.1em; background: var(--muted); opacity: .45; } }
+@media (forced-colors: active) { .main-nav .nav-divider { background: CanvasText; opacity: 1; } }
 .inline { display: inline; margin: 0; }
 .link-button { background: none; border: 0; padding: 4px 0; font: inherit; color: var(--text); cursor: pointer; }
 .link-button:hover { color: var(--accent); }
@@ -423,6 +427,39 @@ form .button[type=submit] { margin-top: 20px; }
 .my-listing-actions form { margin: 0; }
 .my-listing-actions .button { margin-top: 0; }
 .my-listing-actions input[type=number] { width: 150px; margin: 0; }
+/* Charity pledge (pledge_chip()): a heart and the percentage over a photo's corner, with the details
+   in a tooltip. The chip is outside the card's link. The tooltip is never wider than the photo
+   (its box is a size container), so it doesn't run out of the card. */
+.pledge-chip {
+    position: absolute; z-index: 3; pointer-events: auto;
+    display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px; border-radius: 999px;
+    background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow);
+    color: var(--text); font-size: .8rem; font-weight: 700; line-height: 1.2; cursor: help;
+}
+.pledge-chip svg { width: 14px; height: 14px; fill: none; stroke: var(--accent); stroke-width: 2.2; stroke-linejoin: round; }
+.pledge-chip:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+.pledge-tip {
+    position: absolute; right: 0; width: max-content; max-width: min(15rem, calc(100cqw - 16px)); z-index: 30;
+    padding: 8px 10px; border-radius: 6px; background: #111214; color: #f2f3f5; box-shadow: 0 4px 14px rgba(0, 0, 0, .35);
+    font-size: .82rem; font-weight: 400; line-height: 1.35; text-align: left;
+    opacity: 0; transform: translateY(4px); pointer-events: none; transition: opacity .12s, transform .12s;
+}
+.pledge-tip strong { display: block; margin-bottom: 2px; }
+.pledge-chip:is(:hover, :focus) .pledge-tip { opacity: 1; transform: translateY(0); }
+/* Closed, it takes no room; screen readers still read it. */
+.pledge-chip:not(:hover):not(:focus) .pledge-tip { width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+html.a11y-motion .pledge-tip { transition: none; }
+html.a11y-targets .pledge-chip { min-height: 44px; }
+@media (forced-colors: active) { .pledge-tip { border: 1px solid CanvasText; } .pledge-chip svg { stroke: CanvasText; } }
+/* My Listings: bottom-right of the photo (the tick box and status have the top), opening upwards.
+   The overlay is the photo's size (4:3), outside the card's link. */
+.my-listing-overlay { position: absolute; top: 0; left: 0; right: 0; aspect-ratio: 4 / 3; z-index: 2; pointer-events: none; container-type: inline-size; }
+.my-listing-overlay .pledge-chip { right: 8px; bottom: 8px; }
+.my-listing-overlay .pledge-tip { bottom: calc(100% + 6px); }
+/* Listing cards: top-right of the photo (the heart has the bottom), opening downwards. */
+.card-media { container-type: inline-size; }
+.card-media .pledge-chip { top: 8px; right: 8px; }
+.card-media .pledge-tip { top: calc(100% + 6px); }
 .member-profile {
     display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
     gap: 14px 20px; padding: 24px; margin-bottom: 20px;

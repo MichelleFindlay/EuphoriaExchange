@@ -201,6 +201,13 @@ render_header('My Listings');
                     <input type="checkbox" name="ids[]" value="<?= (int) $listing['id'] ?>" form="bulk-form" data-bulk-item>
                     <span class="sr-only">Select <?= e($listing['title']) ?></span>
                 </label>
+                <?php if ($listing['kind'] === 'sell' && $listing['charity_name'] !== '' && (int) $listing['charity_percent'] > 0
+                    && $listing['donation_amount_pence'] === null && $listing['status'] !== 'done'): ?>
+                    <?php // Over the photo's bottom corner (outside the link, so a tap shows the details rather than opening the listing). ?>
+                    <div class="my-listing-overlay">
+                        <?= pledge_chip((int) $listing['charity_percent'], (string) $listing['charity_name'], 'When it sells, mark it sold and confirm here how much you donated.') ?>
+                    </div>
+                <?php endif; ?>
                 <a class="my-listing-link" href="<?= $listing['status'] === 'draft' ? 'listing-form?id=' : 'listing?id=' ?><?= (int) $listing['id'] ?>">
                     <div class="card-photo<?= $photo ? '' : ' no-photo' ?>">
                         <?php if ($photo): ?>
@@ -245,8 +252,6 @@ render_header('My Listings');
                                 <input id="donation-amount-<?= (int) $listing['id'] ?>" name="amount" type="number" min="0.01" max="999999.99" step="0.01" placeholder="Amount" required>
                                 <button class="button small">Confirm donation</button>
                             </form>
-                        <?php else: ?>
-                            <p class="meta">Pledged <?= (int) $listing['charity_percent'] ?>% to <?= e($listing['charity_name']) ?> · confirm after sale</p>
                         <?php endif; ?>
                     <?php endif; ?>
                     <?php if ($listing['status'] === 'stale' || ($listing['status'] === 'active' && $listing['availability_reminder_at'])): ?>

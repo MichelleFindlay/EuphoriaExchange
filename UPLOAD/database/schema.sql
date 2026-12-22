@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS users (
     quiet_from    TIME NULL,                           -- quiet hours: no push alerts or Discord DMs from this time (site time)
     quiet_until   TIME NULL,                           -- ... until this time, the next day if it's earlier (quiet_lib.php)
     quiet_held    SMALLINT UNSIGNED NOT NULL DEFAULT 0, -- alerts held back in the current quiet hours, summed up after
-    swap_match_searches TINYINT(1) NOT NULL DEFAULT 0, -- private saved searches may suggest swaps to others (swap_match_lib.php); off unless chosen
+    swap_match_searches TINYINT(1) NOT NULL DEFAULT 0, -- private saved searches may suggest swaps to others (swap_match_lib.php), off unless chosen
     quick_replies_folded TINYINT(1) NOT NULL DEFAULT 0,
     read_receipts TINYINT(1) NOT NULL DEFAULT 0,
     hidden_badges VARCHAR(255) NOT NULL DEFAULT '',

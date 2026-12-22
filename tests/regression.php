@@ -1478,4 +1478,9 @@ $assert(swap_match_reasons([]) === '' && swap_match_reasons(['a']) === 'a' && sw
     'swap match reasons read as a list');
 $assert(isset(FEATURE_SWITCHES['swap_matches'], FEATURE_SWITCHES['quiet_hours']), 'swap matches and quiet hours have switches');
 
+// schema.sql is split on ';' after whole-line comments are removed, so an inline comment must never contain one.
+$schemaBadLines = array_keys(array_filter(file(__DIR__ . '/../UPLOAD/database/schema.sql'),
+    static fn (string $line): bool => !str_starts_with(ltrim($line), '--') && str_contains($line, '--') && str_contains(substr($line, strpos($line, '--')), ';')));
+$assert($schemaBadLines === [], 'no inline comment in schema.sql contains a semicolon (line ' . implode(', ', array_map(static fn (int $n): int => $n + 1, $schemaBadLines)) . ')');
+
 fwrite(STDOUT, "Passed {$checks} regression checks.\n");

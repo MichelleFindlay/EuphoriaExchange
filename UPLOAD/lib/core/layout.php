@@ -368,6 +368,7 @@ function render_header(string $title): void
             </div>
             <?php if ($user): ?>
                 <div class="main-nav-tools">
+                    <span class="nav-divider" aria-hidden="true"></span>
                     <?php if (!is_approved($user)): ?>
                         <?= notification_bell($unreadNotifications, $page === 'notifications', false) ?>
                         <form method="post" action="logout" class="inline">
@@ -524,7 +525,7 @@ function render_footer(): void
     <div class="wrap">
         <div class="footer-inner">
             <p>Buy, sell and swap in person. Be kind, be honest, stay safe, and give back.<br>
-                <a href="help">Help</a><?php if ($user || !members_only()): ?> · <a href="organisations">Organisations</a><?php if (bookshelf_enabled()): ?> · <a href="bookshelf">Booknook</a><?php endif; ?><?php if (function_exists('impact_page_enabled') && impact_page_enabled()): ?> · <a href="impact">Our impact</a><?php endif; ?><?php endif; ?> · <a href="accessibility">Accessibility</a> · <a href="rules">House rules and safety tips</a> · <a href="terms">Terms and conditions</a> · <a href="privacy">Privacy policy</a><?php if (!$user && setting('demo_enabled') === '1'): ?> · <a href="demo">Demo</a><?php endif; ?></p>
+                <a href="help">Help</a><?php if ($user || !members_only()): ?> · <a href="organisations">Organisations</a><?php if (function_exists('impact_page_enabled') && impact_page_enabled()): ?> · <a href="impact">Our impact</a><?php endif; ?><?php endif; ?> · <a href="accessibility">Accessibility</a> · <a href="rules">House rules and safety tips</a> · <a href="terms">Terms and conditions</a> · <a href="privacy">Privacy policy</a><?php if (!$user && setting('demo_enabled') === '1'): ?> · <a href="demo">Demo</a><?php endif; ?></p>
             <div class="footer-actions">
                 <?php if ($user && can_moderate($user)): $isModerator = is_moderator($user) && !is_admin($user); $pendingReview = pending_count() + ($isModerator ? 0 : pending_member_count()) + (moderator_can($user, 'organisations') ? pending_organisation_count() : 0); ?>
                     <a class="button small" href="admin"<?= basename($_SERVER['SCRIPT_NAME'] ?? '', '.php') === 'admin' ? ' aria-current="page"' : '' ?>><?= $isModerator ? 'Moderation' : 'Admin' ?><?= $pendingReview ? ' <span class="badge" title="Items waiting for review">' . $pendingReview . '</span>' : '' ?></a>
@@ -1056,6 +1057,17 @@ function card_size_viewer(): ?array
     return $viewer;
 }
 
+/**
+ * A charity pledge as a small heart and percentage over a photo, with the details in a tooltip on
+ * hover, focus or tap (put it outside the card's link, so a tap shows the details). $more follows
+ * "Pledged 10% to <charity>".
+ */
+function pledge_chip(int $percent, string $charity, string $more): string
+{
+    return '<span class="pledge-chip" tabindex="0"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>'
+        . $percent . '%<span class="pledge-tip" role="tooltip"><strong>' . $percent . '% to ' . e($charity) . '</strong> ' . e($more) . '</span></span>';
+}
+
 function listing_card(array $l, string $href = 'listing?id='): string
 {
     $photo = photo_thumb_url($l['photo'] ?? null);
@@ -1077,6 +1089,9 @@ function listing_card(array $l, string $href = 'listing?id='): string
                 <?php endif; ?>
             </a>
             <?php if (($l['status'] ?? '') === 'done'): ?><span class="card-flag card-flag-sold">Sold</span><?php elseif (!empty($l['reserved'])): ?><span class="card-flag">Reserved</span><?php elseif (!empty($l['is_new'])): ?><span class="card-flag card-flag-new">New<span class="sr-only"> since your last visit</span></span><?php endif; ?>
+            <?php if ($donation = $l['demo_donation'] ?? listing_donation($l)): ?>
+                <?= pledge_chip((int) $donation['percent'], (string) $donation['charity']['name'], 'The seller will give this share of the price to the charity when it sells.') ?>
+            <?php endif; ?>
             <?php if ($isDemo): ?>
                 <?php if (!empty($l['demo_favourites'])): ?><span class="heart heart-static"><?= heart_svg() ?><span class="heart-count"><?= (int) $l['demo_favourites'] ?></span></span><?php endif; ?>
             <?php else: ?>
@@ -1088,9 +1103,6 @@ function listing_card(array $l, string $href = 'listing?id='): string
             <span class="card-title"><?= e($l['title']) ?></span>
             <?php if ($details !== ''): ?><span class="card-condition"><?= e($details) ?><?php if ($fitsMe): ?> <span class="fit-tag" title="In one of the sizes saved on your account">Your size</span><?php endif; ?></span><?php endif; ?>
             <span class="card-price card-price-<?= e($l['kind']) ?>"><?= listing_card_price($l) ?><?= listing_was_price_html($l, 'card-was') ?></span>
-            <?php if ($donation = $l['demo_donation'] ?? listing_donation($l)): ?>
-                <span class="donation-tag"><?= (int) $donation['percent'] ?>% to <?= e($donation['charity']['name']) ?></span>
-            <?php endif; ?>
         </a>
     </div>
     <?php
