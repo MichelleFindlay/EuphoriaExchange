@@ -162,6 +162,7 @@ foreach ([
     'listings/book_lib.php',
     'core/flags_lib.php',
     'core/site_options_lib.php',
+    'core/prelaunch_lib.php',
     'core/layout.php',
 ] as $libFile) {
     require __DIR__ . '/lib/' . $libFile;
@@ -169,3 +170,5 @@ foreach ([
 
 // In the demo, form submissions are refused (nothing can be changed).
 demo_refuse_changes();
+// Before launch, visitors are sent to the countdown (prelaunch_lib.php).
+prelaunch_gate();

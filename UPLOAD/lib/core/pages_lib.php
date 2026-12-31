@@ -151,6 +151,7 @@ function default_policy_text(string $page): string
 - If you turn on two-factor sign-in: your authenticator app's secret key, the public part of any passkeys you add (never your fingerprint, face or PIN, which stay on your device), and scrambled copies of your recovery codes.
 - If we review new members, your answer to the joining question.
 - If you verify with Discord: your Discord user ID and username, whether you have the role we check for in our Discord server, and when it was last checked. We never keep your Discord login. If the site checks roles daily, it asks Discord about your roles in our server once a day.
+- If you ask us to tell you when the site opens: your email address, or your Discord user ID and username, and when you asked. You don't need an account, and we only use it for that.
 - The devices you're signed in on: a rough description of each browser (such as "Firefox on Android"), when it signed in and when it was last used, so you can see and sign them out from your Account page. We don't keep the full browser details or your IP address for this, and a device is removed once its sign-in ends.
 - Technical information: your IP address when you log in (used only to stop password-guessing, and deleted after a short time), a scrambled one-way code made from your network address when you join and each time you sign in (we can't turn it back into your address; admins only see whether it matches a suspended account), and basic server logs kept by our web host.
 
@@ -203,7 +204,7 @@ We don't use tracking or advertising cookies.
 
 ## How long we keep it
 
-We keep your account and listings until you delete them. You can delete your account at any time from Account → Privacy & Data, which also deletes its listings, photos and messages. Login security records are deleted automatically after a short time.
+We keep your account and listings until you delete them. You can delete your account at any time from Account → Privacy & Data, which also deletes its listings, photos and messages. Login security records are deleted automatically after a short time. If you joined our launch list, you're removed from it about a month after we tell you we're open (or a week after signing up, if you never confirmed your email address), or straight away if you use the link we sent you to leave it.
 
 Reports are kept for community-safety review; deleting an account removes its identity from the report record where possible. Moderation history is retained for accountability but target references are no longer linked to deleted accounts or listings. Favourites, saved searches, blocks, follows, profile photos, push subscriptions and meet-up proposals are deleted with your account. You can also remove a push subscription for an individual device from your Account page.
 

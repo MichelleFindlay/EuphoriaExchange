@@ -40,7 +40,7 @@ function db(): PDO
 }
 
 /** Bump this whenever schema.sql changes, so existing sites upgrade themselves. */
-const SCHEMA_VERSION = 68; // 42: typing_states; 43: message_reactions (both created from schema.sql); 44: hidden_badges; 45: admin options; 46: Discord DMs; 47: any emoji as a reaction; 48: photo fingerprints, starred messages, meet-up place cards, price history; 49: offer cards in conversations; 50: snoozed conversations, member_quick_replies (from schema.sql); 51: private conversation notes, evening-before meet-up reminders, away auto-reply; 52: reservations that end; 53: offer reminders; 54: room for any badge given by hand; 55: the site's own account; 56: meet-up suggestions as cards in the conversation; 57: Discord notification choices; 58: organisations, organisation_members (from schema.sql); 59: organisation pictures, accounts and shared inboxes; 60: organisation cover images; 61: organisation_log (from schema.sql); 62: the bookshelf: books to borrow, book_loans and book_waitlist (from schema.sql); 63: the Booknook cat's breed (users.cat_skin); 64: its name (users.cat_name); 65: where it shows (users.cat_where); 66: drop-offs (meetups/organisations.dropoff, meetup_proposals.handover), help-request alerts, the admin digest, listing_view_days and time_swap_hours (from schema.sql); 67: drop-off opening hours, clothing measurements, quiet hours, swap matches from saved searches (opt-in); 68: drop-off closures, measurements on wanted posts, swap match alerts
+const SCHEMA_VERSION = 69; // 42: typing_states; 43: message_reactions (both created from schema.sql); 44: hidden_badges; 45: admin options; 46: Discord DMs; 47: any emoji as a reaction; 48: photo fingerprints, starred messages, meet-up place cards, price history; 49: offer cards in conversations; 50: snoozed conversations, member_quick_replies (from schema.sql); 51: private conversation notes, evening-before meet-up reminders, away auto-reply; 52: reservations that end; 53: offer reminders; 54: room for any badge given by hand; 55: the site's own account; 56: meet-up suggestions as cards in the conversation; 57: Discord notification choices; 58: organisations, organisation_members (from schema.sql); 59: organisation pictures, accounts and shared inboxes; 60: organisation cover images; 61: organisation_log (from schema.sql); 62: the bookshelf: books to borrow, book_loans and book_waitlist (from schema.sql); 63: the Booknook cat's breed (users.cat_skin); 64: its name (users.cat_name); 65: where it shows (users.cat_where); 66: drop-offs (meetups/organisations.dropoff, meetup_proposals.handover), help-request alerts, the admin digest, listing_view_days and time_swap_hours (from schema.sql); 67: drop-off opening hours, clothing measurements, quiet hours, swap matches from saved searches (opt-in); 68: drop-off closures, measurements on wanted posts, swap match alerts; 69: launch_signups (from schema.sql) and 'launch' outbox items
 
 /**
  * Creates the tables from schema.sql the first time the site runs, and
@@ -353,7 +353,7 @@ function run_schema_upgrade(PDO $pdo): void
     }
 
     // Upgrade: an away message to go with "Take a break", listings posted to a community
-    // chat (Discord or Matrix), and outbox items for those posts.
+    // chat (Discord or Matrix), and outbox items for those posts (and for the launch list).
     if ($pdo->query("SHOW COLUMNS FROM users LIKE 'away_message'")->fetchColumn() === false) {
         $pdo->exec("ALTER TABLE users ADD COLUMN away_message VARCHAR(200) NOT NULL DEFAULT '' AFTER listings_paused_at");
     }
@@ -362,7 +362,7 @@ function run_schema_upgrade(PDO $pdo): void
         // Listings already live aren't announced all at once.
         $pdo->exec('UPDATE listings SET chat_posted = 1');
     }
-    $pdo->exec("ALTER TABLE outbox MODIFY COLUMN kind ENUM('email','push','chat','discord') NOT NULL");
+    $pdo->exec("ALTER TABLE outbox MODIFY COLUMN kind ENUM('email','push','chat','discord','launch') NOT NULL");
 
     // Upgrade: Discord account verification (Admin → Settings → Discord verification).
     if ($pdo->query("SHOW COLUMNS FROM users LIKE 'discord_id'")->fetchColumn() === false) {

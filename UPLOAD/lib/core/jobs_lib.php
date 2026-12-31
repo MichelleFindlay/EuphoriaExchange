@@ -71,6 +71,14 @@ function deliver_job(array $job): void
         deliver_chat($p);
         return;
     }
+    if ($job['kind'] === 'launch') { // "we're open", to someone on the launch list (prelaunch_lib.php)
+        try {
+            prelaunch_deliver((int) ($p['signup_id'] ?? 0));
+        } catch (DomainException) {
+            // their Discord settings refuse messages now; nothing to retry
+        }
+        return;
+    }
     if ($job['kind'] === 'discord') {
         // A member whose Discord settings refuse DMs counts as done, not as something to retry.
         try {
@@ -140,6 +148,9 @@ function cron_cleanup(): int
         "DELETE FROM outbox WHERE status = 'sent' AND sent_at < UTC_TIMESTAMP() - INTERVAL 30 DAY",
         "DELETE FROM outbox WHERE status = 'failed' AND created_at < UTC_TIMESTAMP() - INTERVAL 90 DAY",
         'DELETE FROM email_tokens WHERE expires_at < UTC_TIMESTAMP() - INTERVAL 1 DAY',
+        // The launch list (prelaunch_lib.php): addresses nobody confirmed, and people who've been told.
+        'DELETE FROM launch_signups WHERE confirmed_at IS NULL AND created_at < UTC_TIMESTAMP() - INTERVAL ' . (defined('PRELAUNCH_UNCONFIRMED_DAYS') ? PRELAUNCH_UNCONFIRMED_DAYS : 7) . ' DAY',
+        'DELETE FROM launch_signups WHERE notified_at < UTC_TIMESTAMP() - INTERVAL ' . (defined('PRELAUNCH_KEEP_DAYS') ? PRELAUNCH_KEEP_DAYS : 30) . ' DAY',
         'DELETE FROM login_attempts WHERE attempted_at < UTC_TIMESTAMP() - INTERVAL 1 DAY',
         'DELETE FROM typing_states WHERE typed_at < UTC_TIMESTAMP() - INTERVAL 1 DAY',
         // Daily view counts for listers' insights (insights_lib.php) only cover recent weeks.
@@ -193,8 +204,17 @@ function run_cron(bool $forceDaily = false): string
     }
     try {
         set_setting('cron_last_run', gmdate('Y-m-d H:i:s'));
+        $launchQueued = 0;
+        try {
+            $launchQueued = prelaunch_announce_scan(); // before the outbox, so they go out in this run
+        } catch (Throwable $ex) {
+            error_log('Euphoria Exchange: launch messages failed: ' . $ex->getMessage());
+        }
         [$sent, $retry, $failed] = process_outbox($deadline);
         $report = "Outbox: {$sent} sent, {$retry} will retry, {$failed} gave up.";
+        if ($launchQueued) {
+            $report .= " Launch list: {$launchQueued} told.";
+        }
         try {
             if (wanted_enabled() && ($matches = wanted_match_scan())) {
                 $report .= " Wanted posts: {$matches} new match(es).";

@@ -4357,3 +4357,12 @@ html.a11y-motion .bulk-dock.has-selection { animation: none; }
     }
     .inbox-bulk.bulk-dock.has-selection { border-bottom-color: var(--accent); }
 }
+
+/* The launch page's countdown (launch.php). */
+.countdown { display: flex; gap: 10px; margin: 22px 0 14px; }
+.countdown-unit { flex: 1 1 0; min-width: 0; padding: 14px 4px; text-align: center; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); }
+.countdown-number { display: block; font-size: clamp(1.6rem, 8vw, 2.5rem); font-weight: 700; line-height: 1.1; color: var(--accent); font-variant-numeric: tabular-nums; }
+.countdown-label { display: block; font-size: .85rem; color: var(--muted); }
+.launch-page h2 { margin-top: 28px; }
+.launch-discord { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--border); }
+@media (max-width: 420px) { .countdown { gap: 6px; } }

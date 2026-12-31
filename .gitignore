@@ -4,4 +4,5 @@
 /UPLOAD/error.log
 /tests/test-config.php
 /tests/layout-scan-results/
+/tests/demo-video-results/
 /tests/__pycache__/

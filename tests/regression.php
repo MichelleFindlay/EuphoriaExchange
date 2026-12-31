@@ -56,6 +56,7 @@ require_once __DIR__ . '/../UPLOAD/lib/core/audit_lib.php';
 require __DIR__ . '/../UPLOAD/lib/listings/measure_lib.php';
 require __DIR__ . '/../UPLOAD/lib/listings/swap_match_lib.php';
 require __DIR__ . '/../UPLOAD/lib/notify/quiet_lib.php';
+require __DIR__ . '/../UPLOAD/lib/core/prelaunch_lib.php';
 
 $checks = 0;
 $assert = static function (bool $condition, string $message) use (&$checks): void {
@@ -1521,5 +1522,24 @@ $tipHtml = tip_label('Live', 'Anyone can see it.', 'my-listing-status status-act
 $assert(str_contains($tipHtml, 'class="tipped my-listing-status status-active" data-tip>Live<span class="tip" role="tooltip"> Anyone can see it.</span>')
     && !str_contains($tipHtml, 'tabindex') && str_contains(tip_label('a', 'b', '', true), 'tabindex="0"'), 'tooltips have one shape everywhere');
 // ("was £12" uses tip_label() too, but money() needs the site config, which these checks don't load.)
+
+// Launch countdown (prelaunch_lib.php).
+$londonTz = new DateTimeZone('Europe/London');
+$assert(prelaunch_parse_time('2027-01-04T09:00', $londonTz) === gmmktime(9, 0, 0, 1, 4, 2027)
+    && prelaunch_parse_time('2027-07-04T09:00', $londonTz) === gmmktime(8, 0, 0, 7, 4, 2027), 'the launch time is read in the site\'s time zone, summer time included');
+$assert(prelaunch_parse_time('2027-02-31T09:00', $londonTz) === null && prelaunch_parse_time('', $londonTz) === null
+    && prelaunch_parse_time('soon', $londonTz) === null, 'dates that don\'t exist aren\'t accepted as a launch time');
+$assert(prelaunch_parse_time(PRELAUNCH_DEFAULT_TIME, $londonTz) !== null, 'the launch time offered before one is saved is a real one');
+$assert(prelaunch_countdown(4 * 86400 + 3 * 3600 + 2 * 60 + 1) === ['days' => 4, 'hours' => 3, 'minutes' => 2, 'seconds' => 1]
+    && prelaunch_countdown(-5) === ['days' => 0, 'hours' => 0, 'minutes' => 0, 'seconds' => 0], 'the countdown splits into days, hours, minutes and seconds, and stops at 0');
+$launchCode = prelaunch_code('confirm', 7, 'a@example.test', 'secret');
+$assert($launchCode === prelaunch_code('confirm', 7, 'a@example.test', 'secret') && $launchCode !== prelaunch_code('leave', 7, 'a@example.test', 'secret')
+    && $launchCode !== prelaunch_code('confirm', 8, 'a@example.test', 'secret') && $launchCode !== prelaunch_code('confirm', 7, 'a@example.test', 'other'),
+    'launch list links only work for their own purpose, person and site');
+$assert(prelaunch_page_open('login') && prelaunch_page_open('launch') && prelaunch_page_open('cron') && prelaunch_page_open('privacy')
+    && !prelaunch_page_open('index') && !prelaunch_page_open('register') && !prelaunch_page_open('listing'), 'before launch visitors can log in and read the policies, not browse or join');
+foreach (PRELAUNCH_OPEN_PAGES as $openPage) {
+    $assert(is_file(__DIR__ . '/../UPLOAD/' . $openPage . '.php'), "the page open before launch exists: {$openPage}");
+}
 
 fwrite(STDOUT, "Passed {$checks} regression checks.\n");

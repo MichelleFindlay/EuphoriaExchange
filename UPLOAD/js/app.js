@@ -6639,3 +6639,35 @@
     watcher.observe(pager);
   }
 })();
+
+// The launch page's countdown (launch.php). Counts from the seconds left when the page was made,
+// so a device with the wrong time still shows the right countdown.
+(function () {
+  'use strict';
+  var box = document.querySelector('[data-countdown]');
+  if (!box) return;
+  var end = Date.now() + parseInt(box.getAttribute('data-countdown'), 10) * 1000;
+  var units = [['days', 86400], ['hours', 3600], ['minutes', 60], ['seconds', 1]].map(function (unit) {
+    var el = box.querySelector('[data-countdown-unit="' + unit[0] + '"]');
+    el.hidden = false;
+    return { name: unit[0], size: unit[1], number: el.querySelector('.countdown-number'), label: el.querySelector('.countdown-label') };
+  });
+  var timer = null;
+  function tick() {
+    var left = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+    var rest = left;
+    units.forEach(function (unit) {
+      var n = Math.floor(rest / unit.size);
+      rest -= n * unit.size;
+      unit.number.textContent = n;
+      unit.label.textContent = n === 1 ? unit.name.slice(0, -1) : unit.name;
+    });
+    if (left === 0) {
+      clearInterval(timer);
+      // The page sends people on to the site once it's open. Spread out, so they don't all arrive at once.
+      setTimeout(function () { window.location.href = 'launch'; }, 1000 + Math.random() * 4000);
+    }
+  }
+  timer = setInterval(tick, 1000);
+  tick();
+})();
