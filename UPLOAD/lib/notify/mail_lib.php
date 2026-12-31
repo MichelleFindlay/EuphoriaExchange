@@ -555,16 +555,18 @@ function use_password_reset_token(string $token, string $newPassword): ?array
 /** Lets a newly approved member know by email (if enabled in email settings). */
 function send_approved_email(array $user): bool
 {
-    create_notification((int) $user['id'], 'account_approved', 'Account approved',
-        'Your account is approved. You can now browse and message members.', './');
-    send_push_to_user((int) $user['id'], 'Account approved', 'Your account is approved. You can now browse and message members.', site_url('./'), 'account-approved');
+    // Someone who pre-registered still has to wait for the launch (prelaunch_lib.php).
+    $opens = function_exists('prelaunch_waiting') && prelaunch_waiting() ? prelaunch_time_text() : '';
+    $approved = 'Your account is approved. ' . ($opens !== '' ? "You can browse and message members when we open on {$opens}." : 'You can now browse and message members.');
+    create_notification((int) $user['id'], 'account_approved', 'Account approved', $approved, './');
+    send_push_to_user((int) $user['id'], 'Account approved', $approved, site_url('./'), 'account-approved');
     if (!email_notification_enabled('account_approved', $user)) {
         return false;
     }
     $site = site_name();
     return send_email($user['email'], "You're in! Welcome to {$site}",
         "Hi {$user['display_name']},\n\n"
-        . "Good news: your {$site} account is approved. You can now browse, list things and message other members:\n\n"
+        . "Good news: your {$site} account is approved. " . ($opens !== '' ? "You can browse, list things and message other members when we open on {$opens}. Until then, you can log in and set up your profile:\n\n" : "You can now browse, list things and message other members:\n\n")
         . site_url('login') . "\n\n"
         . "Please have a read of the house rules and safety tips before you meet anyone:\n\n"
         . site_url('rules') . "\n\n{$site}\n");

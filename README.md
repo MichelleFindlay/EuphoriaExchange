@@ -56,7 +56,7 @@ The site is everything in the **`UPLOAD/`** folder. That's all that goes on your
    Hosts that can only fetch a web address can use `https://your-site/cron?key=SECRET`. *Admin → Settings → Maintenance → Background tasks* shows both lines with your path and secret filled in. Cron sends emails, push alerts and digests, retries failed ones and tidies up. Without it the site still works and sends everything straight away, but pages are slower.
 2. **Set the site address and email** in *Admin → Email* (SMTP or PHP's `mail()`), then use *Send a test email*.
 3. **Go through Admin → Settings**: who can join, members-only mode, listing review, moderators, categories and features. *Admin → Site health* checks what your server provides and says what to ask your host for.
-4. **Opening on a set date?** *Admin → Settings → Joining & privacy → Launch countdown* shows visitors a countdown until then, and tells people who ask by email or Discord when you open. It needs cron and email (and, for Discord, the application and bot).
+4. **Opening on a set date?** *Admin → Settings → Joining & privacy → Launch countdown* shows visitors a countdown until then. People can pre-register, or just ask to be told by email or Discord when you open. It needs cron and email (and, for Discord, the application and bot).
 5. **Check the Pages tab.** The terms, privacy policy and Help page are a starting template for a UK community site, not legal advice.
 
 **Other settings in `config.php`:** time zone (default `Europe/London`), site name, currency, minimum age, upload limit, photos per listing (`max_photos`), login throttling, `trusted_proxies`, and `binders_gaffs_new_only`. `config.php` is ignored by git, so passwords never get committed.

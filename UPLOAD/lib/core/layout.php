@@ -257,7 +257,7 @@ function render_header(string $title): void
         static fn ($k): bool => is_string($k) && (bool) preg_match('/^[a-z]+:\d+:[a-z0-9]+$/', $k)));
     unset($_SESSION['clear_drafts']);
     $announcements = current_announcements($user);
-    $beforeLaunch = prelaunch_holds($user); // only the countdown is open to them, so the menu is just "Log in"
+    $beforeLaunch = prelaunch_holds($user); // only the countdown is open to them, so the menu is just "Log in", or their account
     $qs = $_SERVER['QUERY_STRING'] ?? '';
     $here = ($page === 'index' || $page === '' ? './' : $page) . ($qs !== '' ? '?' . $qs : '');
     $nav = function (string $href, string $label, string $extra = '') use ($page): string {
@@ -271,6 +271,7 @@ function render_header(string $title): void
             'my-listings' => 'Listings',
             'login' => 'Log in',
             'account-status' => 'Account',
+            'account' => 'Account',
         ];
         $mobileLabel = $mobileLabels[$href] ?? null;
         $class = $mobileLabel === null ? '' : ' class="nav-compact"';
@@ -359,7 +360,9 @@ function render_header(string $title): void
                 <?php // Not in the phone tab bar (it's full): members get a book icon in the top bar there, and the footer and Books category link to it. ?>
                 <?php if (bookshelf_enabled() && ($user || !members_only())): ?><a class="nav-wide-only" href="bookshelf"<?= $page === 'bookshelf' ? ' aria-current="page"' : '' ?>>Booknook</a><?php endif; ?>
                 <?php endif; ?>
-                <?php if ($user && !is_approved($user)): ?>
+                <?php if ($user && $beforeLaunch && is_approved($user)): ?>
+                    <?= $nav('account', 'My account') ?>
+                <?php elseif ($user && !is_approved($user)): ?>
                     <?= $nav('account-status', 'My account') ?>
                 <?php elseif ($user): ?>
                     <?= $nav('listing-form', '+ New Listing') ?>
@@ -372,8 +375,8 @@ function render_header(string $title): void
             <?php if ($user): ?>
                 <div class="main-nav-tools">
                     <span class="nav-divider" aria-hidden="true"></span>
-                    <?php if (!is_approved($user)): ?>
-                        <?= notification_bell($unreadNotifications, $page === 'notifications', false) ?>
+                    <?php if ($beforeLaunch || !is_approved($user)): ?>
+                        <?php if (!$beforeLaunch): ?><?= notification_bell($unreadNotifications, $page === 'notifications', false) ?><?php endif; ?>
                         <form method="post" action="logout" class="inline">
                             <?= csrf_field() ?>
                             <button type="submit" class="logout-icon" aria-label="Log out" title="Log out">
@@ -862,6 +865,7 @@ function nav_icon(string $href): string
         'my-listings' => '<path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"></path>',
         'login' => '<path d="M14 3h5a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-5M10 17l5-5-5-5M15 12H3"></path>',
         'account-status' => '<circle cx="12" cy="8" r="3.5"></circle><path d="M5 21v-1a7 7 0 0 1 14 0v1"></path>',
+        'account' => '<circle cx="12" cy="8" r="3.5"></circle><path d="M5 21v-1a7 7 0 0 1 14 0v1"></path>',
         'register' => '<circle cx="10" cy="8" r="3.5"></circle><path d="M3 21v-1a7 7 0 0 1 12.5-4.3M19 14v6M16 17h6"></path>',
     ];
     return isset($paths[$href])

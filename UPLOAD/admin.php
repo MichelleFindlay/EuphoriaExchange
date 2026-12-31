@@ -620,6 +620,7 @@ if (is_post()) {
             }
             set_setting('launch_at', gmdate('Y-m-d H:i:s', $launchAt));
             prelaunch_secret(); // made now, not by whichever visitor signs up first
+            set_setting('prelaunch_register', !empty($_POST['prelaunch_register']) ? '1' : '0');
             set_setting('prelaunch_enabled', !empty($_POST['prelaunch_enabled']) ? '1' : '0');
             record_admin_action($adminId, 'save_settings', 'setting', null, 'Launch countdown',
                 (prelaunch_on() ? 'On' : 'Off') . '; opens ' . prelaunch_time_text());
@@ -2556,7 +2557,7 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
         <section class="admin-panel" id="prelaunch">
             <h2>Launch countdown</h2>
             <?= $panelNotes('prelaunch') ?>
-            <p class="hint">Until the site opens, visitors see a countdown and can ask to be told by email or Discord message. Nobody new can join, but approved members and the team can still log in. The site opens by itself at the time below, then everyone on the list is told, once.</p>
+            <p class="hint">Until the site opens, visitors see a countdown. They can pre-register (create their account now), or just ask to be told by email or Discord message. People who pre-register can set up their account but wait for launch; members who joined before the countdown, and the team, can use the site. It opens by itself at the time below, then everyone is told, once.</p>
             <form method="post" action="admin?tab=settings&amp;section=joining" data-unsaved-warn>
                 <?= csrf_field() ?>
                 <input type="hidden" name="action" value="save_prelaunch">
@@ -2565,17 +2566,22 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                     <span><strong>Show the countdown until launch</strong><br>
                     <span class="hint">Leave this on after launch, until everyone has been told. To open early, change the time rather than unticking this.</span></span>
                 </label>
+                <label class="check">
+                    <input type="checkbox" name="prelaunch_register" value="1" <?= option_setting('prelaunch_register') !== '0' ? 'checked' : '' ?>>
+                    <span><strong>Let people pre-register</strong><br>
+                    <span class="hint">They create their account before launch. Your <em>Who can join</em> and approval settings above still apply, so you can approve people ahead of the day.</span></span>
+                </label>
                 <label for="launch_at">Opens on <span class="hint">site time (<?= e(site_tz()->getName()) ?>)</span></label>
                 <input id="launch_at" name="launch_at" type="datetime-local" value="<?= e(date('Y-m-d\TH:i', prelaunch_time())) ?>" required>
                 <button type="submit" class="button">Save the countdown</button>
             </form>
             <?php $launchList = prelaunch_stats(); ?>
-            <p><strong><?= $launchList['email'] ?></strong> by email and <strong><?= $launchList['discord'] ?></strong> by Discord on the list<?= $launchList['unconfirmed'] ? ', and ' . $launchList['unconfirmed'] . ' not confirmed yet' : '' ?>.<?= $launchList['told'] ? ' Told so far: ' . $launchList['told'] . ' (' . $launchList['to_tell'] . ' to go).' : '' ?><?php if (prelaunch_waiting()): ?> <a href="launch">See the page</a><?php endif; ?></p>
+            <p><strong><?= $launchList['members'] ?></strong> pre-registered. <strong><?= $launchList['email'] ?></strong> by email and <strong><?= $launchList['discord'] ?></strong> by Discord on the list<?= $launchList['unconfirmed'] ? ', and ' . $launchList['unconfirmed'] . ' not confirmed yet' : '' ?>.<?= $launchList['told'] ? ' Told so far: ' . $launchList['told'] . ' (' . $launchList['to_tell'] . ' to go).' : '' ?><?php if (prelaunch_waiting()): ?> <a href="launch">See the page</a><?php endif; ?></p>
             <ul class="hint">
                 <li>Email: <?= mail_enabled() ? 'ready.' : '<strong>not set up</strong>, so the page can\'t offer it. <a href="admin?tab=email">Set up email</a>' ?></li>
                 <li>Discord: <?= prelaunch_discord_ready() ? 'ready. The bot must be in your server, and people need to join it.' : '<strong>not set up</strong>, so the page can\'t offer it. It needs the application ID, client secret and bot token in <a href="admin?tab=settings&amp;section=connections#discord-verification">Discord verification</a> (which doesn\'t have to be switched on), and this address in the application\'s Redirects:' ?><?php if (!prelaunch_discord_ready()): ?> <code><?= e(discord_redirect_uri()) ?></code><?php endif; ?></li>
                 <li>Cron: <?= cron_running() ? 'running.' : '<strong>not running</strong>. The site still opens on time, but the launch messages need cron. <a href="admin?tab=settings&amp;section=maintenance#cron">Set up cron</a>' ?></li>
-                <?php if (signup_mode() !== 'open' || site_paused()): ?><li><strong>Joining isn't open to everyone</strong> (<em><?= site_paused() ? 'Pause the site' : 'Who can join' ?></em>, above), so people told on launch day couldn't just sign up.</li><?php endif; ?>
+                <?php if (signup_mode() !== 'open' || site_paused()): ?><li><strong>Joining isn't open to everyone</strong> (<em><?= site_paused() ? 'Pause the site' : 'Who can join' ?></em>, above), so not everyone can pre-register, or sign up on launch day.</li><?php endif; ?>
             </ul>
         </section>
 
@@ -3056,11 +3062,11 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                         <tbody>
                         <?php foreach ($failedJobs as $j): $p = json_decode((string) $j['payload'], true) ?: []; ?>
                             <tr>
-                                <td><?= match ($j['kind']) { 'email' => 'Email', 'chat' => 'Chat post', 'launch' => 'Launch list', default => 'Push' } ?></td>
+                                <td><?= match ($j['kind']) { 'email' => 'Email', 'chat' => 'Chat post', 'launch' => 'Launch message', default => 'Push' } ?></td>
                                 <td><?= e(match ($j['kind']) {
                                     'email' => (string) ($p['to'] ?? ''),
                                     'chat' => CHAT_TARGET_NAMES[(string) ($p['target'] ?? '')] ?? 'Chat',
-                                    'launch' => 'Sign-up #' . (int) ($p['signup_id'] ?? 0),
+                                    'launch' => isset($p['user_id']) ? 'Member #' . (int) $p['user_id'] : 'Launch list #' . (int) ($p['signup_id'] ?? 0),
                                     default => 'Member #' . (int) ($p['user_id'] ?? 0),
                                 }) ?><br>
                                     <span class="meta"><?= e(mb_strimwidth((string) ($p['subject'] ?? $p['title'] ?? $p['text'] ?? ''), 0, 120, '…')) ?></span></td>
