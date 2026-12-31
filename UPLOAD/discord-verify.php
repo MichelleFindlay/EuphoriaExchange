@@ -13,6 +13,12 @@ require __DIR__ . '/bootstrap.php';
  *
  * Deliberately doesn't use require_login(), so members waiting for approval can verify.
  */
+// Back from "Message me on Discord" on the launch page, which has no account (prelaunch_lib.php).
+if (prelaunch_discord_returning()) {
+    flash(...prelaunch_discord_finish());
+    redirect('launch');
+}
+
 $user = current_user();
 if ($user === null) {
     flash('info', 'Please log in first.');

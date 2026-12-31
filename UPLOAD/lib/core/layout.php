@@ -257,6 +257,7 @@ function render_header(string $title): void
         static fn ($k): bool => is_string($k) && (bool) preg_match('/^[a-z]+:\d+:[a-z0-9]+$/', $k)));
     unset($_SESSION['clear_drafts']);
     $announcements = current_announcements($user);
+    $beforeLaunch = prelaunch_holds($user); // only the countdown is open to them, so the menu is just "Log in"
     $qs = $_SERVER['QUERY_STRING'] ?? '';
     $here = ($page === 'index' || $page === '' ? './' : $page) . ($qs !== '' ? '?' . $qs : '');
     $nav = function (string $href, string $label, string $extra = '') use ($page): string {
@@ -351,11 +352,13 @@ function render_header(string $title): void
         </a>
         <nav class="main-nav" aria-label="Main">
             <div class="main-nav-primary">
+                <?php if (!$beforeLaunch): ?>
                 <?= $nav('./', 'Browse') ?>
                 <?php if (wanted_enabled()): ?><?= $nav('wanted', 'Wanted') ?><?php endif; ?>
                 <?php if (can_view_meetups()): ?><?= $nav('meetups', 'Events & Places') ?><?php endif; ?>
                 <?php // Not in the phone tab bar (it's full): members get a book icon in the top bar there, and the footer and Books category link to it. ?>
                 <?php if (bookshelf_enabled() && ($user || !members_only())): ?><a class="nav-wide-only" href="bookshelf"<?= $page === 'bookshelf' ? ' aria-current="page"' : '' ?>>Booknook</a><?php endif; ?>
+                <?php endif; ?>
                 <?php if ($user && !is_approved($user)): ?>
                     <?= $nav('account-status', 'My account') ?>
                 <?php elseif ($user): ?>
@@ -363,7 +366,7 @@ function render_header(string $title): void
                     <?= $nav('my-listings', 'My Listings') ?>
                 <?php else: ?>
                     <?= $nav('login', 'Log in') ?>
-                    <a class="button small nav-join" href="register"><?= nav_icon('register') ?><span>Join</span></a>
+                    <?php if (!$beforeLaunch): ?><a class="button small nav-join" href="register"><?= nav_icon('register') ?><span>Join</span></a><?php endif; ?>
                 <?php endif; ?>
             </div>
             <?php if ($user): ?>
@@ -538,7 +541,7 @@ function render_footer(): void
     <div class="wrap">
         <div class="footer-inner">
             <p>Buy, sell and swap in person. Be kind, be honest, stay safe, and give back.<br>
-                <a href="help">Help</a><?php if ($user || !members_only()): ?> · <a href="organisations">Organisations</a><?php if (function_exists('impact_page_enabled') && impact_page_enabled()): ?> · <a href="impact">Our impact</a><?php endif; ?><?php endif; ?> · <a href="accessibility">Accessibility</a> · <a href="rules">House rules and safety tips</a> · <a href="terms">Terms and conditions</a> · <a href="privacy">Privacy policy</a><?php if (!$user && setting('demo_enabled') === '1'): ?> · <a href="demo">Demo</a><?php endif; ?></p>
+                <a href="help">Help</a><?php if (($user || !members_only()) && !prelaunch_holds($user)): ?> · <a href="organisations">Organisations</a><?php if (function_exists('impact_page_enabled') && impact_page_enabled()): ?> · <a href="impact">Our impact</a><?php endif; ?><?php endif; ?> · <a href="accessibility">Accessibility</a> · <a href="rules">House rules and safety tips</a> · <a href="terms">Terms and conditions</a> · <a href="privacy">Privacy policy</a><?php if (!$user && setting('demo_enabled') === '1'): ?> · <a href="demo">Demo</a><?php endif; ?></p>
             <div class="footer-actions">
                 <?php if ($user && can_moderate($user)): $isModerator = is_moderator($user) && !is_admin($user); $pendingReview = pending_count() + ($isModerator ? 0 : pending_member_count()) + (moderator_can($user, 'organisations') ? pending_organisation_count() : 0); ?>
                     <a class="button small" href="admin"<?= basename($_SERVER['SCRIPT_NAME'] ?? '', '.php') === 'admin' ? ' aria-current="page"' : '' ?>><?= $isModerator ? 'Moderation' : 'Admin' ?><?= $pendingReview ? ' <span class="badge" title="Items waiting for review">' . $pendingReview . '</span>' : '' ?></a>

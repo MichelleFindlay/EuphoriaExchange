@@ -57,6 +57,7 @@ const ADMIN_SETTINGS_FIND = [
     'site-extras'           => ['features', 'Wanted section, demo and archiving', 'wanted demo example archive old conversations'],
     'cat-seasons'           => ['features', 'The cat\'s outfits', 'cat booknook season seasonal hat bandana flag pride lgbt trans bi lesbian ace pan nonbinary intersex christmas halloween'],
     'privacy-joining'       => ['joining', 'Who can join, last seen and pausing', 'join sign up signup register open closed invite only pause paused last seen privacy typing'],
+    'prelaunch'             => ['joining', 'Launch countdown and pre-registration', 'launch countdown prelaunch pre-register preregister registration opening date coming soon list email discord'],
     'member-access'         => ['joining', 'Members only and approving new members', 'members only visitors public events places approve approval new members question areas suggestions'],
     'badges'                => ['joining', 'Badges', 'badge profile'],
     'invites'               => ['joining', 'Invite codes', 'invite invitation code join'],
@@ -609,6 +610,25 @@ if (is_post()) {
             }
             $_SESSION['panel_notes']['community-chat'] = $notes;
             $settingsDone('community-chat');
+
+        /* --- Launch countdown (prelaunch_lib.php) --- */
+        case 'save_prelaunch':
+            $launchAt = prelaunch_parse_time(input($_POST, 'launch_at', 20), site_tz());
+            if ($launchAt === null) {
+                flash('error', 'Enter the date and time the site opens. Nothing was changed.');
+                $settingsDone('prelaunch');
+            }
+            set_setting('launch_at', gmdate('Y-m-d H:i:s', $launchAt));
+            prelaunch_secret(); // made now, not by whichever visitor signs up first
+            set_setting('prelaunch_enabled', !empty($_POST['prelaunch_enabled']) ? '1' : '0');
+            record_admin_action($adminId, 'save_settings', 'setting', null, 'Launch countdown',
+                (prelaunch_on() ? 'On' : 'Off') . '; opens ' . prelaunch_time_text());
+            flash('success', match (true) {
+                prelaunch_waiting() => 'Saved. Visitors now see the countdown until ' . prelaunch_time_text() . '.',
+                prelaunch_on() => 'Saved. That time has passed, so the site is open, and the launch list is told as cron runs.',
+                default => 'Saved. The countdown is off, so the site is open. Nobody on the launch list is told while it\'s off.',
+            });
+            $settingsDone('prelaunch');
 
         /* --- Discord verification --- */
         case 'save_discord':
@@ -1541,6 +1561,9 @@ if ($tab === 'overview') {
         // Anything about the site itself that needs an admin: [error|info, what, link].
         if (site_paused()) {
             $overviewAlerts[] = ['info', 'The site is paused: no new listings, messages or sign-ups.', 'admin?tab=settings&section=joining#privacy-joining'];
+        }
+        if (prelaunch_waiting()) {
+            $overviewAlerts[] = ['info', 'The launch countdown is on: visitors see it until ' . prelaunch_time_text() . '.', 'admin?tab=settings&section=joining#prelaunch'];
         }
         if (!cron_running()) {
             $overviewAlerts[] = ['info', (setting('cron_last_run') ?? '') !== ''
@@ -2530,6 +2553,32 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
             <button type="submit" class="button">Save joining and privacy</button>
         </form>
 
+        <section class="admin-panel" id="prelaunch">
+            <h2>Launch countdown</h2>
+            <?= $panelNotes('prelaunch') ?>
+            <p class="hint">Until the site opens, visitors see a countdown and can ask to be told by email or Discord message. Nobody new can join, but approved members and the team can still log in. The site opens by itself at the time below, then everyone on the list is told, once.</p>
+            <form method="post" action="admin?tab=settings&amp;section=joining" data-unsaved-warn>
+                <?= csrf_field() ?>
+                <input type="hidden" name="action" value="save_prelaunch">
+                <label class="check">
+                    <input type="checkbox" name="prelaunch_enabled" value="1" <?= prelaunch_on() ? 'checked' : '' ?>>
+                    <span><strong>Show the countdown until launch</strong><br>
+                    <span class="hint">Leave this on after launch, until everyone has been told. To open early, change the time rather than unticking this.</span></span>
+                </label>
+                <label for="launch_at">Opens on <span class="hint">site time (<?= e(site_tz()->getName()) ?>)</span></label>
+                <input id="launch_at" name="launch_at" type="datetime-local" value="<?= e(date('Y-m-d\TH:i', prelaunch_time())) ?>" required>
+                <button type="submit" class="button">Save the countdown</button>
+            </form>
+            <?php $launchList = prelaunch_stats(); ?>
+            <p><strong><?= $launchList['email'] ?></strong> by email and <strong><?= $launchList['discord'] ?></strong> by Discord on the list<?= $launchList['unconfirmed'] ? ', and ' . $launchList['unconfirmed'] . ' not confirmed yet' : '' ?>.<?= $launchList['told'] ? ' Told so far: ' . $launchList['told'] . ' (' . $launchList['to_tell'] . ' to go).' : '' ?><?php if (prelaunch_waiting()): ?> <a href="launch">See the page</a><?php endif; ?></p>
+            <ul class="hint">
+                <li>Email: <?= mail_enabled() ? 'ready.' : '<strong>not set up</strong>, so the page can\'t offer it. <a href="admin?tab=email">Set up email</a>' ?></li>
+                <li>Discord: <?= prelaunch_discord_ready() ? 'ready. The bot must be in your server, and people need to join it.' : '<strong>not set up</strong>, so the page can\'t offer it. It needs the application ID, client secret and bot token in <a href="admin?tab=settings&amp;section=connections#discord-verification">Discord verification</a> (which doesn\'t have to be switched on), and this address in the application\'s Redirects:' ?><?php if (!prelaunch_discord_ready()): ?> <code><?= e(discord_redirect_uri()) ?></code><?php endif; ?></li>
+                <li>Cron: <?= cron_running() ? 'running.' : '<strong>not running</strong>. The site still opens on time, but the launch messages need cron. <a href="admin?tab=settings&amp;section=maintenance#cron">Set up cron</a>' ?></li>
+                <?php if (signup_mode() !== 'open' || site_paused()): ?><li><strong>Joining isn't open to everyone</strong> (<em><?= site_paused() ? 'Pause the site' : 'Who can join' ?></em>, above), so people told on launch day couldn't just sign up.</li><?php endif; ?>
+            </ul>
+        </section>
+
         <section class="admin-panel" id="invites">
             <h2>Invite codes</h2>
             <?= $panelNotes('invites') ?>
@@ -3007,10 +3056,11 @@ render_header($isSiteAdmin ? 'Admin' : 'Moderation');
                         <tbody>
                         <?php foreach ($failedJobs as $j): $p = json_decode((string) $j['payload'], true) ?: []; ?>
                             <tr>
-                                <td><?= match ($j['kind']) { 'email' => 'Email', 'chat' => 'Chat post', default => 'Push' } ?></td>
+                                <td><?= match ($j['kind']) { 'email' => 'Email', 'chat' => 'Chat post', 'launch' => 'Launch list', default => 'Push' } ?></td>
                                 <td><?= e(match ($j['kind']) {
                                     'email' => (string) ($p['to'] ?? ''),
                                     'chat' => CHAT_TARGET_NAMES[(string) ($p['target'] ?? '')] ?? 'Chat',
+                                    'launch' => 'Sign-up #' . (int) ($p['signup_id'] ?? 0),
                                     default => 'Member #' . (int) ($p['user_id'] ?? 0),
                                 }) ?><br>
                                     <span class="meta"><?= e(mb_strimwidth((string) ($p['subject'] ?? $p['title'] ?? $p['text'] ?? ''), 0, 120, '…')) ?></span></td>

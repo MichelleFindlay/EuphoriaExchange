@@ -1715,6 +1715,89 @@ try {
     $problems[] = 'bookshelf: ' . $ex->getMessage();
 }
 
+/* ---------- 6b. Before launch: the countdown and the launch list (prelaunch_lib.php) ---------- */
+try {
+    $location = static function (array $headers): string {
+        foreach ($headers as $h) {
+            if (preg_match('/^Location:\s*(.+)$/i', $h, $m)) {
+                return trim($m[1]);
+            }
+        }
+        return '';
+    };
+    $mailBefore = [];
+    foreach (['smtp_enabled' => '1', 'mail_transport' => 'smtp', 'smtp_host' => '127.0.0.1', 'smtp_port' => '1', 'smtp_from_email' => 'smoke@example.test'] as $k => $v) {
+        $mailBefore[$k] = setting($k) ?? '';
+        set_setting($k, $v); // switched on, but nothing answers there, so nothing is ever sent
+    }
+    set_setting('launch_at', gmdate('Y-m-d H:i:s', time() + 4 * 86400));
+    set_setting('prelaunch_enabled', '1');
+    foreach (['', 'register', "listing?id={$listingId}", 'organisations'] as $closed) {
+        [$status, , , $headers] = http('GET', $base . $closed);
+        if ($status !== 302 || $location($headers) !== 'launch') {
+            $problems[] = "[visitor] before launch, /{$closed} should go to the countdown (HTTP {$status})";
+        }
+    }
+    foreach (['login', 'rules', 'privacy', 'help'] as $open) {
+        [$status] = http('GET', $base . $open);
+        if ($status !== 200) {
+            $problems[] = "[visitor] before launch, /{$open} should still open (HTTP {$status})";
+        }
+    }
+    [$status, $launchPage, $launchCookies] = http('GET', $base . 'launch');
+    if ($status !== 200 || !str_contains($launchPage, 'data-countdown="') || !str_contains($launchPage, 'name="email"')
+        || !str_contains($launchPage, 'launch?discord=1') || str_contains($launchPage, 'nav-join') || preg_match('/<b>(Warning|Notice|Deprecated|Fatal error)/', $launchPage)) {
+        $problems[] = "[visitor] the launch page should show the countdown, email and Discord, and no Join button (HTTP {$status})";
+    }
+    // Discord's sign-in asks only who they are; coming back with a cancelled sign-in saves nothing.
+    preg_match('/launch\?discord=1&amp;csrf=([a-f0-9]+)/', $launchPage, $m);
+    [, , $launchCookies, $headers] = http('GET', $base . 'launch?discord=1&csrf=' . ($m[1] ?? ''), $launchCookies);
+    parse_str((string) parse_url($location($headers), PHP_URL_QUERY), $authorize);
+    [, , , $headers] = http('GET', $base . 'discord-verify?error=access_denied&state=' . ($authorize['state'] ?? ''), $launchCookies);
+    if (($authorize['scope'] ?? '') !== 'identify' || $location($headers) !== 'launch') {
+        $problems[] = '[visitor] "Message me on Discord" should ask Discord only who they are, and come back to the launch page';
+    }
+    $launchMember = login($base, 'moderator', $password);
+    [$status] = http('GET', $base, $launchMember);
+    if ($status !== 200) {
+        $problems[] = "[moderator] before launch, approved members should still be able to use the site (HTTP {$status})";
+    }
+    // Confirming by link; the leave link asks first.
+    $waitingSignup = prelaunch_add('email', 'waiting@example.test');
+    $unconfirmed = prelaunch_add('email', 'unconfirmed@example.test');
+    http('GET', $base . 'launch?confirm=' . $unconfirmed['id'] . '-' . str_repeat('a', 64));
+    http('GET', $base . substr(prelaunch_link('confirm', $waitingSignup), strlen(site_url())));
+    [$status, $leavePage, $leaveCookies] = http('GET', $base . substr(prelaunch_link('leave', $waitingSignup), strlen(site_url())));
+    if (prelaunch_find((int) $waitingSignup['id'])['confirmed_at'] === null || prelaunch_find((int) $unconfirmed['id'])['confirmed_at'] !== null
+        || $status !== 200 || !str_contains($leavePage, 'Take me off the list')) {
+        $problems[] = '[visitor] the launch list should confirm only with the right link, and opening the leave link should only ask';
+    }
+    if (prelaunch_announce_scan() !== 0) {
+        $problems[] = 'nobody on the launch list should be told before the launch time';
+    }
+    set_setting('launch_at', gmdate('Y-m-d H:i:s', time() - 60));
+    [$status] = http('GET', $base . 'register');
+    [$first, $second] = [prelaunch_announce_scan(), prelaunch_announce_scan()];
+    $launchJobs = (int) $db->query("SELECT COUNT(*) FROM outbox WHERE kind = 'launch'")->fetchColumn();
+    if ($status !== 200 || $first !== 1 || $second !== 0 || $launchJobs !== 1) {
+        $problems[] = "once it's launch time the site should open, and each confirmed person be told once (HTTP {$status}, {$first} then {$second} added, {$launchJobs} in the outbox)";
+    }
+    preg_match('/name="csrf" value="([^"]+)"/', $leavePage, $m);
+    http('POST', $base . 'launch', $leaveCookies, ['csrf' => $m[1] ?? '', 'leave' => substr(strstr(prelaunch_link('leave', $waitingSignup), 'leave='), 6)]);
+    if (prelaunch_find((int) $waitingSignup['id']) !== null) {
+        $problems[] = '[visitor] people should be able to leave the launch list, even after launch';
+    }
+    $db->exec("DELETE FROM outbox WHERE kind = 'launch'");
+    $db->exec('DELETE FROM launch_signups');
+} catch (Throwable $ex) {
+    $problems[] = 'launch countdown: ' . $ex->getMessage();
+} finally {
+    set_setting('prelaunch_enabled', '0');
+    foreach ($mailBefore ?? [] as $k => $v) {
+        set_setting($k, $v);
+    }
+}
+
 /* ---------- 7. Report ---------- */
 echo "Checked {$checked} page loads across " . count($roles) . " roles.\n";
 if ($problems) {

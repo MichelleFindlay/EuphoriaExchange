@@ -111,13 +111,13 @@ function discord_redirect_uri(): string
 }
 
 /** Discord's sign-in page for this member, with a one-time state value to check on the way back. */
-function discord_authorize_url(string $state): string
+function discord_authorize_url(string $state, string $scope = 'identify guilds.members.read'): string
 {
     return 'https://discord.com/oauth2/authorize?' . http_build_query([
         'client_id' => discord_settings()['client_id'],
         'response_type' => 'code',
         'redirect_uri' => discord_redirect_uri(),
-        'scope' => 'identify guilds.members.read',
+        'scope' => $scope,
         'state' => $state,
     ], '', '&', PHP_QUERY_RFC3986);
 }
@@ -241,8 +241,9 @@ function discord_http(string $method, string $path, string $auth, ?array $form =
  * Discord and their roles in the server, then revokes the token.
  * Returns ['id' => …, 'username' => …, 'roles' => [...] or null when not in the server].
  * Throws RuntimeException with a message for the member if Discord couldn't be asked.
+ * Without $withRoles only who they are is read ('roles' is null), which needs just the "identify" scope.
  */
-function discord_fetch_identity(string $code): array
+function discord_fetch_identity(string $code, bool $withRoles = true): array
 {
     $s = discord_settings();
     $basic = 'Basic ' . base64_encode($s['client_id'] . ':' . $s['client_secret']);
@@ -261,6 +262,9 @@ function discord_fetch_identity(string $code): array
         [$status, $me] = discord_http('GET', '/users/@me', 'Bearer ' . $accessToken);
         if ($status !== 200 || !discord_id_valid((string) ($me['id'] ?? ''))) {
             throw new RuntimeException('Discord didn\'t say who you are. Please try again.');
+        }
+        if (!$withRoles) {
+            return ['id' => (string) $me['id'], 'username' => mb_substr((string) ($me['username'] ?? ''), 0, 40), 'roles' => null];
         }
         [$status, $member] = discord_http('GET', '/users/@me/guilds/' . $s['guild_id'] . '/member', 'Bearer ' . $accessToken);
         if ($status === 200) {

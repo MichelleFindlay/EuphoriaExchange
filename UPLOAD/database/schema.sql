@@ -492,7 +492,7 @@ CREATE TABLE IF NOT EXISTS passkeys (
 -- Outbox for background sending by cron.php: emails and push alerts waiting to go out.
 CREATE TABLE IF NOT EXISTS outbox (
     id         INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-    kind       ENUM('email','push','chat','discord') NOT NULL,
+    kind       ENUM('email','push','chat','discord','launch') NOT NULL,
     payload    MEDIUMTEXT   NOT NULL,
     status     ENUM('queued','sent','failed') NOT NULL DEFAULT 'queued',
     attempts   TINYINT UNSIGNED NOT NULL DEFAULT 0,
@@ -875,4 +875,21 @@ CREATE TABLE IF NOT EXISTS time_swap_hours (
     CONSTRAINT time_swap_hours_giver_fk FOREIGN KEY (giver_id) REFERENCES users (id) ON DELETE CASCADE,
     CONSTRAINT time_swap_hours_receiver_fk FOREIGN KEY (receiver_id) REFERENCES users (id) ON DELETE CASCADE,
     CONSTRAINT time_swap_hours_logged_by_fk FOREIGN KEY (logged_by) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- The launch list (prelaunch_lib.php): people to tell, once, when the site opens. address is an email
+-- address or a Discord user ID (name is the Discord username). They aren't members. confirmed_at is set
+-- when an email link is opened or the first Discord message arrives; notified_at when the launch message is queued.
+CREATE TABLE IF NOT EXISTS launch_signups (
+    id              INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    channel         ENUM('email','discord') NOT NULL,
+    address         VARCHAR(254) NOT NULL,
+    name            VARCHAR(40)  NOT NULL DEFAULT '',
+    dm_channel      VARCHAR(25)  NULL,
+    confirm_sent_at DATETIME     NULL,
+    confirmed_at    DATETIME     NULL,
+    notified_at     DATETIME     NULL,
+    created_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY launch_signups_address (channel, address),
+    KEY launch_signups_to_tell (notified_at, confirmed_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
