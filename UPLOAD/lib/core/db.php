@@ -40,7 +40,7 @@ function db(): PDO
 }
 
 /** Bump this whenever schema.sql changes, so existing sites upgrade themselves. */
-const SCHEMA_VERSION = 69; // 42: typing_states; 43: message_reactions (both created from schema.sql); 44: hidden_badges; 45: admin options; 46: Discord DMs; 47: any emoji as a reaction; 48: photo fingerprints, starred messages, meet-up place cards, price history; 49: offer cards in conversations; 50: snoozed conversations, member_quick_replies (from schema.sql); 51: private conversation notes, evening-before meet-up reminders, away auto-reply; 52: reservations that end; 53: offer reminders; 54: room for any badge given by hand; 55: the site's own account; 56: meet-up suggestions as cards in the conversation; 57: Discord notification choices; 58: organisations, organisation_members (from schema.sql); 59: organisation pictures, accounts and shared inboxes; 60: organisation cover images; 61: organisation_log (from schema.sql); 62: the bookshelf: books to borrow, book_loans and book_waitlist (from schema.sql); 63: the Booknook cat's breed (users.cat_skin); 64: its name (users.cat_name); 65: where it shows (users.cat_where); 66: drop-offs (meetups/organisations.dropoff, meetup_proposals.handover), help-request alerts, the admin digest, listing_view_days and time_swap_hours (from schema.sql); 67: drop-off opening hours, clothing measurements, quiet hours, swap matches from saved searches (opt-in); 68: drop-off closures, measurements on wanted posts, swap match alerts; 69: launch_signups (from schema.sql) and 'launch' outbox items
+const SCHEMA_VERSION = 70; // 42: typing_states; 43: message_reactions (both created from schema.sql); 44: hidden_badges; 45: admin options; 46: Discord DMs; 47: any emoji as a reaction; 48: photo fingerprints, starred messages, meet-up place cards, price history; 49: offer cards in conversations; 50: snoozed conversations, member_quick_replies (from schema.sql); 51: private conversation notes, evening-before meet-up reminders, away auto-reply; 52: reservations that end; 53: offer reminders; 54: room for any badge given by hand; 55: the site's own account; 56: meet-up suggestions as cards in the conversation; 57: Discord notification choices; 58: organisations, organisation_members (from schema.sql); 59: organisation pictures, accounts and shared inboxes; 60: organisation cover images; 61: organisation_log (from schema.sql); 62: the bookshelf: books to borrow, book_loans and book_waitlist (from schema.sql); 63: the Booknook cat's breed (users.cat_skin); 64: its name (users.cat_name); 65: where it shows (users.cat_where); 66: drop-offs (meetups/organisations.dropoff, meetup_proposals.handover), help-request alerts, the admin digest, listing_view_days and time_swap_hours (from schema.sql); 67: drop-off opening hours, clothing measurements, quiet hours, swap matches from saved searches (opt-in); 68: drop-off closures, measurements on wanted posts, swap match alerts; 69: launch_signups (from schema.sql) and 'launch' outbox items; 70: pre-registered accounts (users.prelaunch)
 
 /**
  * Creates the tables from schema.sql the first time the site runs, and
@@ -648,6 +648,11 @@ function run_schema_upgrade(PDO $pdo): void
         $pdo->exec("ALTER TABLE users ADD COLUMN swap_match_seen VARCHAR(600) NOT NULL DEFAULT '' AFTER swap_match_searches,
             ADD COLUMN swap_match_alerted_at DATETIME NULL AFTER swap_match_seen,
             ADD COLUMN swap_match_alerts TINYINT(1) NOT NULL DEFAULT 1 AFTER swap_match_alerted_at");
+    }
+
+    // Upgrade: accounts made before launch (prelaunch_lib.php).
+    if ($pdo->query("SHOW COLUMNS FROM users LIKE 'prelaunch'")->fetchColumn() === false) {
+        $pdo->exec('ALTER TABLE users ADD COLUMN prelaunch TINYINT(1) NOT NULL DEFAULT 0 AFTER is_system');
     }
 
     // Upgrade: a full-text index for search. If the database can't make one, search keeps

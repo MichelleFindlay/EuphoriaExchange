@@ -71,9 +71,9 @@ function deliver_job(array $job): void
         deliver_chat($p);
         return;
     }
-    if ($job['kind'] === 'launch') { // "we're open", to someone on the launch list (prelaunch_lib.php)
+    if ($job['kind'] === 'launch') { // "we're open", to someone who pre-registered or is on the launch list (prelaunch_lib.php)
         try {
-            prelaunch_deliver((int) ($p['signup_id'] ?? 0));
+            isset($p['user_id']) ? prelaunch_deliver_member((int) $p['user_id']) : prelaunch_deliver((int) ($p['signup_id'] ?? 0));
         } catch (DomainException) {
             // their Discord settings refuse messages now; nothing to retry
         }
@@ -213,7 +213,7 @@ function run_cron(bool $forceDaily = false): string
         [$sent, $retry, $failed] = process_outbox($deadline);
         $report = "Outbox: {$sent} sent, {$retry} will retry, {$failed} gave up.";
         if ($launchQueued) {
-            $report .= " Launch list: {$launchQueued} told.";
+            $report .= " Launch messages: {$launchQueued} people told.";
         }
         try {
             if (wanted_enabled() && ($matches = wanted_match_scan())) {

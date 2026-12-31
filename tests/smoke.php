@@ -1732,13 +1732,13 @@ try {
     }
     set_setting('launch_at', gmdate('Y-m-d H:i:s', time() + 4 * 86400));
     set_setting('prelaunch_enabled', '1');
-    foreach (['', 'register', "listing?id={$listingId}", 'organisations'] as $closed) {
+    foreach (['', "listing?id={$listingId}", 'organisations', 'account'] as $closed) {
         [$status, , , $headers] = http('GET', $base . $closed);
         if ($status !== 302 || $location($headers) !== 'launch') {
             $problems[] = "[visitor] before launch, /{$closed} should go to the countdown (HTTP {$status})";
         }
     }
-    foreach (['login', 'rules', 'privacy', 'help'] as $open) {
+    foreach (['login', 'register', 'rules', 'privacy', 'help'] as $open) {
         [$status] = http('GET', $base . $open);
         if ($status !== 200) {
             $problems[] = "[visitor] before launch, /{$open} should still open (HTTP {$status})";
@@ -1762,6 +1762,29 @@ try {
     if ($status !== 200) {
         $problems[] = "[moderator] before launch, approved members should still be able to use the site (HTTP {$status})";
     }
+    // Pre-registering: an account that waits at the countdown, with only its own pages open.
+    [, $joinPage, $early] = http('GET', $base . 'register');
+    preg_match('/name="csrf" value="([^"]+)"/', $joinPage, $m);
+    http('POST', $base . 'register', $early, ['csrf' => $m[1] ?? '', 'username' => 'earlybird', 'display_name' => 'Early', 'email' => 'early@example.test',
+        'pronouns' => '', 'area' => '', 'password' => $password, 'password_confirm' => $password, 'rules_ok' => '1', 'terms_ok' => '1', 'age_ok' => '1']);
+    $db->exec("UPDATE users SET email_verified_at = UTC_TIMESTAMP(), approval = 'approved' WHERE username = 'earlybird'");
+    $earlyFlag = (int) $db->query("SELECT prelaunch FROM users WHERE username = 'earlybird'")->fetchColumn();
+    $early = login($base, 'earlybird', $password);
+    [$homeStatus, , , $headers] = http('GET', $base, $early);
+    [$formStatus] = http('GET', $base . 'listing-form', $early);
+    [$accountStatus] = http('GET', $base . 'account', $early);
+    [, $earlyPage] = http('GET', $base . 'launch', $early);
+    if ($earlyFlag !== 1 || $homeStatus !== 302 || $location($headers) !== 'launch' || $formStatus !== 302 || $accountStatus !== 200
+        || !str_contains($earlyPage, 'pre-registered, Early') || str_contains($earlyPage, 'href="messages"')) {
+        $problems[] = "[pre-registered] a new account should wait at the countdown, with its Account pages open (flag {$earlyFlag}, home {$homeStatus}, new listing {$formStatus}, account {$accountStatus})";
+    }
+    set_setting('prelaunch_register', '0');
+    [$status] = http('GET', $base . 'register');
+    [, $noJoinPage] = http('GET', $base . 'launch');
+    if ($status !== 302 || str_contains($noJoinPage, 'href="register"')) {
+        $problems[] = "[visitor] with pre-registering switched off, joining should wait for launch (HTTP {$status})";
+    }
+    set_setting('prelaunch_register', '1');
     // Confirming by link; the leave link asks first.
     $waitingSignup = prelaunch_add('email', 'waiting@example.test');
     $unconfirmed = prelaunch_add('email', 'unconfirmed@example.test');
@@ -1776,11 +1799,11 @@ try {
         $problems[] = 'nobody on the launch list should be told before the launch time';
     }
     set_setting('launch_at', gmdate('Y-m-d H:i:s', time() - 60));
-    [$status] = http('GET', $base . 'register');
+    [$status] = http('GET', $base . 'listing-form', $early); // the same sign-in, now let in
     [$first, $second] = [prelaunch_announce_scan(), prelaunch_announce_scan()];
     $launchJobs = (int) $db->query("SELECT COUNT(*) FROM outbox WHERE kind = 'launch'")->fetchColumn();
-    if ($status !== 200 || $first !== 1 || $second !== 0 || $launchJobs !== 1) {
-        $problems[] = "once it's launch time the site should open, and each confirmed person be told once (HTTP {$status}, {$first} then {$second} added, {$launchJobs} in the outbox)";
+    if ($status !== 200 || $first !== 2 || $second !== 0 || $launchJobs !== 2) {
+        $problems[] = "once it's launch time the site should open, and each person who pre-registered or is on the list be told once (HTTP {$status}, {$first} then {$second} added, {$launchJobs} in the outbox)";
     }
     preg_match('/name="csrf" value="([^"]+)"/', $leavePage, $m);
     http('POST', $base . 'launch', $leaveCookies, ['csrf' => $m[1] ?? '', 'leave' => substr(strstr(prelaunch_link('leave', $waitingSignup), 'leave='), 6)]);

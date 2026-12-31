@@ -1537,8 +1537,8 @@ $assert($launchCode === prelaunch_code('confirm', 7, 'a@example.test', 'secret')
     && $launchCode !== prelaunch_code('confirm', 8, 'a@example.test', 'secret') && $launchCode !== prelaunch_code('confirm', 7, 'a@example.test', 'other'),
     'launch list links only work for their own purpose, person and site');
 $assert(prelaunch_page_open('login') && prelaunch_page_open('launch') && prelaunch_page_open('cron') && prelaunch_page_open('privacy')
-    && !prelaunch_page_open('index') && !prelaunch_page_open('register') && !prelaunch_page_open('listing'), 'before launch visitors can log in and read the policies, not browse or join');
-foreach (PRELAUNCH_OPEN_PAGES as $openPage) {
+    && !prelaunch_page_open('index') && !prelaunch_page_open('account') && prelaunch_page_open('account', true) && !prelaunch_page_open('listing-form', true) && !prelaunch_page_open('listing'), 'before launch visitors can log in and read the policies, people who pre-registered can open their account too, and nobody can browse');
+foreach (array_merge(PRELAUNCH_OPEN_PAGES, PRELAUNCH_ACCOUNT_PAGES) as $openPage) {
     $assert(is_file(__DIR__ . '/../UPLOAD/' . $openPage . '.php'), "the page open before launch exists: {$openPage}");
 }
 

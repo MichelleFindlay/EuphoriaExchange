@@ -4,11 +4,13 @@ declare(strict_types=1);
 /*
  * Before launch (Admin → Settings → Joining & privacy → Launch countdown).
  *
- * While it's on and the launch time hasn't come, visitors see launch.php: a countdown, and a way
- * to ask to be told when the site opens, by email, by Discord message, or both. Approved members
- * and the team can still log in and use the site. The site opens by itself at the launch time
- * (it's only a comparison with the clock, so it doesn't need cron); cron then sends everyone on
- * the list one message, through the outbox, so failures are retried.
+ * While it's on and the launch time hasn't come, visitors see launch.php: a countdown, a way to
+ * pre-register (create their account now), and a way to just be told when the site opens, by
+ * email, by Discord message, or both. People who pre-register (users.prelaunch = 1) can set up
+ * their Account pages, but wait at the countdown like everyone else. Members from before the
+ * countdown, and the team, can use the site. The site opens by itself at the launch time
+ * (it's only a comparison with the clock, so it doesn't need cron); cron then sends everyone who
+ * pre-registered or is on the list one message, through the outbox, so failures are retried.
  *
  * An email address only counts once its owner has opened the link sent to it, so nobody can sign
  * someone else up. A Discord account counts once the bot's first message to it has got through,
@@ -28,6 +30,11 @@ const PRELAUNCH_OPEN_PAGES = [
     'launch', 'login', 'login-verify', 'magic-link', 'passkey', 'forgot-password', 'reset-password', 'verify',
     'account-status', 'logout', 'discord-verify', 'cron', 'setup', 'demo', 'help', 'easy-read', 'accessibility',
     'rules', 'terms', 'privacy', 'leaving', 'photo', 'preference', 'announcement-dismiss', 'session-ping',
+];
+
+/** Pages people who've pre-registered can open as well: their own account, and what those pages use. */
+const PRELAUNCH_ACCOUNT_PAGES = [
+    'account', 'profile-photo', 'download-data', 'two-factor-setup', 'push-subscription', 'place-search', 'unread-count',
 ];
 
 /* ---------- When ---------- */
@@ -78,22 +85,40 @@ function prelaunch_waiting(): bool
     return prelaunch_on() && time() < prelaunch_time();
 }
 
-/** Whether this person is being kept to the launch page for now (visitors, and members not approved yet). */
+/** Whether this person is being kept to the launch page for now: visitors, members not approved yet, and anyone who pre-registered. */
 function prelaunch_holds(?array $user): bool
 {
-    return prelaunch_waiting() && !is_approved($user);
+    return prelaunch_waiting() && !($user !== null && can_moderate($user)) && (!is_approved($user) || (int) ($user['prelaunch'] ?? 0) === 1);
 }
 
-function prelaunch_page_open(string $page): bool
+/** Whether people can create their account before launch: not switched off, and joining isn't closed or paused. */
+function prelaunch_register_open(): bool
 {
-    return in_array($page, PRELAUNCH_OPEN_PAGES, true);
+    return option_setting('prelaunch_register') !== '0' && signup_mode() !== 'closed' && !site_paused();
+}
+
+/** Whether a page opens before launch, for a visitor or for someone who's pre-registered. */
+function prelaunch_page_open(string $page, bool $signedIn = false): bool
+{
+    return in_array($page, PRELAUNCH_OPEN_PAGES, true) || ($signedIn && in_array($page, PRELAUNCH_ACCOUNT_PAGES, true));
+}
+
+/** Marks a new account as pre-registered: it waits for the launch, and is told when it comes. */
+function prelaunch_mark_member(int $userId): void
+{
+    db()->prepare('UPDATE users SET prelaunch = 1 WHERE id = ?')->execute([$userId]);
 }
 
 /** Run at the end of bootstrap.php: before launch, sends visitors to the launch page. */
 function prelaunch_gate(): void
 {
-    if (PHP_SAPI === 'cli' || prelaunch_page_open(basename($_SERVER['SCRIPT_NAME'] ?? '', '.php'))
-        || !prelaunch_waiting() || !prelaunch_holds(current_user())) {
+    $page = basename($_SERVER['SCRIPT_NAME'] ?? '', '.php');
+    if (PHP_SAPI === 'cli' || prelaunch_page_open($page) || !prelaunch_waiting()
+        || ($page === 'register' && prelaunch_register_open())) {
+        return;
+    }
+    $user = current_user();
+    if (!prelaunch_holds($user) || prelaunch_page_open($page, $user !== null)) {
         return;
     }
     redirect('launch');
@@ -171,7 +196,12 @@ function prelaunch_stats(): array
                 SUM(confirmed_at IS NOT NULL AND notified_at IS NULL) AS to_tell
          FROM launch_signups"
     )->fetch();
-    return array_map('intval', $row ?: ['email' => 0, 'discord' => 0, 'unconfirmed' => 0, 'told' => 0, 'to_tell' => 0]);
+    $stats = array_map('intval', $row ?: ['email' => 0, 'discord' => 0, 'unconfirmed' => 0, 'told' => 0, 'to_tell' => 0]);
+    $members = db()->query('SELECT SUM(prelaunch > 0) AS members, SUM(prelaunch = 2) AS told, SUM(prelaunch = 1) AS to_tell FROM users')->fetch();
+    $stats['members'] = (int) $members['members'];
+    $stats['told'] += (int) $members['told'];
+    $stats['to_tell'] += (int) $members['to_tell'];
+    return $stats;
 }
 
 /* ---------- Signing up by email ---------- */
@@ -319,8 +349,8 @@ function prelaunch_announce_scan(): int
     if (!prelaunch_on() || prelaunch_waiting()) {
         return 0;
     }
-    $queued = 0;
-    $limits = ['email' => mail_enabled() ? PRELAUNCH_EMAILS_PER_RUN : 0, 'discord' => prelaunch_discord_ready() ? PRELAUNCH_DMS_PER_RUN : 0];
+    $queued = prelaunch_announce_members();
+    $limits = ['email' => mail_enabled() ? PRELAUNCH_EMAILS_PER_RUN - min($queued, PRELAUNCH_EMAILS_PER_RUN) : 0, 'discord' => prelaunch_discord_ready() ? PRELAUNCH_DMS_PER_RUN : 0];
     $mark = db()->prepare('UPDATE launch_signups SET notified_at = UTC_TIMESTAMP() WHERE id = ? AND notified_at IS NULL');
     foreach (array_filter($limits) as $channel => $limit) {
         $stmt = db()->prepare('SELECT id FROM launch_signups WHERE channel = ? AND confirmed_at IS NOT NULL AND notified_at IS NULL ORDER BY id LIMIT ' . $limit);
@@ -340,6 +370,74 @@ function prelaunch_announce_scan(): int
     return $queued;
 }
 
+/**
+ * The same for people who pre-registered: an email, and a Discord message if they've linked
+ * Discord to their account. Skipped where the launch list is already telling them the same way,
+ * and for email addresses nobody confirmed. Returns how many people were done.
+ */
+function prelaunch_announce_members(): int
+{
+    if (!mail_enabled()) {
+        return 0;
+    }
+    $members = db()->query('SELECT id, email, email_verified_at, discord_id FROM users
+        WHERE prelaunch = 1 AND is_banned = 0 AND approval <> \'rejected\' ORDER BY id LIMIT ' . PRELAUNCH_EMAILS_PER_RUN)->fetchAll();
+    $listed = db()->prepare('SELECT 1 FROM launch_signups WHERE channel = ? AND address = ? AND confirmed_at IS NOT NULL');
+    $onList = static function (string $channel, string $address) use ($listed): bool {
+        $listed->execute([$channel, $address]);
+        return (bool) $listed->fetchColumn();
+    };
+    $mark = db()->prepare('UPDATE users SET prelaunch = 2 WHERE id = ? AND prelaunch = 1');
+    $done = 0;
+    foreach ($members as $member) {
+        $id = (int) $member['id'];
+        db()->beginTransaction();
+        $mark->execute([$id]);
+        $ok = $mark->rowCount() === 1;
+        if ($ok && is_email_verified($member) && !$onList('email', (string) $member['email'])) {
+            $ok = queue_job('launch', ['user_id' => $id, 'title' => 'We\'re open']);
+        }
+        if ($ok && discord_dm_ready() && discord_dm_member($id) && !$onList('discord', (string) $member['discord_id'])) {
+            $ok = queue_job('discord', ['user_id' => $id, 'title' => site_name() . ' is open!', 'body' => 'You can log in and look around now.', 'url' => site_url(), 'category' => 'announcements']);
+        }
+        if ($ok) {
+            db()->commit();
+            $done++;
+        } else {
+            db()->rollBack();
+        }
+    }
+    return $done;
+}
+
+/** The launch email to someone with an account. */
+function prelaunch_member_email(array $user): void
+{
+    $site = site_name();
+    prelaunch_send_email((string) $user['email'], "Hi {$user['display_name']},\n\n{$site} is open! Log in here:\n\n" . site_url('login') . "\n\n"
+        . ($user['approval'] === 'pending' ? "Your account is still waiting for the team to approve it. We'll let you know as soon as they have.\n\n" : '')
+        . "Please have a read of the house rules and safety tips before you meet anyone:\n\n" . site_url('rules') . "\n\n{$site}\n");
+}
+
+function prelaunch_send_email(string $to, string $body): void
+{
+    if (!mail_enabled()) {
+        throw new RuntimeException('Email is switched off in admin → E-mail');
+    }
+    [$cfg, $subject, $body] = prepare_email($to, site_name() . ' is open', $body);
+    send_with_transport($cfg, $to, $subject, $body);
+}
+
+/** Sends the launch email to someone who pre-registered (from the outbox). */
+function prelaunch_deliver_member(int $userId): void
+{
+    $stmt = db()->prepare("SELECT * FROM users WHERE id = ? AND is_banned = 0 AND approval <> 'rejected'");
+    $stmt->execute([$userId]);
+    if ($user = $stmt->fetch()) {
+        prelaunch_member_email($user);
+    }
+}
+
 /** Sends one launch message (from the outbox). Throws like prelaunch_send_dm(). */
 function prelaunch_deliver(int $signupId): void
 {
@@ -351,14 +449,16 @@ function prelaunch_deliver(int $signupId): void
     $join = site_url('register');
     if ($signup['channel'] === 'discord') {
         prelaunch_send_dm($signup, $site . ' is open!',
-            'You asked us to tell you. Come and create your account. This is the last message from the launch list, and your details will be deleted from it within ' . (PRELAUNCH_KEEP_DAYS + 1) . ' days.', $join);
+            'You asked us to tell you. Come and log in, or create your account if you haven\'t yet. This is the last message from the launch list, and your details will be deleted from it within ' . (PRELAUNCH_KEEP_DAYS + 1) . ' days.', site_url());
         return;
     }
-    if (!mail_enabled()) {
-        throw new RuntimeException('Email is switched off in admin → E-mail');
+    $stmt = db()->prepare("SELECT * FROM users WHERE email = ? AND is_banned = 0 AND approval <> 'rejected'");
+    $stmt->execute([(string) $signup['address']]);
+    if ($user = $stmt->fetch()) { // they've made their account since
+        prelaunch_member_email($user);
+        return;
     }
-    [$cfg, $subject, $body] = prepare_email((string) $signup['address'], "{$site} is open",
+    prelaunch_send_email((string) $signup['address'],
         "Hello,\n\nYou asked us to tell you when {$site} opens. It's open now!\n\nCreate your account here:\n\n{$join}\n\n"
         . 'This is the last email from the launch list, and your address will be deleted from it within ' . (PRELAUNCH_KEEP_DAYS + 1) . " days.\n\n{$site}\n");
-    send_with_transport($cfg, (string) $signup['address'], $subject, $body);
 }

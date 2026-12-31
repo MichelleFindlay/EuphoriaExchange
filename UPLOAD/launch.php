@@ -3,7 +3,7 @@ declare(strict_types=1);
 require __DIR__ . '/bootstrap.php';
 
 /*
- * The launch page: a countdown, and "tell me when you open" by email or Discord message
+ * The launch page: a countdown, pre-registering, and "tell me when you open" by email or Discord message
  * (see lib/core/prelaunch_lib.php).
  *
  * GET  ?confirm=…   the link in the confirmation email
@@ -90,7 +90,9 @@ if (is_post()) {
 
 $left = max(1, prelaunch_time() - time());
 $parts = prelaunch_countdown($left);
-$byEmail = mail_enabled();
+$me = current_user();
+$held = $me !== null && prelaunch_holds($me); // they've pre-registered
+$byEmail = mail_enabled() && !$held; // they're emailed anyway, once their address is confirmed
 $byDiscord = prelaunch_discord_ready();
 $discordName = (string) ($_SESSION['launch_discord_name'] ?? '');
 $invite = discord_settings()['invite'];
@@ -112,8 +114,23 @@ render_header('Opening soon');
     </div>
     <p class="launch-date">We open on <strong><time datetime="<?= e(date('c', prelaunch_time())) ?>"><?= e(prelaunch_time_text()) ?></time></strong>.</p>
 
+    <?php if ($held): ?>
+        <h2>You're pre-registered, <?= e($me['display_name']) ?></h2>
+        <?php if (!is_approved($me)): ?>
+            <p>There's still something to do before your account is ready.</p>
+            <p><a class="button" href="account-status">See what's left</a></p>
+        <?php else: ?>
+            <p>Your username, <strong>@<?= e($me['username']) ?></strong>, is yours, and your account will be ready when we open.<?= mail_enabled() && is_email_verified($me) ? ' We\'ll email you then.' : '' ?></p>
+            <p><a class="button" href="account">Set up your profile</a></p>
+        <?php endif; ?>
+    <?php elseif (prelaunch_register_open()): ?>
+        <h2>Pre-register</h2>
+        <p>Create your account now to choose your username and set up your profile. You'll be ready to go when we open.<?= signup_mode() === 'invite' ? ' You\'ll need an invite code.' : '' ?></p>
+        <p><a class="button" href="register">Pre-register</a></p>
+    <?php endif; ?>
+
     <?php if ($byEmail || $byDiscord): ?>
-        <h2>Tell me when you open</h2>
+        <h2><?= $held ? 'Get a Discord message too' : (prelaunch_register_open() ? 'Or just tell me when you open' : 'Tell me when you open') ?></h2>
         <?php if ($byEmail && $byDiscord): ?><p>Choose email, a Discord message, or both.</p><?php endif; ?>
     <?php endif; ?>
     <?php if ($byEmail): ?>
@@ -122,7 +139,7 @@ render_header('Opening soon');
             <label for="email">Email address</label>
             <input id="email" name="email" type="email" maxlength="254" autocomplete="email" value="<?= e($email) ?>" required>
             <?= field_error($errors, 'email') ?>
-            <button type="submit" class="button">Email me</button>
+            <button type="submit" class="button ghost">Email me</button>
         </form>
     <?php endif; ?>
     <?php if ($byDiscord): ?>
@@ -138,6 +155,6 @@ render_header('Opening soon');
     <?php if ($byEmail || $byDiscord): ?>
         <p class="hint">We'll only use this to tell you we're open, then delete it. See our <a href="privacy">privacy policy</a>.</p>
     <?php endif; ?>
-    <p class="switch">Already have an account? <a href="login">Log in</a></p>
+    <?php if ($me === null): ?><p class="switch">Already have an account? <a href="login">Log in</a></p><?php endif; ?>
 </section>
 <?php render_footer();

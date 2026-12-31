@@ -102,7 +102,7 @@ render_header('Your account');
                 <p class="hint">On iPhone or iPad, add this site to your Home Screen and open it there first. On Android, use Chrome, Firefox or Samsung Internet (phones without Google Play services need Firefox; in Brave, turn on “Use Google services for push messaging” first).</p>
             </section>
         <?php endif; ?>
-        <p>Once that's done, you'll be able to browse, list things and message other members. In the meantime, have a read of the <a href="rules">house rules and safety tips</a>.</p>
+        <p>Once that's done, you'll be able to browse, list things and message other members<?= prelaunch_waiting() ? ' when we open on <strong>' . e(prelaunch_time_text()) . '</strong>' : '' ?>. In the meantime, have a read of the <a href="rules">house rules and safety tips</a>.</p>
     <?php endif; ?>
 </section>
 <?php render_footer();

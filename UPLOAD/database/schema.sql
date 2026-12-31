@@ -77,6 +77,7 @@ CREATE TABLE IF NOT EXISTS users (
     discord_checked_at DATETIME NULL,
     approved_by_discord TINYINT(1) NOT NULL DEFAULT 0,
     is_system     TINYINT(1)   NOT NULL DEFAULT 0,        -- the site's own account (lib/members/site_account_lib.php)
+    prelaunch     TINYINT(1)   NOT NULL DEFAULT 0,        -- 1: pre-registered, waiting for launch, 2: told it's open  (prelaunch_lib.php)
     created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY users_username (username),
     UNIQUE KEY users_email (email),

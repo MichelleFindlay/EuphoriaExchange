@@ -41,22 +41,28 @@ if (is_post()) {
     }
     if (!$errors) {
         $newId = create_account($v, $password, false, $approvalOn, $joinNote);
+        if (prelaunch_waiting()) {
+            prelaunch_mark_member($newId); // they wait at the countdown until the site opens
+        }
         log_in(['id' => $newId]);
         $sent = send_verification_email(['id' => $newId] + $v);
         if ($approvalOn || email_verification_required()) {
             redirect('account-status');
         }
-        flash('success', 'Welcome, ' . $v['display_name'] . '! Your account is ready.'
+        flash('success', 'Welcome, ' . $v['display_name'] . '! ' . (prelaunch_waiting() ? 'You\'re pre-registered.' : 'Your account is ready.')
             . ($sent ? ' We\'ve also sent you an email to confirm your address.' : ''));
         redirect('./');
     }
 }
 
-render_header('Join');
+$preRegister = prelaunch_waiting();
+render_header($preRegister ? 'Pre-register' : 'Join');
 ?>
 <section class="auth-box">
-    <h1>Join <?= e(site_name()) ?></h1>
+    <h1><?= $preRegister ? 'Pre-register for' : 'Join' ?> <?= e(site_name()) ?></h1>
     <p class="lede">A community space for selling and swapping clothes, gear and skills in person.</p>
+
+    <?php if ($preRegister): ?><p>Create your account now, and it'll be ready when we open on <strong><?= e(prelaunch_time_text()) ?></strong>.</p><?php endif; ?>
 
     <?php if ($signupMode === 'closed' || site_paused()): ?>
         <p class="flash flash-info"><?= e(site_paused() ? site_pause_message() : 'Joining is closed at the moment. Please check back later.') ?></p>
