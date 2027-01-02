@@ -172,3 +172,7 @@ foreach ([
 demo_refuse_changes();
 // Before launch, visitors are sent to the countdown (prelaunch_lib.php).
 prelaunch_gate();
+// Without cron, Discord posts about listings are brought up to date after changes (chat_lib.php).
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
+    register_shutdown_function('chat_posts_sync_after_request');
+}

@@ -673,8 +673,30 @@ $assert(($chatCard['fields']['Condition'] ?? '') === 'Like new' && ($chatCard['f
     'a listing card has its condition, brand, size and link');
 $assert($chatDiscord['embeds'][0]['title'] === 'Black \*ankle\* boots' && $chatDiscord['embeds'][0]['url'] === $chatCard['url']
     && $chatDiscord['allowed_mentions'] === ['parse' => []] && !isset($chatDiscord['flags']) && !isset($chatDiscord['attachments'])
-    && $chatDiscord['embeds'][0]['color'] === CHAT_COLOURS['swap'] && $chatDiscord['embeds'][0]['footer'] === ['text' => 'Swap Shop'] && count($chatDiscord['embeds'][0]['fields']) === count($chatCard['fields']),
-    'a Discord post is an embed with the title escaped and linked, one field per detail, and no pings');
+    && $chatDiscord['embeds'][0]['color'] === CHAT_COLOURS['swap'] && $chatDiscord['embeds'][0]['footer'] === ['text' => 'Swap Shop'],
+    'a Discord post is an embed with the title escaped and linked, and no pings');
+$assert($chatDiscord['content'] === '**New listing:** Black \*ankle\* boots · Open to swaps · UK 7'
+    && !isset($chatDiscord['embeds'][0]['fields'])
+    && $chatDiscord['embeds'][0]['description'] === "**Open to swaps** · UK 7 · Like new · Dr. Martens\n" . discord_escape($chatCard['fields']['Category']),
+    'a Discord listing post says what it is in the alert, with its details on two lines');
+$chatGoodCard = chat_listing_card(['size' => '12', 'item_condition' => 'good', 'details' => ''] + $chatListing, '');
+$assert(str_starts_with(chat_discord_details($chatGoodCard), "**Open to swaps** · Size 12 · Good condition\n"),
+    'a size that is only a number, and a good or fair condition, say what they are');
+$chatEvent = chat_discord_message(['label' => 'New event', 'title' => 'Swap day', 'url' => 'https://swap.example/meetups#event-3',
+    'fields' => ['When' => 'Sat 9 Jan', 'Where' => 'The Hub'], 'description' => 'Bring a bag', 'colour' => 'event', 'listing_id' => 0], 'Swap Shop');
+$assert($chatEvent['content'] === '**New event:** Swap day · Sat 9 Jan' && count($chatEvent['embeds'][0]['fields']) === 2
+    && $chatEvent['embeds'][0]['description'] === 'Bring a bag',
+    'a Discord event post says when it is in the alert, and keeps its fields and description');
+$chatReserved = chat_discord_message($chatCard, 'Swap Shop', $chatPhoto, 'reserved');
+$chatGone = chat_discord_message($chatCard, 'Swap Shop', $chatPhoto, 'gone');
+$assert(str_starts_with($chatReserved['content'], '**Reserved:** Black') && str_starts_with($chatReserved['embeds'][0]['description'], "**Reserved**\n**Open to swaps**")
+    && $chatReserved['embeds'][0]['color'] === CHAT_COLOURS['reserved'] && isset($chatReserved['embeds'][0]['image'], $chatReserved['embeds'][0]['url']),
+    'a reserved listing\'s Discord post says so, and keeps its details, link and photo');
+$assert($chatGone['content'] === '**Gone:** Black \*ankle\* boots' && $chatGone['attachments'] === []
+    && !isset($chatGone['embeds'][0]['image']) && !isset($chatGone['embeds'][0]['url']) && $chatGone['allowed_mentions'] === ['parse' => []],
+    'a Discord post for something gone loses its photo and link');
+$assert(chat_webhook_id('https://discord.com/api/webhooks/123456789/' . str_repeat('a', 30)) === '123456789' && chat_webhook_id('https://discord.com/') === '',
+    'the webhook\'s ID is read from its address');
 $assert(!str_contains($chatJson, 'Kingsholm') && !str_contains(chat_card_text($chatCard), 'Kingsholm') && !str_contains(chat_matrix_html($chatCard), 'Kingsholm'),
     'chat posts never include the lister\'s area');
 $assert($chatWithPhoto['embeds'][0]['image'] === ['url' => 'attachment://photo.jpg']

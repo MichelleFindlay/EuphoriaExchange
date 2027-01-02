@@ -301,6 +301,14 @@ function run_cron(bool $forceDaily = false): string
         } catch (Throwable $ex) {
             error_log('Euphoria Exchange: making photo copies failed: ' . $ex->getMessage());
         }
+        try {
+            // After the scans above, so reservations and breaks that just ended show in Discord too.
+            if (microtime(true) < $deadline - 10 && ($chatPosts = chat_posts_sync($deadline - 5))) {
+                $report .= " Discord posts: {$chatPosts} updated.";
+            }
+        } catch (Throwable $ex) {
+            error_log('Euphoria Exchange: updating Discord posts failed: ' . $ex->getMessage());
+        }
         $cleaned = cron_cleanup();
         if ($cleaned) {
             $report .= " Tidied {$cleaned} old record(s).";
