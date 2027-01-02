@@ -1821,6 +1821,39 @@ try {
     }
 }
 
+// Discord posts follow their listings (chat_lib.php): what each should become. Nothing is sent.
+try {
+    $chatLister = $newUser('chatlister');
+    $chatPostListing = $newListing($chatLister, ['title' => 'Posted to Discord']);
+    chat_remember_post(chat_listing_card(['id' => $chatPostListing] + $db->query("SELECT * FROM listings WHERE id = {$chatPostListing}")->fetch()),
+        'https://discord.com/api/webhooks/987654321/' . str_repeat('a', 30), '{"id":"1234567890"}');
+    $chatWants = static fn (): string => (string) (chat_posts_due('987654321')[0]['wanted_state'] ?? 'nothing');
+    $chatSteps = [
+        ['just posted', '', 'nothing'],
+        ['reserved', 'UPDATE listings SET reserved = 1 WHERE id = ' . $chatPostListing, 'reserved'],
+        ['no longer reserved', 'UPDATE listings SET reserved = 0 WHERE id = ' . $chatPostListing, 'nothing'],
+        ['sold', "UPDATE listings SET status = 'done' WHERE id = " . $chatPostListing, 'gone'],
+        ['waiting for review', "UPDATE listings SET status = 'pending' WHERE id = " . $chatPostListing, 'away'],
+        ['removed, can be undone', "UPDATE listings SET status = 'removed', removed_from = 'active', removed_at = UTC_TIMESTAMP() WHERE id = " . $chatPostListing, 'away'],
+        ['removed for good', 'UPDATE listings SET removed_from = NULL WHERE id = ' . $chatPostListing, 'deleted'],
+        ['live again', "UPDATE listings SET status = 'active', removed_at = NULL WHERE id = " . $chatPostListing, 'nothing'],
+        ['on a break', 'UPDATE users SET listings_paused_at = UTC_TIMESTAMP() WHERE id = ' . $chatLister, 'away'],
+        ['banned', 'UPDATE users SET is_banned = 1 WHERE id = ' . $chatLister, 'deleted'],
+        ['account deleted', 'DELETE FROM users WHERE id = ' . $chatLister, 'deleted'],
+    ];
+    foreach ($chatSteps as [$chatStep, $chatSql, $chatExpected]) {
+        if ($chatSql !== '') {
+            $db->exec($chatSql);
+        }
+        if (($chatGot = $chatWants()) !== $chatExpected) {
+            $problems[] = "[Discord posts] {$chatStep}: expected {$chatExpected}, got {$chatGot}";
+        }
+    }
+    $db->exec('DELETE FROM chat_posts');
+} catch (Throwable $ex) {
+    $problems[] = 'Discord posts: ' . $ex->getMessage();
+}
+
 /* ---------- 7. Report ---------- */
 echo "Checked {$checked} page loads across " . count($roles) . " roles.\n";
 if ($problems) {

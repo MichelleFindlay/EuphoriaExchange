@@ -878,6 +878,24 @@ CREATE TABLE IF NOT EXISTS time_swap_hours (
     CONSTRAINT time_swap_hours_logged_by_fk FOREIGN KEY (logged_by) REFERENCES users (id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Listings posted to the Discord channel (chat_lib.php), so each post can be marked reserved or gone, or deleted,
+-- along with its listing. listing_id has no foreign key on purpose: when a listing's row goes with its
+-- lister's account, this row is how the post is found and deleted. card is what was posted (JSON).
+CREATE TABLE IF NOT EXISTS chat_posts (
+    id          INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    listing_id  INT UNSIGNED NOT NULL,
+    webhook_id  VARCHAR(30)  NOT NULL,
+    message_id  VARCHAR(30)  NOT NULL,
+    state       VARCHAR(10)  NOT NULL DEFAULT 'live',     -- live, reserved, gone or away
+    card        TEXT         NOT NULL,
+    attempts    TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    run_after   DATETIME     NULL,                        -- when to try again after a failure
+    created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY chat_posts_message (message_id),
+    KEY chat_posts_webhook (webhook_id, run_after),
+    KEY chat_posts_listing (listing_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- The launch list (prelaunch_lib.php): people to tell, once, when the site opens. address is an email
 -- address or a Discord user ID (name is the Discord username). They aren't members. confirmed_at is set
 -- when an email link is opened or the first Discord message arrives; notified_at when the launch message is queued.
